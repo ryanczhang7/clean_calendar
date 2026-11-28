@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, type Mock, vi } from "vitest";
@@ -919,5 +919,62 @@ describe("adding a kind (AC-6, Block 5)", () => {
     );
     expect(actions.addKind).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+// CAL-096 AC-1 to AC-4 (audit EPIC-02-2026-11-26, Decided 4).
+describe("the custom colour's hex, picker and preview (CAL-096)", () => {
+  /** One theme's preview: the surface and the Aa chip on it. */
+  function previewOf(theme: "light" | "dark") {
+    const surface = document.querySelector(
+      `p[data-preview="${theme}"]`,
+    )?.previousElementSibling;
+    const chip = surface?.firstElementChild;
+    if (!(surface instanceof HTMLElement) || !(chip instanceof HTMLElement)) {
+      throw new Error(`no ${theme} preview`);
+    }
+    return { surface, chip };
+  }
+
+  async function expectRefused(typed: string) {
+    const { user, dialog } = renderEditor({ kind: CLIMBING });
+    await replaceText(user, hexInput("Light"), typed);
+    expect(screen.queryByRole("dialog", { name: "Edit Climbing" })).toBe(
+      dialog,
+    );
+    expect(hexInput("Light")).toHaveValue(typed);
+    expect(hexInput("Light")).toHaveAttribute("aria-invalid", "true");
+    expect(hexInput("Light")).toHaveAccessibleDescription(
+      "Enter a colour like #BD8200.",
+    );
+    expect(saveButton(dialog)).toBeDisabled();
+  }
+
+  it("refuses a hex with a seventh digit (#BD82001): invalid, described, Save disabled, the editor still open (CAL-096 AC-1)", async () => {
+    await expectRefused("#BD82001");
+  });
+
+  it("refuses a hex with a leading space ( #BD8200): invalid, described, Save disabled, the editor still open (CAL-096 AC-2)", async () => {
+    await expectRefused(" #BD8200");
+  });
+
+  it("a colour chosen in the light picker (#2e7d32) becomes the light hex, upper-cased (CAL-096 AC-3)", () => {
+    renderEditor({ kind: CLIMBING });
+    const picker = within(group("Light")).getByLabelText("Pick a colour");
+    expect(picker).toHaveValue("#1565c0");
+    fireEvent.input(picker, { target: { value: "#2e7d32" } });
+    expect(hexInput("Light")).toHaveValue("#2E7D32");
+  });
+
+  it("each preview paints its chip in the colour, with its chip text, on its theme's surface (CAL-096 AC-4)", () => {
+    renderEditor({ kind: CLIMBING });
+    const light = previewOf("light");
+    expect(light.chip).toHaveTextContent("Aa");
+    expect(light.chip).toHaveStyle({ background: "#1565C0", color: "#FFFFFF" });
+    expect(light.surface).toHaveStyle({ background: "#FFFFFF" });
+    const dark = previewOf("dark");
+    expect(dark.chip).toHaveTextContent("Aa");
+    expect(dark.chip).toHaveStyle({ background: "#7EB4F1" });
+    expect(dark.surface).toHaveStyle({ background: "#121417" });
   });
 });
