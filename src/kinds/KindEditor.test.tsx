@@ -978,3 +978,37 @@ describe("the custom colour's hex, picker and preview (CAL-096)", () => {
     expect(dark.surface).toHaveStyle({ background: "#121417" });
   });
 });
+
+// CAL-097 AC-1 and AC-2 (audit EPIC-02-2026-11-26, Decided 5).
+describe("the name's error and the delete question's Escape (CAL-097)", () => {
+  it("typing in a refused name clears its error: no longer invalid, no description (CAL-097 AC-1)", async () => {
+    const { user, dialog } = renderEditor({ kind: MOVIES });
+    await replaceText(user, nameInput(), "gym");
+    await user.click(saveButton(dialog));
+    expect(nameInput()).toHaveAttribute("aria-invalid", "true");
+    expect(nameInput()).toHaveAccessibleDescription(
+      "You already have a kind called Gym.",
+    );
+    await user.type(nameInput(), "s");
+    expect(nameInput()).toHaveValue("gyms");
+    expect(nameInput()).not.toHaveAttribute("aria-invalid");
+    expect(nameInput()).not.toHaveAccessibleDescription();
+  });
+
+  it("Escape on the delete question closes it: nothing deleted, the editor still open (CAL-097 AC-2)", async () => {
+    const { user, dialog, actions, onClose } = renderEditor({ kind: GYM });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Delete Gym" }),
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Delete the kind Gym?" }),
+    ).toHaveAttribute("open");
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("dialog", { name: "Delete the kind Gym?" }),
+    ).toBeNull();
+    expect(actions.deleteKind).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Edit Gym" })).toBe(dialog);
+  });
+});
