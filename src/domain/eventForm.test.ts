@@ -1231,3 +1231,25 @@ describe("the stored zone is the device's at the time of saving (CAL-024 AC-2, B
     },
   );
 });
+
+describe("validate with a cleared start date, all-day (CAL-100 AC-1, AC-2)", () => {
+  // MECHANICAL (CAL-100 Contract, Block 4). A cleared <input type="date">
+  // reports "", and "" is not a date: an all-day value whose start is cleared
+  // gets the same answer the timed path gives, { end: END_ERROR }, and nothing
+  // is thrown. toStrictEqual, so an extra key is a failure too.
+  it("an all-day event with its start date cleared is refused with the end error, and nothing is thrown (AC-1)", () => {
+    let errors: ReturnType<typeof validate> | undefined;
+    expect(() => {
+      errors = validate(allDayValue({ startDate: "", endDate: "2026-10-14" }));
+    }).not.toThrow();
+    expect(errors).toStrictEqual({ end: END_ERROR });
+  });
+
+  it("an all-day weekly series with its start date and its until date cleared gets both the end error and the series-end error (AC-2)", () => {
+    expect(
+      validate(
+        allDayValue({ startDate: "", endDate: "2026-10-14", ...weekly("") }),
+      ),
+    ).toStrictEqual({ end: END_ERROR, repeatUntil: REPEAT_UNTIL_ERROR });
+  });
+});

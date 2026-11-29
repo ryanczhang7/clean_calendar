@@ -484,6 +484,40 @@ describe("a cleared start date through the sheet (CAL-043 AC-6)", () => {
   });
 });
 
+describe("a cleared start date on an all-day event through the sheet (CAL-100 AC-3, AC-4)", () => {
+  // MECHANICAL (CAL-100 Contract, Block 4). The all-day twin of CAL-043 AC-6
+  // above. A cleared Start date is "", which names no day: Save shows
+  // voice.md's end error on the End date input and sends nothing. The error
+  // spy is read AFTER Save, so it covers the click as well as the change.
+  it("clearing Start date on an existing all-day event: Save shows the end error on End date, sends no update and logs no error (AC-3)", async () => {
+    const { user, actions } = await openSheet(edit(TRIP));
+    const errors = vi.spyOn(console, "error");
+    setField("Start date", "");
+    expect(field("Start date")).toHaveValue("");
+    expect(field("End date")).toHaveValue("2026-10-14");
+    await user.click(save());
+    expect(screen.getByText("End must be after start.")).toBeInTheDocument();
+    expect(field("End date")).toHaveAttribute("aria-invalid", "true");
+    expect(actions.updateEvent).not.toHaveBeenCalled();
+    const logged = errors.mock.calls.filter((args) =>
+      args.some((arg) => arg instanceof Error),
+    );
+    expect(logged).toStrictEqual([]);
+    errors.mockRestore();
+  });
+
+  it("clearing Start date on a new titled all-day event: Save shows the end error and creates nothing (AC-4)", async () => {
+    const { user, actions } = await openSheet(createAllDay(oct(12)));
+    // The title first, so an empty title is not what stops the Save.
+    await user.type(title(), "Trip");
+    setField("Start date", "");
+    await user.click(save());
+    expect(screen.getByText("End must be after start.")).toBeInTheDocument();
+    expect(screen.queryByText("Give the event a title.")).toBeNull();
+    expect(actions.createEvent).not.toHaveBeenCalled();
+  });
+});
+
 describe("saving a new event (AC-4, Block 5)", () => {
   it("calls createEvent once with every field, origin manual, blank notes null", async () => {
     const { user, actions } = await openSheet(
