@@ -21,6 +21,7 @@ export default {
     "!src/**/*.test.{ts,tsx}",
     "!shared/**/*.test.ts",
     "!src/test/**",
+    "!src/__probe_*.ts",
     "!src/main.tsx",
   ],
   reporters: ["clear-text", "progress"],
