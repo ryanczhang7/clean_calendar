@@ -77,6 +77,57 @@ function linesWith(body: string, scope: string): string[] {
     .filter((l) => l.toLowerCase().includes(scope.toLowerCase()));
 }
 
+/**
+ * CAL-104 Contract Block 3: every run of whitespace becomes one space,
+ * trimmed. The guide is hard-wrapped, so a reflow must not break a needle.
+ */
+const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** CAL-104 Contract Block 3: `body` split on blank lines, each `flat`. */
+function paragraphs(body: string): string[] {
+  return body
+    .split(/\n[ \t]*\n/)
+    .map(flat)
+    .filter((p) => p.length > 0);
+}
+
+/** Group 1 of every match of `re` (which must carry the `g` flag) in `s`. */
+const captures = (s: string, re: RegExp) =>
+  [...s.matchAll(re)].map((m) => m[1] ?? "");
+
+/** Every backticked span in `s`, in order. */
+const spans = (s: string) => captures(s, /`([^`]*)`/g);
+
+/**
+ * CAL-104 R-1: `flat(s)` cut at every `. `, so a second value added to the
+ * same sentence is read with the first.
+ */
+const sentences = (s: string) => flat(s).split(". ");
+
+/**
+ * CAL-104 R-1: the list item each line containing `scope` (case-insensitive)
+ * opens - that line plus every following line up to the next list item
+ * (`- `, `* `, `+ ` or `1. `), a blank line, or the end of `body` - `flat`.
+ * A hard-wrapped continuation of the entry is read with it.
+ */
+function listItems(body: string, scope: string): string[] {
+  const lines = body.split("\n");
+  const out: string[] = [];
+  lines.forEach((line, i) => {
+    if (!line.toLowerCase().includes(scope.toLowerCase())) return;
+    const item = [line];
+    for (const next of lines.slice(i + 1)) {
+      if (next.trim() === "" || /^\s*(?:[-*+]|\d+\.)\s/.test(next)) break;
+      item.push(next);
+    }
+    out.push(flat(item.join("\n")));
+  });
+  return out;
+}
+
+/** How many times `needle` occurs in `s`. */
+const mentions = (s: string, needle: string) => s.split(needle).length - 1;
+
 describe("the section reader (instrument control)", () => {
   test("splits on `## ` headings only, not on `###` or prose", () => {
     const s = sections("intro\n## A\none\n### sub\ntwo\n## B\nthree\n");
@@ -115,6 +166,15 @@ describe("docs/wiki/deployment.md: the one-time steps, in order (AC-4)", () => {
     expect(s).toMatch(/google provider/i);
     expect(s).toMatch(/site url/i);
     expect(s).toMatch(/redirect urls/i);
+  });
+
+  test("step 3's Redirect URLs entry is exactly `https://<pages-origin>/**` and nothing else (CAL-104 AC-2)", () => {
+    const items = listItems(step(3), "**Redirect URLs**");
+    expect(
+      items.length,
+      "step 3 has not exactly one **Redirect URLs** entry",
+    ).toBe(1);
+    expect(spans(items[0] as string)).toEqual(["https://<pages-origin>/**"]);
   });
 
   test("step 4 sets the Gemini key as a function secret", () => {
@@ -168,6 +228,26 @@ describe("docs/wiki/deployment.md: the one-time steps, in order (AC-4)", () => {
     ]) {
       expect(s, `step 7 does not name ${name}`).toContain(name);
     }
+  });
+
+  test('step 7\'s branch rule is `main` itself: every "branch rule" the step states is `main` (CAL-104 AC-1)', () => {
+    const stated = sentences(step(7))
+      .filter((sentence) => /\bbranch rule\b/i.test(sentence))
+      .flatMap((sentence) => spans(sentence));
+    expect(stated).toEqual(["main"]);
+  });
+
+  test("step 7 says never to use the `service_role` key, in the paragraph about the anon key (CAL-104 AC-3)", () => {
+    const hits = paragraphs(step(7)).filter((p) => p.includes("service_role"));
+    expect(
+      hits.length,
+      "step 7 has not exactly one paragraph naming service_role",
+    ).toBe(1);
+    const p = hits[0] as string;
+    expect(p).toContain("**Never use the `service_role` key here**");
+    expect(p).toMatch(/\banon\b[^.]*\bkey\b/i);
+    const named = mentions(p, "service_role");
+    expect(named, "that paragraph names service_role more than once").toBe(1);
   });
 
   test("step 7 says the pooler host comes from the dashboard's Session pooler, on the line that names SUPABASE_POOLER_HOST", () => {
