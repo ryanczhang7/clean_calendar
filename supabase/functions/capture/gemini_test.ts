@@ -509,3 +509,110 @@ Deno.test("CAL-069 AC-2: the response schema's missing array holds STRINGs", () 
   };
   assertEquals(lower(schema.properties.missing.items.type), "string");
 });
+
+// ================================================================ CAL-101
+//
+// CAL-101 (EPIC-05 audit P7 and Question 2): the rule lines the two prompts
+// share. Each needle is a conjunction of regexes on ONE line of the prompt,
+// so one rule's words cannot satisfy another rule's check (Contract Blocks 3
+// and 4). Every test passes on arrival against the shipped prompt.ts and is
+// earned by its AC's mutant (story, "Handoff: RED -> GREEN"). The text below
+// is embedded in the text prompt, so it carries none of the needle words.
+
+const CAL101_TEXT = "Dentist Tue 9:30";
+
+/** The prompt's lines that match every one of `needles`. */
+function cal101Lines(prompt: string, needles: readonly RegExp[]): string[] {
+  return prompt.split("\n").filter((line) =>
+    needles.every((re) => re.test(line))
+  );
+}
+
+function cal101AssertLine(
+  prompt: string,
+  needles: readonly RegExp[],
+  bug: string,
+): string {
+  const hits = cal101Lines(prompt, needles);
+  assert(
+    hits.length > 0,
+    `${bug}: no line matches all of ${needles.join(" ")}\n---\n${prompt}`,
+  );
+  return hits[0];
+}
+
+const CAL101_PROMPTS: [string, (kinds: readonly string[]) => string][] = [
+  ["text", (kinds) => buildPrompt(CAL101_TEXT, kinds)],
+  ["image", (kinds) => buildImagePrompt(kinds)],
+];
+
+// AC-1: today's date is not known to the model.
+const CAL101_AC1 = [
+  /\btoday/i,
+  /\b(not known|unknown|do not know|don't know)\b/i,
+];
+// AC-2: null for an unstated field, rather than invent one - on the same line.
+const CAL101_AC2 = [
+  /\bnull\b/,
+  /\b(does not state|not stated|unstated)\b/i,
+  /\binvent/i,
+];
+// AC-3: kindName is restricted, and null is allowed - on the same line.
+const CAL101_AC3 = [/\bkindName\b/, /\bnull\b/];
+// AC-4: an all-day event uses the date only and sets allDay to true.
+const CAL101_AC4 = [
+  /\ball[- ]day\b/i,
+  /\b(date only|only the date)\b/i,
+  /\ballDay\b/,
+  /\btrue\b/,
+];
+
+for (const [which, build] of CAL101_PROMPTS) {
+  Deno.test(`CAL-101 AC-1: the ${which} prompt tells the model today's date is not known to it`, () => {
+    cal101AssertLine(
+      build(["Work"]),
+      CAL101_AC1,
+      `the ${which} prompt never says today's date is unknown, so the model may guess one`,
+    );
+  });
+
+  Deno.test(`CAL-101 AC-2: the ${which} prompt tells the model to return null for a field the message does not state, never invent one`, () => {
+    cal101AssertLine(
+      build(["Work"]),
+      CAL101_AC2,
+      `the ${which} prompt never says to return null for an unstated field rather than invent it`,
+    );
+  });
+
+  Deno.test(`CAL-101 AC-3: the ${which} prompt for kinds Work and Gym says kindName is one of those names or null`, () => {
+    const prompt = build(["Work", "Gym"]);
+    const line = cal101AssertLine(
+      prompt,
+      CAL101_AC3,
+      `the ${which} prompt with kinds never says kindName may be null`,
+    );
+    const lines = prompt.split("\n");
+    const at = lines.indexOf(line);
+    assertEquals(
+      lines.slice(at + 1, at + 3),
+      ["- Work", "- Gym"],
+      `the ${which} prompt's kindName rule is not followed by the listed kind names`,
+    );
+  });
+
+  Deno.test(`CAL-101 AC-3: the ${which} prompt for no kinds says kindName must be null`, () => {
+    cal101AssertLine(
+      build([]),
+      [...CAL101_AC3, /\bmust\b/],
+      `the ${which} prompt for an owner with no kinds never says kindName must be null`,
+    );
+  });
+
+  Deno.test(`CAL-101 AC-4: the ${which} prompt says an all-day event uses the date only and sets allDay to true`, () => {
+    cal101AssertLine(
+      build(["Work"]),
+      CAL101_AC4,
+      `the ${which} prompt never says an all-day event is date-only with allDay true`,
+    );
+  });
+}
