@@ -603,7 +603,7 @@ for (const [which, build] of CAL101_PROMPTS) {
   Deno.test(`CAL-101 AC-3: the ${which} prompt for no kinds says kindName must be null`, () => {
     cal101AssertLine(
       build([]),
-      [...CAL101_AC3, /\bmust\b/],
+      [...CAL101_AC3, /\bmust be null\b/],
       `the ${which} prompt for an owner with no kinds never says kindName must be null`,
     );
   });
