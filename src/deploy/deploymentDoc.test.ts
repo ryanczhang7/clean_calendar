@@ -95,6 +95,39 @@ function paragraphs(body: string): string[] {
 const captures = (s: string, re: RegExp) =>
   [...s.matchAll(re)].map((m) => m[1] ?? "");
 
+/** Every backticked span in `s`, in order. */
+const spans = (s: string) => captures(s, /`([^`]*)`/g);
+
+/**
+ * CAL-104 R-1: `flat(s)` cut at every `. `, so a second value added to the
+ * same sentence is read with the first.
+ */
+const sentences = (s: string) => flat(s).split(". ");
+
+/**
+ * CAL-104 R-1: the list item each line containing `scope` (case-insensitive)
+ * opens - that line plus every following line up to the next list item
+ * (`- `, `* `, `+ ` or `1. `), a blank line, or the end of `body` - `flat`.
+ * A hard-wrapped continuation of the entry is read with it.
+ */
+function listItems(body: string, scope: string): string[] {
+  const lines = body.split("\n");
+  const out: string[] = [];
+  lines.forEach((line, i) => {
+    if (!line.toLowerCase().includes(scope.toLowerCase())) return;
+    const item = [line];
+    for (const next of lines.slice(i + 1)) {
+      if (next.trim() === "" || /^\s*(?:[-*+]|\d+\.)\s/.test(next)) break;
+      item.push(next);
+    }
+    out.push(flat(item.join("\n")));
+  });
+  return out;
+}
+
+/** How many times `needle` occurs in `s`. */
+const mentions = (s: string, needle: string) => s.split(needle).length - 1;
+
 describe("the section reader (instrument control)", () => {
   test("splits on `## ` headings only, not on `###` or prose", () => {
     const s = sections("intro\n## A\none\n### sub\ntwo\n## B\nthree\n");
@@ -136,14 +169,12 @@ describe("docs/wiki/deployment.md: the one-time steps, in order (AC-4)", () => {
   });
 
   test("step 3's Redirect URLs entry is exactly `https://<pages-origin>/**` and nothing else (CAL-104 AC-2)", () => {
-    const lines = linesWith(step(3), "**Redirect URLs**");
+    const items = listItems(step(3), "**Redirect URLs**");
     expect(
-      lines.length,
-      "step 3 has not exactly one **Redirect URLs** line",
+      items.length,
+      "step 3 has not exactly one **Redirect URLs** entry",
     ).toBe(1);
-    expect(captures(lines[0] as string, /`([^`]*)`/g)).toEqual([
-      "https://<pages-origin>/**",
-    ]);
+    expect(spans(items[0] as string)).toEqual(["https://<pages-origin>/**"]);
   });
 
   test("step 4 sets the Gemini key as a function secret", () => {
@@ -200,9 +231,10 @@ describe("docs/wiki/deployment.md: the one-time steps, in order (AC-4)", () => {
   });
 
   test('step 7\'s branch rule is `main` itself: every "branch rule" the step states is `main` (CAL-104 AC-1)', () => {
-    expect(captures(flat(step(7)), /\bbranch rule `([^`]*)`/g)).toEqual([
-      "main",
-    ]);
+    const stated = sentences(step(7))
+      .filter((sentence) => /\bbranch rule\b/i.test(sentence))
+      .flatMap((sentence) => spans(sentence));
+    expect(stated).toEqual(["main"]);
   });
 
   test("step 7 says never to use the `service_role` key, in the paragraph about the anon key (CAL-104 AC-3)", () => {
@@ -214,6 +246,8 @@ describe("docs/wiki/deployment.md: the one-time steps, in order (AC-4)", () => {
     const p = hits[0] as string;
     expect(p).toContain("**Never use the `service_role` key here**");
     expect(p).toMatch(/\banon\b[^.]*\bkey\b/i);
+    const named = mentions(p, "service_role");
+    expect(named, "that paragraph names service_role more than once").toBe(1);
   });
 
   test("step 7 says the pooler host comes from the dashboard's Session pooler, on the line that names SUPABASE_POOLER_HOST", () => {
