@@ -1,4 +1,9 @@
-import { addDays, differenceInCalendarDays, format } from "date-fns";
+import {
+  addDays,
+  differenceInCalendarDays,
+  format,
+  startOfDay,
+} from "date-fns";
 import type {
   Event,
   EventPatch,
@@ -219,12 +224,9 @@ export function setAllDay(
 export function validate(value: EventFormValue): FormErrors {
   const errors: FormErrors = {};
   if (value.title.trim() === "") errors.title = TITLE_ERROR;
-  if (value.allDay) {
-    if (!(value.endDate >= value.startDate)) errors.end = END_ERROR;
-  } else {
-    const { startsAt, endsAt } = toInstants(value);
-    if (!(endsAt.getTime() > startsAt.getTime())) errors.end = END_ERROR;
-  }
+  // All-day instants are startDate 00:00 and endDate + 1 day, so this is endDate >= startDate; a cleared date is NaN and refused.
+  const { startsAt, endsAt } = toInstants(value);
+  if (!(endsAt.getTime() > startsAt.getTime())) errors.end = END_ERROR;
   // Ends on the start date itself is a series of one, and valid.
   if (
     value.repeat !== "none" &&
@@ -243,7 +245,7 @@ export function toInstants(value: EventFormValue): {
   if (value.allDay) {
     return {
       startsAt: local(value.startDate),
-      endsAt: addDays(local(value.endDate), 1),
+      endsAt: startOfDay(addDays(local(value.endDate), 1)),
     };
   }
   return {
