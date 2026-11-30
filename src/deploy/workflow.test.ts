@@ -467,7 +467,11 @@ describe("deploy.yml: the steps (AC-1, AC-2)", () => {
 
   // CAL-103 AC-2. Every `${{ }}` in the whole step (run, with, env, any key),
   // compacted, as a sorted list - not contextRefs, which sees only the
-  // `secrets.X` / `vars.X` dot spelling. Duplicates count.
+  // `secrets.X` / `vars.X` dot spelling. Duplicates count. The list regex
+  // stops at the first `}`, so an expression holding a brace
+  // (`${{ format('{0}', secrets.X) }}`) is not matched at all; the count of
+  // opening delimiters over the same serialised step is what catches it
+  // (CAL-103 R-1).
   test("functions deploy is handed exactly the access token and the project ref, and references no other secret or variable", () => {
     const step = stepFor("supabase-functions-deploy");
     const env = step.env ?? {};
@@ -483,13 +487,18 @@ describe("deploy.yml: the steps (AC-1, AC-2)", () => {
       isExpr(env.SUPABASE_PROJECT_REF, "vars", "SUPABASE_PROJECT_REF"),
       `SUPABASE_PROJECT_REF = ${String(env.SUPABASE_PROJECT_REF)}`,
     ).toBe(true);
-    const exprs = [...JSON.stringify(step).matchAll(/\$\{\{[^}]*\}\}/g)]
+    const serialised = JSON.stringify(step);
+    const exprs = [...serialised.matchAll(/\$\{\{[^}]*\}\}/g)]
       .map((m) => compactExpr(m[0]))
       .sort();
     expect(exprs).toEqual([
       `\${{secrets.SUPABASE_ACCESS_TOKEN}}`,
       `\${{vars.SUPABASE_PROJECT_REF}}`,
     ]);
+    expect(
+      serialised.split("${{").length - 1,
+      `opening \${{ delimiters in the functions step: ${serialised}`,
+    ).toBe(2);
   });
 
   test("dist/ is deployed with wrangler-action to the Pages project in vars.CLOUDFLARE_PAGES_PROJECT, as the production branch main", () => {
