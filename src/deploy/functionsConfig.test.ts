@@ -256,3 +256,22 @@ describe("supabase/config.toml names an import map for every deployed function (
     },
   );
 });
+
+// CAL-102, Contract Block 2. The gateway's JWT check is what stops an anonymous
+// caller reaching a function at all; `send-reminders` trusts a service-role
+// claim that only a verified token can carry (audit C2). The key is read from
+// the PARSED stanza and pinned with `toBe(true)`, so `false`, an absent key
+// (the CLI default is not relied on) and the string "true" all fail. Rows come
+// from SLUGS - the directories with an index.ts - never from the stanzas, so a
+// function with no stanza, or a renamed one, fails by name.
+describe("supabase/config.toml sets verify_jwt = true for every deployed function (CAL-102)", () => {
+  test.each(SLUGS)(
+    "[functions.%s] sets verify_jwt to the boolean true",
+    (slug) => {
+      expect(
+        STANZAS[slug]?.verify_jwt,
+        `[functions.${slug}] in supabase/config.toml must set verify_jwt = true, written out: false, a missing key or a missing stanza leaves ${slug} callable without a verified JWT`,
+      ).toBe(true);
+    },
+  );
+});
