@@ -223,9 +223,11 @@ const ALLOWED_REFS: Record<Role, string[]> = {
     "vars.SUPABASE_PROJECT_REF",
     "vars.SUPABASE_POOLER_HOST",
   ],
+  // CAL-103: the token and the ref only. The DB password was allowed here
+  // while the step ran `supabase link`; Return 1 removed the link, and the
+  // stale allowance let the password leak into this step unnoticed (W16).
   "supabase-functions-deploy": [
     "secrets.SUPABASE_ACCESS_TOKEN",
-    "secrets.SUPABASE_DB_PASSWORD",
     "vars.SUPABASE_PROJECT_REF",
   ],
   "pages-deploy": [
@@ -243,10 +245,12 @@ function isExpr(value: unknown, ctx: "secrets" | "vars", name: string) {
   );
 }
 
-/** The source a Supabase step's env name must come from. */
+/**
+ * The source the functions deploy step's env names must come from. CAL-103:
+ * no SUPABASE_DB_PASSWORD - the step has not needed it since Return 1.
+ */
 const SUPABASE_ENV: [string, "secrets" | "vars"][] = [
   ["SUPABASE_ACCESS_TOKEN", "secrets"],
-  ["SUPABASE_DB_PASSWORD", "secrets"],
   ["SUPABASE_PROJECT_REF", "vars"],
 ];
 
@@ -288,6 +292,24 @@ describe("deploy.yml: when it runs (AC-1, AC-2)", () => {
     expect(c.group).toBeTypeOf("string");
     expect((c.group as string).trim()).not.toBe("");
     expect(c["cancel-in-progress"]).toBe(false);
+  });
+
+  // CAL-103 AC-1. A group built from an expression (`deploy-${{ github.sha }}`)
+  // gives every run its own group, so nothing queues and two migrations race.
+  // The needle is the opening delimiter alone: GitHub evaluates nothing else in
+  // a group name, and no context name or spacing gets past it. The group's
+  // value is deliberately not pinned - any other constant still passes.
+  test(`every deploy shares one concurrency group: the group is a constant with no \${{ }} expression in it`, () => {
+    const c = workflow().concurrency as Json;
+    expect(c, "concurrency must be a mapping").toBeTypeOf("object");
+    expect(c).not.toBeNull();
+    const group = c.group;
+    expect(group, "concurrency.group").toBeTypeOf("string");
+    expect((group as string).trim(), "concurrency.group is blank").not.toBe("");
+    expect(
+      group as string,
+      "concurrency.group holds an expression",
+    ).not.toContain("${{");
   });
 });
 
@@ -441,6 +463,33 @@ describe("deploy.yml: the steps (AC-1, AC-2)", () => {
         expect(isExpr(v, ctx, name), `${role} ${k} = ${String(v)}`).toBe(true);
       }
     }
+  });
+
+  // CAL-103 AC-2. Every `${{ }}` in the whole step (run, with, env, any key),
+  // compacted, as a sorted list - not contextRefs, which sees only the
+  // `secrets.X` / `vars.X` dot spelling. Duplicates count.
+  test("functions deploy is handed exactly the access token and the project ref, and references no other secret or variable", () => {
+    const step = stepFor("supabase-functions-deploy");
+    const env = step.env ?? {};
+    expect(Object.keys(env).sort()).toEqual([
+      "SUPABASE_ACCESS_TOKEN",
+      "SUPABASE_PROJECT_REF",
+    ]);
+    expect(
+      isExpr(env.SUPABASE_ACCESS_TOKEN, "secrets", "SUPABASE_ACCESS_TOKEN"),
+      `SUPABASE_ACCESS_TOKEN = ${String(env.SUPABASE_ACCESS_TOKEN)}`,
+    ).toBe(true);
+    expect(
+      isExpr(env.SUPABASE_PROJECT_REF, "vars", "SUPABASE_PROJECT_REF"),
+      `SUPABASE_PROJECT_REF = ${String(env.SUPABASE_PROJECT_REF)}`,
+    ).toBe(true);
+    const exprs = [...JSON.stringify(step).matchAll(/\$\{\{[^}]*\}\}/g)]
+      .map((m) => compactExpr(m[0]))
+      .sort();
+    expect(exprs).toEqual([
+      `\${{secrets.SUPABASE_ACCESS_TOKEN}}`,
+      `\${{vars.SUPABASE_PROJECT_REF}}`,
+    ]);
   });
 
   test("dist/ is deployed with wrangler-action to the Pages project in vars.CLOUDFLARE_PAGES_PROJECT, as the production branch main", () => {
