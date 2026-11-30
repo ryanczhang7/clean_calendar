@@ -3155,3 +3155,34 @@ describe("CAL-057 the Reminder field in the sheet (AC-2, AC-3, AC-4, Block 4)", 
     });
   });
 });
+
+// CAL-099 AC-2 (audit EPIC-03-2026-11-29, Decided 3, survivor K145).
+// Earned by KindPicker.tsx:145 as tabIndex={1}: the open list is then the
+// one element in the sheet with a positive tabindex. The second test is the
+// control: with the list closed the mutant is not rendered, so it passes
+// either way.
+describe("CAL-099 AC-2: nothing in the sheet has a positive tabindex", () => {
+  const tabindexed = (dialog: HTMLElement) => [
+    ...dialog.querySelectorAll("[tabindex]"),
+  ];
+  const positive = (dialog: HTMLElement) =>
+    tabindexed(dialog)
+      .map((el) => el.getAttribute("tabindex"))
+      .filter((value) => Number(value) > 0);
+
+  it("a new event with the kind list open: the list has a tabindex, and no tabindex in the sheet is above 0", async () => {
+    const { user } = await openSheet(createAllDay(oct(15)));
+    await user.click(screen.getByRole("button", { name: "Kind, Gym" }));
+    const dialog = sheet("New event");
+    const list = within(dialog).getByRole("listbox", { name: "Kind" });
+    expect(tabindexed(dialog)).toContain(list);
+    expect(positive(dialog)).toStrictEqual([]);
+  });
+
+  it("control: a new event with the kind list closed has no tabindex above 0", async () => {
+    await openSheet(createAllDay(oct(15)));
+    const dialog = sheet("New event");
+    expect(within(dialog).queryByRole("listbox")).toBeNull();
+    expect(positive(dialog)).toStrictEqual([]);
+  });
+});

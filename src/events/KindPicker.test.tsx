@@ -499,3 +499,12 @@ describe("CAL-055 AC-7: exactly one option shows as active", () => {
     expect(option("Travel")).not.toHaveAttribute("data-active");
   });
 });
+
+// CAL-099 AC-1 (audit EPIC-03-2026-11-29, Decided 3, survivor K145).
+describe("CAL-099 AC-1: the open list is focusable but outside the tab order", () => {
+  it('the open listbox has tabindex "-1" exactly', async () => {
+    const { user } = renderPicker(GYM.id);
+    await user.click(trigger("Gym"));
+    expect(listbox()).toHaveAttribute("tabindex", "-1");
+  });
+});
