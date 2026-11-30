@@ -1,4 +1,9 @@
-import { addDays, differenceInCalendarDays, format } from "date-fns";
+import {
+  addDays,
+  differenceInCalendarDays,
+  format,
+  startOfDay,
+} from "date-fns";
 import type {
   Event,
   EventPatch,
@@ -240,7 +245,7 @@ export function toInstants(value: EventFormValue): {
   if (value.allDay) {
     return {
       startsAt: local(value.startDate),
-      endsAt: addDays(local(value.endDate), 1),
+      endsAt: startOfDay(addDays(local(value.endDate), 1)),
     };
   }
   return {
