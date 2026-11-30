@@ -262,10 +262,16 @@ describe("supabase/config.toml names an import map for every deployed function (
 // claim that only a verified token can carry (audit C2). The key is read from
 // the PARSED stanza and pinned with `toBe(true)`, so `false`, an absent key
 // (the CLI default is not relied on) and the string "true" all fail. Rows come
-// from SLUGS - the directories with an index.ts - never from the stanzas, so a
-// function with no stanza, or a renamed one, fails by name.
+// from SLUGS - the directories with an index.ts - united with the stanza keys,
+// never from the stanzas alone: a function with no stanza, or a renamed one,
+// fails by name, and a function declared only in config.toml (an entrypoint
+// outside supabase/functions/<slug>/index.ts) still gets a row (CAL-102 R-1).
+const VERIFY_JWT_ROWS = [
+  ...new Set([...SLUGS, ...Object.keys(STANZAS)]),
+].sort();
+
 describe("supabase/config.toml sets verify_jwt = true for every deployed function (CAL-102)", () => {
-  test.each(SLUGS)(
+  test.each(VERIFY_JWT_ROWS)(
     "[functions.%s] sets verify_jwt to the boolean true",
     (slug) => {
       expect(
