@@ -1253,3 +1253,47 @@ describe("validate with a cleared start date, all-day (CAL-100 AC-1, AC-2)", () 
     ).toStrictEqual({ end: END_ERROR, repeatUntil: REPEAT_UNTIL_ERROR });
   });
 });
+
+describe("an all-day end date before the start, where the end date has no midnight (CAL-100 R-1)", () => {
+  // CAL-100 R-1 (diff review round 1, Should fix 1). In Africa/Cairo the
+  // clocks go from 00:00 to 01:00 on 2026-04-24 (tz 2026b), so that day has no
+  // local midnight. An all-day event's end instant is the local midnight
+  // AFTER its last day (CAL-009: [D 00:00, D+n 00:00), endsAt exclusive), so
+  // ending on 2026-04-24 must end at 25 Apr 00:00 +03:00, which is
+  // 2026-04-24T21:00:00.000Z - written out by hand, not computed with a date
+  // library. And an end date one day before the start is refused there as
+  // everywhere else.
+  // Restored to the zone NAME in force before, never by deleting TZ, as the
+  // CAL-024 block above does.
+  function inZone<T>(tz: string, fn: () => T): T {
+    const before =
+      process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    process.env.TZ = tz;
+    try {
+      return fn();
+    } finally {
+      process.env.TZ = before;
+    }
+  }
+
+  it("with the device in Africa/Cairo, an all-day event ending 24 Apr 2026 and starting 25 Apr 2026 is refused with the end error", () => {
+    const [device, errors] = inZone("Africa/Cairo", () => [
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      validate(allDayValue({ startDate: "2026-04-25", endDate: "2026-04-24" })),
+    ]);
+    // The instrument first: the zone switch took effect.
+    expect(device).toBe("Africa/Cairo");
+    expect(errors).toStrictEqual({ end: END_ERROR });
+  });
+
+  it("with the device in Africa/Cairo, an all-day event whose last day is 24 Apr 2026 ends at the local midnight of 25 Apr, not at 01:00", () => {
+    const [device, endsAt] = inZone("Africa/Cairo", () => [
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      toInstants(
+        allDayValue({ startDate: "2026-04-23", endDate: "2026-04-24" }),
+      ).endsAt.toISOString(),
+    ]);
+    expect(device).toBe("Africa/Cairo");
+    expect(endsAt).toBe("2026-04-24T21:00:00.000Z");
+  });
+});
