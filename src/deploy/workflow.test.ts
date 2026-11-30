@@ -329,6 +329,40 @@ describe("deploy.yml: the job and its environment (AC-1)", () => {
     expect(contextRefs(workflowLevel)).toEqual([]);
     expect(contextRefs(jobLevel)).toEqual([]);
   });
+
+  // CAL-105 AC-1, AC-2 (Contract Block 2). contextRefs sees only the dot
+  // spelling and its regex stops at the first `}`, so `secrets['X']` and
+  // `format('{0}', secrets.X)` at job level pass the case above. The opening
+  // delimiter is what every spelling needs before GitHub evaluates it, so this
+  // counts it - the CAL-103 R-1 idiom. Zero, not "no secret": neither slice
+  // holds any expression today; a story that needs one changes this case.
+  test(`nothing outside the steps holds a \${{ }} expression: no secret or variable reaches every step, in any spelling`, () => {
+    const { jobs: _jobs, ...workflowLevel } = workflow();
+    const workflowText = JSON.stringify(workflowLevel);
+    expect(
+      workflowText.split("${{").length - 1,
+      `opening \${{ delimiters at workflow level: ${workflowText}`,
+    ).toBe(0);
+    for (const [name, job] of Object.entries(jobs())) {
+      const { steps: _steps, ...jobLevel } = job;
+      const jobText = JSON.stringify(jobLevel);
+      expect(
+        jobText.split("${{").length - 1,
+        `opening \${{ delimiters in job ${name} outside its steps: ${jobText}`,
+      ).toBe(0);
+    }
+  });
+
+  // CAL-105 AC-3 (Contract Block 3). The workflow-level block is the only one
+  // that decides whether deploys queue; a job-level block is a second place
+  // that rule could be reversed. Absence, not a flag value: no needle.
+  test("no job declares a concurrency of its own: the workflow-level block alone decides that deploys queue", () => {
+    for (const [name, job] of Object.entries(jobs())) {
+      expect(job, `job ${name} declares concurrency`).not.toHaveProperty(
+        "concurrency",
+      );
+    }
+  });
 });
 
 describe("deploy.yml: the steps (AC-1, AC-2)", () => {
@@ -524,6 +558,23 @@ describe("deploy.yml: the steps (AC-1, AC-2)", () => {
       expect(contextRefs(s.run ?? ""), `${role} run`).toEqual([]);
     }
     expect(leaks).toEqual([]);
+  });
+
+  // CAL-105 AC-6 (Contract Block 3a). The case above reads through
+  // contextRefs, blind to `secrets['X']` and to an expression holding a brace.
+  // Each allowed reference is its own expression today, so a step holds
+  // exactly as many opening delimiters as its role's allow-list is long.
+  // Equality, not "at most": a reshaped step changes this case on purpose.
+  test(`no step holds more \${{ }} expressions than the references its role is allowed: no secret or variable leaks to a step in any spelling`, () => {
+    for (const s of steps()) {
+      const role = roleOf(s);
+      const allowed = ALLOWED_REFS[role as Role] ?? [];
+      const serialised = JSON.stringify(s);
+      expect(
+        serialised.split("${{").length - 1,
+        `opening \${{ delimiters in the ${role} step: ${serialised}`,
+      ).toBe(allowed.length);
+    }
   });
 
   test("exactly the four settled secrets and six settled variables are referenced", () => {
