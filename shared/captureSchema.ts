@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+// Before any schema is built: skips zod's `new Function` eval probe and its
+// generated parsers, which `script-src 'self'` refuses (CAL-106).
+z.config({ jitless: true });
+
 /**
  * The capture vocabulary (CAL-018). `missing` and `confidence` name fields in
  * these terms; the proposal carries the kind as `kindName`.
