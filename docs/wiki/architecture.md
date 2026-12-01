@@ -174,6 +174,30 @@ transaction - and prefills the capture screen (CAL-022).
 - **Observability**: `capture_jobs` is the log for captures; Supabase function
   logs for the rest. No third-party service.
 
+## Response headers
+
+- **Where:** the `/*` rule of `public/_headers` (CAL-106) sends a
+  `Content-Security-Policy`, `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: strict-origin-when-cross-origin` on every response;
+  `src/deploy/hostingFiles.test.ts` pins the exact values.
+- **Changing what the app loads changes the policy, in the same story:** a new
+  external origin, an inline script or style, a web font, a `blob:` image or
+  worker (supabase-js `realtime.worker`, for one) is refused in production
+  until the policy names it. The browser suite does not run under the policy
+  yet (CAL-107), so the unit tests and a check of the live site are the guard.
+- **Supabase origin is a wildcard** (`https://*.supabase.co`,
+  `wss://*.supabase.co`): `_headers` is static, and naming the project would
+  commit its ref, against `deployment.md`'s "names, never values". The cost:
+  injected script could still reach some other Supabase project.
+- **zod runs jitless:** `shared/captureSchema.ts` sets
+  `z.config({ jitless: true })` before its first schema, so zod never calls
+  `new Function` (refused under `script-src 'self'`). It is the only client
+  module that imports zod; a new one must import it first, or set the same
+  config, or the eval probe comes back as a policy violation on every load.
+- **No `Strict-Transport-Security`** from this file: `.dev` is HSTS-preloaded.
+  A custom domain would need it.
+
 ## Decisions
 
 | Decision | Chosen | Alternatives, and why they lost |
