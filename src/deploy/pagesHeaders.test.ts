@@ -62,6 +62,29 @@ const notFound: Downstream = (_req, res) => {
   res.end("not found");
 };
 
+/** Node's flat array form: writeHead(status, [name, value, name, value, ...]). */
+const viaWriteHeadArray: Downstream = (_req, res) => {
+  res.writeHead(200, [
+    "Cache-Control",
+    "max-age=120",
+    "X-Other",
+    "kept-array",
+    "Content-Security-Policy",
+    "default-src *",
+  ]);
+  res.end("ok");
+};
+
+/** The three-argument form: writeHead(status, statusMessage, headers). */
+const viaWriteHeadMessage: Downstream = (_req, res) => {
+  res.writeHead(200, "OK", {
+    "Cache-Control": "max-age=180",
+    "X-Other": "kept-message",
+    "Content-Security-Policy": "default-src *",
+  });
+  res.end("ok");
+};
+
 const cleanups: (() => Promise<void> | void)[] = [];
 
 afterEach(async () => {
@@ -204,6 +227,22 @@ describe("the preview sends the file's headers for a path, over the server's own
       "/a/b",
     );
     expect(res.headers.get("x-test")).toBe("first, second");
+  });
+
+  test("a header the file gives the path replaces the value the server's handler passed to writeHead as Node's flat [name, value, ...] array, and the handler's other names are kept as set", async () => {
+    const res = await serve(FILE, "/sw.js", viaWriteHeadArray);
+    // Headers.get joins duplicates with ", ", so a value sent twice shows here.
+    expect(res.headers.get("cache-control")).toBe("no-cache");
+    expect(res.headers.get("content-security-policy")).toBe(POLICY);
+    expect(res.headers.get("x-other")).toBe("kept-array");
+  });
+
+  test("a header the file gives the path replaces the value the server's handler passed to writeHead(status, message, headers), and the handler's other names are kept as set", async () => {
+    const res = await serve(FILE, "/sw.js", viaWriteHeadMessage);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-cache");
+    expect(res.headers.get("content-security-policy")).toBe(POLICY);
+    expect(res.headers.get("x-other")).toBe("kept-message");
   });
 });
 

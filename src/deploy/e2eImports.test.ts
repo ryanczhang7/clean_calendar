@@ -28,8 +28,10 @@ const FIXTURE = "e2e/fixtures/csp.ts";
 
 /**
  * Every import declaration in `text` that takes a value (not only types) from
- * @playwright/test, as `path: <the import, on one line>`. Empty for the
- * fixture itself.
+ * @playwright/test, and every export declaration that re-exports a value from
+ * it (CAL-107 R-2: a helper re-exporting `test` would let a spec escape the
+ * fixture), as `path: <the declaration, on one line>`. Empty for the fixture
+ * itself.
  */
 function valueImportsFromPlaywright(path: string, text: string): string[] {
   if (path === FIXTURE) return [];
@@ -42,6 +44,23 @@ function valueImportsFromPlaywright(path: string, text: string): string[] {
   );
   const found: string[] = [];
   for (const statement of source.statements) {
+    if (ts.isExportDeclaration(statement)) {
+      const from = statement.moduleSpecifier;
+      if (from === undefined || !ts.isStringLiteral(from)) continue;
+      if (from.text !== PLAYWRIGHT) continue;
+      const names = statement.exportClause;
+      const typeOnly =
+        statement.isTypeOnly ||
+        (names !== undefined &&
+          ts.isNamedExports(names) &&
+          names.elements.every((e) => e.isTypeOnly));
+      if (!typeOnly) {
+        found.push(
+          `${path}: ${statement.getText(source).replace(/\s+/g, " ")}`,
+        );
+      }
+      continue;
+    }
     if (!ts.isImportDeclaration(statement)) continue;
     const from = statement.moduleSpecifier;
     if (!ts.isStringLiteral(from) || from.text !== PLAYWRIGHT) continue;
@@ -118,6 +137,38 @@ describe("only the CSP fixture takes values from @playwright/test (AC-7)", () =>
         valueImportsFromPlaywright("e2e/a.spec.ts", `${line}\n`),
         line,
       ).toHaveLength(1);
+    }
+  });
+
+  test("rejects a value re-export from @playwright/test, named or star (AC-7 control, R-2)", () => {
+    for (const line of [
+      'export { test, expect } from "@playwright/test";',
+      'export * from "@playwright/test";',
+      'export * as pw from "@playwright/test";',
+      'export { type Page, test } from "@playwright/test";',
+      'export {\n  expect,\n  test,\n} from "@playwright/test";',
+    ]) {
+      const found = valueImportsFromPlaywright("e2e/helpers.ts", `${line}\n`);
+      expect(found, line).toHaveLength(1);
+      expect(found[0], line).toContain("e2e/helpers.ts");
+    }
+  });
+
+  test("accepts a type-only re-export from @playwright/test, and re-exports from any other module (AC-7 control, R-2)", () => {
+    for (const line of [
+      'export type { Page } from "@playwright/test";',
+      'export { type Locator, type Page } from "@playwright/test";',
+      'export { test, expect } from "./fixtures/csp.ts";',
+      'export * from "./fixtures/session.ts";',
+      "export { local as other };",
+    ]) {
+      expect(
+        valueImportsFromPlaywright(
+          "e2e/helpers.ts",
+          `const local = 1;\n${line}\n`,
+        ),
+        line,
+      ).toEqual([]);
     }
   });
 
