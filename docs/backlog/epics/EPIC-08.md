@@ -2,7 +2,7 @@
 id: EPIC-08
 title: Shipped and smoke-tested
 status: todo
-stories: [CAL-030, CAL-031]
+stories: [CAL-030, CAL-031, CAL-102, CAL-103, CAL-104, CAL-105, CAL-106, CAL-107]
 ---
 
 ## Goal
