@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures/csp.ts";
 import { precachedUrls } from "./precache.ts";
 
 // CAL-017 AC-2, Contract Block 2. Reads the build output with node:fs; no

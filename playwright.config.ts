@@ -25,6 +25,21 @@ function appEnv(): Record<string, string> {
   }
 }
 
+/**
+ * CAL-107 Contract Block 3: the app's env plus the one widening the preview
+ * may make to the file's policy - the local Supabase origin and its `ws:`
+ * form (realtime, src/sync/realtime.ts) in connect-src. Built from the same
+ * VITE_SUPABASE_URL the build is given, so the two cannot disagree.
+ */
+function previewEnv(): Record<string, string> {
+  const env = appEnv();
+  const origin = env.VITE_SUPABASE_URL ?? "";
+  return {
+    ...env,
+    PREVIEW_CSP_EXTRA_CONNECT_SRC: `${origin} ${origin.replace(/^http/, "ws")}`,
+  };
+}
+
 const chrome = { ...devices["Desktop Chrome"] };
 
 export default defineConfig({
@@ -75,7 +90,7 @@ export default defineConfig({
       url: "http://localhost:4173",
       reuseExistingServer: !process.env.CI,
       // Playwright merges this over process.env, so PATH survives.
-      env: appEnv(),
+      env: previewEnv(),
     },
   ],
 });

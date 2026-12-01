@@ -1,4 +1,5 @@
 import { format } from "date-fns";
+import { watchCsp } from "./fixtures/csp.ts";
 import {
   PROPOSED_DAY_OF_MONTH,
   resetStub,
@@ -117,6 +118,9 @@ test("an all-day event created from a day cell in Restaurant reservations shows 
   // persistence is a NEW context, whose month comes from Postgres via sync.
   const fresh = await browser.newContext({ baseURL });
   try {
+    // CAL-107 Block 4: a context made by hand is not the fixture's, so it is
+    // watched here and judged before it closes.
+    const freshCsp = await watchCsp(fresh);
     await injectSession(fresh, await ownerSession());
     const again = await fresh.newPage();
     await again.goto(`/month/${month}`);
@@ -128,6 +132,7 @@ test("an all-day event created from a day cell in Restaurant reservations shows 
       "the chip in a fresh browser context, read from the server",
     ).toBeVisible();
     await expect(chipAgain).toHaveCSS("background-color", RESTAURANT_LIGHT);
+    await freshCsp.assertNone();
   } finally {
     await fresh.close();
   }
