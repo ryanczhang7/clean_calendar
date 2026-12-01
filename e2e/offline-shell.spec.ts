@@ -1,4 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures/csp.ts";
 
 // CAL-017 AC-3 and AC-5, Contract Block 5. Runs against `vite preview` on
 // :4173 (playwright.config.ts webServer, which builds first). No Supabase

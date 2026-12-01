@@ -184,8 +184,21 @@ transaction - and prefills the capture screen (CAL-022).
 - **Changing what the app loads changes the policy, in the same story:** a new
   external origin, an inline script or style, a web font, a `blob:` image or
   worker (supabase-js `realtime.worker`, for one) is refused in production
-  until the policy names it. The browser suite does not run under the policy
-  yet (CAL-107), so the unit tests and a check of the live site are the guard.
+  until the policy names it. The browser suite catches it locally (below).
+- **The browser suite runs under the same file** (CAL-107):
+  `pagesHeadersPreview` in `src/deploy/pagesHeaders.ts`, a `vite preview`-only
+  plugin, sends `dist/_headers` the way Pages does, the file's headers
+  replacing the server's for the same name. The one difference from
+  production is `connect-src`, which also gets the loopback origins in
+  `PREVIEW_CSP_EXTRA_CONNECT_SRC` (`http`/`ws` on `127.0.0.1` or `localhost`
+  only; anything else, a missing `dist/_headers`, or a policy with no
+  `connect-src` stops the preview from starting). Every spec takes `test`
+  from `e2e/fixtures/csp.ts` (`src/deploy/e2eImports.test.ts` enforces it),
+  which fails a test on any `securitypolicyviolation` it did not take.
+  Limits: the check flushes only pages still open when the test ends, so a
+  violation on a page the test closed, or on a document still loading after
+  a last-statement navigation, is not counted; and the service worker is not
+  covered, since violations are read from documents.
 - **Supabase origin is a wildcard** (`https://*.supabase.co`,
   `wss://*.supabase.co`): `_headers` is static, and naming the project would
   commit its ref, against `deployment.md`'s "names, never values". The cost:

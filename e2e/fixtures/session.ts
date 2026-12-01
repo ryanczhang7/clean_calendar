@@ -1,8 +1,11 @@
 import { execSync } from "node:child_process";
-import { type BrowserContext, test as base, expect } from "@playwright/test";
+import type { BrowserContext } from "@playwright/test";
 import type { Session } from "@supabase/supabase-js";
 import { DEFAULT_KINDS } from "../../src/kinds/defaultKinds.ts";
 import { TEST_PASSWORD } from "../../supabase/tests/helpers.ts";
+// CAL-107 Block 6: `test` builds on the CSP fixture, so every spec that takes
+// it from here is judged for policy violations too (the auto `csp` fixture).
+import { test as base, expect } from "./csp.ts";
 
 // CAL-031 Contract Block 2: the owner's session, injected rather than signed
 // in through Google, and a PostgREST helper so a spec does not walk the UI for
