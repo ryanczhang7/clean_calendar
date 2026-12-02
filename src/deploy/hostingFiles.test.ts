@@ -489,3 +489,77 @@ describe("index.html needs nothing the policy refuses (AC-5)", () => {
     expect(inlineViolations(html)).toEqual([]);
   });
 });
+
+// CAL-108 AC-1, Contract Block 2. The four security headers are set by the
+// `/*` rule and by nothing else (docs/wiki/architecture.md, "Response
+// headers"). Pages applies every matching rule and joins repeated headers, so
+// a second rule setting one of them would add to or override the `/*` value
+// on the paths it covers - including paths PROBE_PATHS does not list.
+const SECURITY_HEADER_NAMES = [
+  "content-security-policy",
+  "x-frame-options",
+  "x-content-type-options",
+  "referrer-policy",
+];
+
+/**
+ * One `pattern: name` entry per header line, in any rule, whose lower-cased
+ * name is one of the four security headers; file order, repeats kept.
+ */
+function securityHeaderSetters(rules: Rule[]): string[] {
+  return rules.flatMap((rule) =>
+    rule.headers
+      .map(([name]) => name.toLowerCase())
+      .filter((name) => SECURITY_HEADER_NAMES.includes(name))
+      .map((name) => `${rule.pattern}: ${name}`),
+  );
+}
+
+const ONLY_UNDER_SPLAT = [
+  "/*: content-security-policy",
+  "/*: referrer-policy",
+  "/*: x-content-type-options",
+  "/*: x-frame-options",
+];
+
+const SPLAT_RULE = [
+  "/*",
+  "  Content-Security-Policy: default-src 'self'",
+  "  X-Frame-Options: DENY",
+  "  X-Content-Type-Options: nosniff",
+  "  Referrer-Policy: strict-origin-when-cross-origin",
+].join("\n");
+
+describe("the security-header setter check (instrument controls, CAL-108)", () => {
+  test("control: a second rule setting x-frame-options in lower case is reported against that rule", () => {
+    const setters = securityHeaderSetters(
+      parseHeaders(`${SPLAT_RULE}\n/x\n  x-frame-options: SAMEORIGIN\n`),
+    );
+    // Contract Block 3: contains `/x: x-frame-options`, five entries. Pinned
+    // as the whole list, in file order.
+    expect(setters).toEqual([
+      "/*: content-security-policy",
+      "/*: x-frame-options",
+      "/*: x-content-type-options",
+      "/*: referrer-policy",
+      "/x: x-frame-options",
+    ]);
+    expect([...setters].sort()).not.toEqual(ONLY_UNDER_SPLAT);
+  });
+
+  test("control: a /sw.js rule that sets only Cache-Control beside the /* rule is accepted", () => {
+    const setters = securityHeaderSetters(
+      parseHeaders(`/sw.js\n  Cache-Control: no-cache\n${SPLAT_RULE}\n`),
+    );
+    expect([...setters].sort()).toEqual(ONLY_UNDER_SPLAT);
+  });
+});
+
+describe("public/_headers sets each security header once, under /* only (CAL-108 AC-1)", () => {
+  test("each of the four security headers is set by exactly one line in the file, and that line is in the /* rule", () => {
+    expect(
+      [...securityHeaderSetters(parseHeaders(readHeaders()))].sort(),
+      "every `pattern: header` line setting a security header",
+    ).toEqual(ONLY_UNDER_SPLAT);
+  });
+});
