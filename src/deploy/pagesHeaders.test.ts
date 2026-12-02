@@ -348,6 +348,16 @@ describe("extra sources are loopback http/ws with a port, or the preview refuses
     ["http://127.0.0.1.example.com:80", "http://127.0.0.1.example.com:80"],
     ["https://127.0.0.1:54321", "https://127.0.0.1:54321"],
     ["http://127.0.0.1:54321; script-src *", "http://127.0.0.1:54321;"],
+    [
+      "https://evil.test/http://127.0.0.1:54321",
+      "https://evil.test/http://127.0.0.1:54321",
+    ],
+    ["http://127.0.0.1:", "http://127.0.0.1:"],
+    ["http://127.0.0.1:123456", "http://127.0.0.1:123456"],
+    ["http://127a0b0c1:54321", "http://127a0b0c1:54321"],
+    ["http://127a0.0.1:54321", "http://127a0.0.1:54321"],
+    ["http://127.0a0.1:54321", "http://127.0a0.1:54321"],
+    ["http://127.0.0a1:54321", "http://127.0.0a1:54321"],
   ];
   const ACCEPTED = [
     "http://127.0.0.1:54321",
