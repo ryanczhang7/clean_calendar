@@ -15,7 +15,9 @@ import { describe, expect, test } from "vitest";
 // and not-yet-committed alike, the answer the phase lock uses), and each is
 // PARSED with the TypeScript compiler, not matched with a regex: imports span
 // lines (e2e/smoke.spec.ts) and `type` can sit on the declaration or on each
-// specifier.
+// specifier. CAL-110: every script Playwright could run is read (.ts .tsx .mts
+// .cts .js .jsx .mjs .cjs, see SCRIPT_KINDS), each parsed in the script kind of
+// its extension; before, only `.ts` was read, so a `.js` spec escaped.
 //
 // Passes on arrival once RED has switched the imports, so it is earned by the
 // story's DV-2: mutate.sh points e2e/boot.spec.ts back at @playwright/test and
@@ -25,6 +27,42 @@ const REPO = join(import.meta.dirname, "..", "..");
 const PLAYWRIGHT = "@playwright/test";
 /** The one file that may take values from @playwright/test: it builds `test`. */
 const FIXTURE = "e2e/fixtures/csp.ts";
+
+/**
+ * CAL-110. The script kind the parser is given, per extension: the eight of
+ * Playwright's default testMatch, `**\/*.@(spec|test).?(c|m)[jt]s?(x)`, which
+ * applies because playwright.config.ts sets no testMatch. The kind matters:
+ * read as plain TS, a backtick in JSX text opens a template literal that
+ * swallows a later import; read as TSX or JS, a `<number>x` type assertion
+ * does the same.
+ */
+const SCRIPT_KINDS: ReadonlyArray<readonly [string, ts.ScriptKind]> = [
+  [".mts", ts.ScriptKind.TS],
+  [".cts", ts.ScriptKind.TS],
+  [".ts", ts.ScriptKind.TS],
+  [".tsx", ts.ScriptKind.TSX],
+  [".mjs", ts.ScriptKind.JS],
+  [".cjs", ts.ScriptKind.JS],
+  [".js", ts.ScriptKind.JS],
+  [".jsx", ts.ScriptKind.JSX],
+];
+
+/**
+ * Whether the guard parses `path`: a case-sensitive suffix test over the eight
+ * extensions. It does not look for `.spec.` or `.test.`: a helper's re-export
+ * is an escape route too (CAL-107 R-2). Anything else the listing returns, the
+ * functions.env fixture among them, is never opened.
+ */
+function isScript(path: string): boolean {
+  return SCRIPT_KINDS.some(([ext]) => path.endsWith(ext));
+}
+
+/** The kind for `path`'s extension; plain TS for anything else, as before. */
+function scriptKind(path: string): ts.ScriptKind {
+  return (
+    SCRIPT_KINDS.find(([ext]) => path.endsWith(ext))?.[1] ?? ts.ScriptKind.TS
+  );
+}
 
 /**
  * Every import declaration in `text` that takes a value (not only types) from
@@ -40,7 +78,7 @@ function valueImportsFromPlaywright(path: string, text: string): string[] {
     text,
     ts.ScriptTarget.Latest,
     true,
-    ts.ScriptKind.TS,
+    scriptKind(path),
   );
   const found: string[] = [];
   for (const statement of source.statements) {
@@ -97,7 +135,7 @@ async function e2eFiles(): Promise<string[]> {
 // Budget. Measured LOCALLY on the Windows/Git Bash dev host at CAL-107 RED
 // (2026-12-01): `classify.sh --list test e2e` took 1.4 s from a shell. Not
 // measured on CI. 30 s is about 20x that, so the test stays well under a
-// quarter of its timeout. The parse of ~14 files is milliseconds. No hooks in
+// quarter of its timeout. The parse of the ~13 scripts is milliseconds. No hooks in
 // this file, so no hook budget is needed.
 const LIST_BUDGET_MS = 30_000;
 
@@ -187,10 +225,44 @@ describe("only the CSP fixture takes values from @playwright/test (AC-7)", () =>
     ).toHaveLength(1);
   });
 
+  test("selects every script Playwright could run (.ts .tsx .mts .cts .js .jsx .mjs .cjs) and nothing else, never the functions.env fixture (CAL-110 AC-1)", () => {
+    const listed = [
+      "e2e/a.spec.ts",
+      "e2e/b.spec.js",
+      "e2e/c.spec.mts",
+      "e2e/d.spec.tsx",
+      "e2e/fixtures/functions.env",
+      "e2e/README.md",
+    ];
+    expect(listed.filter(isScript)).toEqual([
+      "e2e/a.spec.ts",
+      "e2e/b.spec.js",
+      "e2e/c.spec.mts",
+      "e2e/d.spec.tsx",
+    ]);
+  });
+
+  test("rejects a .js, .mts or .tsx spec that takes test from @playwright/test, parsing each in the script kind of its extension (CAL-110 AC-2)", () => {
+    const importLine = 'import { test } from "@playwright/test";\n';
+    for (const [path, text] of [
+      ["e2e/k.spec.js", importLine],
+      ["e2e/k.spec.mts", importLine],
+      // K-1: read as plain TS, the backtick in the JSX text opens a template
+      // literal that swallows the import on the next line.
+      ["e2e/k.spec.tsx", `const label = <p>\`</p>;\n${importLine}`],
+      // K-2: read as TSX or JS, the type assertion swallows the import.
+      ["e2e/k.spec.mts", `const n = <number>(1 as unknown);\n${importLine}`],
+    ] as const) {
+      const found = valueImportsFromPlaywright(path, text);
+      expect(found, `${path}: ${text}`).toHaveLength(1);
+      expect(found[0], `${path}: ${text}`).toContain(path);
+    }
+  });
+
   test(
     "no tracked file under e2e/ other than the CSP fixture imports a value from @playwright/test (AC-7)",
     async () => {
-      const files = (await e2eFiles()).filter((p) => p.endsWith(".ts"));
+      const files = (await e2eFiles()).filter(isScript);
       // An empty or wrong listing must not pass: these are known to exist.
       expect(files).toContain("e2e/boot.spec.ts");
       expect(files).toContain(FIXTURE);
