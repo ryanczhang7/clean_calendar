@@ -242,6 +242,32 @@ describe("only the CSP fixture takes values from @playwright/test (AC-7)", () =>
     ]);
   });
 
+  test("selects one path for each of the eight extensions, and rejects an upper-case .TS and other near-misses (CAL-110 AC-1, R-1)", () => {
+    const listed = [
+      "e2e/a.spec.ts",
+      "e2e/b.spec.tsx",
+      "e2e/c.spec.mts",
+      "e2e/d.spec.cts",
+      "e2e/e.spec.js",
+      "e2e/f.spec.jsx",
+      "e2e/g.spec.mjs",
+      "e2e/h.spec.cjs",
+      "e2e/x.TS",
+      "e2e/x.json",
+      "e2e/x.spec.ts.snap",
+    ];
+    expect(listed.filter(isScript)).toEqual([
+      "e2e/a.spec.ts",
+      "e2e/b.spec.tsx",
+      "e2e/c.spec.mts",
+      "e2e/d.spec.cts",
+      "e2e/e.spec.js",
+      "e2e/f.spec.jsx",
+      "e2e/g.spec.mjs",
+      "e2e/h.spec.cjs",
+    ]);
+  });
+
   test("rejects a .js, .mts or .tsx spec that takes test from @playwright/test, parsing each in the script kind of its extension (CAL-110 AC-2)", () => {
     const importLine = 'import { test } from "@playwright/test";\n';
     for (const [path, text] of [
@@ -252,6 +278,8 @@ describe("only the CSP fixture takes values from @playwright/test (AC-7)", () =>
       ["e2e/k.spec.tsx", `const label = <p>\`</p>;\n${importLine}`],
       // K-2: read as TSX or JS, the type assertion swallows the import.
       ["e2e/k.spec.mts", `const n = <number>(1 as unknown);\n${importLine}`],
+      // R-1: the same K-2 line under .cts, which must be read as TS too.
+      ["e2e/k.spec.cts", `const n = <number>(1 as unknown);\n${importLine}`],
     ] as const) {
       const found = valueImportsFromPlaywright(path, text);
       expect(found, `${path}: ${text}`).toHaveLength(1);
