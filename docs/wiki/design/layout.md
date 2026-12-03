@@ -89,3 +89,46 @@ max-width 1440px with `--space-6` gutters.
 Out of scope for v1; the stylesheet includes a `@media print` that hides the
 bottom nav, top-bar buttons and the panel so a month prints sanely, nothing
 more.
+
+---
+
+# v2 (2026-12-03)
+
+_Added by the Lead Designer for the v2 plan. Breakpoints, grid maths and
+everything above are unchanged unless a row here says otherwise._
+
+## What reflows (v2 additions)
+
+| Concern | Phone (< 600) | Tablet (600–1023) | Desktop (≥ 1024) |
+|---|---|---|---|
+| Event form | one column; Starts and Ends each their own row, date and time 3:2 | the same | the same — **supersedes** v1's "side by side on desktop, stacked on phone" for Starts / Ends |
+| Time zone group | under Ends; expanded fields stack | the same | the same |
+| Zone combobox list | a picker sheet at `100dvh` stacked on the event sheet, list always open | popup under the input, max-height 240px, flips above when < 200px below | as tablet |
+| Custom repeat | bottom sheet stacked on the event sheet, content height up to `92dvh`, actions stacked, Done on top | dialog 400px | dialog 400px, above the docked panel |
+| Weekday toggles | 44×44, 2px gap, one row from 360px; wraps below 360px | 40×40, 4px gap | 40×40, 4px gap |
+| From / To | two rows | two rows | two rows |
+| Detail lines (review) | label above value, Remove at the row's end; a custom line's Label and Value stack | Label and Value share a row 2:3 | as tablet |
+| Icon picker | 6 columns × 44px, 4px gap (284px) | the same | the same |
+| Proposal list | full page, rows ≥ 72px | page, max-width 560px centred | side panel |
+| Screenshot viewer | full-screen dialog | dialog ≤ 90vw × 90vh | dialog ≤ 90vw × 90vh |
+| To review | a section at the top of the Capture page; badge on the bottom-nav Capture tab | section on the Capture page; badge on the top-bar Capture button | as tablet |
+
+## Form widths that tests can pin
+
+- Panel content width is 368px (400 − 2 × `--space-4`); phone content width
+  at 375px is 343px, at 360px 328px, at 320px 288px.
+- At 1280, 768 and 375 the Start date input and the End date input have the
+  same left edge and the same width, and each is wider than its row's time
+  input; the Ends row's top is below the Starts row's bottom (they never
+  share a line).
+- At 375 no form row overflows: the page has no horizontal scroll with the
+  Time zone group expanded and with the Custom repeat sheet open.
+
+## Stacked sheets on a phone
+
+v2 introduces a sheet opened from a sheet (zone picker, Custom repeat,
+screenshot viewer). Rule: at most **one** level above the event sheet; the
+upper one is modal (`aria-modal="true"`, focus trapped, `--z-dialog`), has
+its own scrim over the lower sheet, and closes with Escape, its Close/Cancel
+button or the system Back gesture — which closes only the upper one. Under
+reduced motion it appears in place.

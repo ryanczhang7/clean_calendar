@@ -182,3 +182,142 @@ row are cut from v1 by the PO, 2026-10-12; see `components.md`, PO decisions.)
   deliberate (the owner chose the walkthrough over landing on the calendar,
   so the button names the reward). A story may shorten it to "Show my
   calendar" if it wraps at 360px — both are acceptable; record which.
+
+---
+
+# v2 (2026-12-03)
+
+_Added by the Lead Designer for the v2 plan. The tone and the v1 copy stand
+except where a line here says "supersedes"._
+
+## Naming (v2 additions)
+
+| Say | Not | Why |
+|---|---|---|
+| **booking type** | template, type, category | what a kind's `template` is called in the product; "type" alone collides with "kind" |
+| **time zone**; **your time** | TZ, timezone, local time, device time | "your time" is the device's zone, said the way the owner would |
+| **{City} time** | PST, JST, abbreviations | abbreviations are ambiguous (CST, IST) and change with daylight saving |
+| **From** / **To** | origin, destination, departure airport | the words on a boarding pass |
+| **details** (for the notes) | metadata, extras, attributes | |
+| **To review** | inbox, queue, pending | what the owner does with them |
+| **screenshot** | image, attachment, source | the brief's word; "attachments" is a non-goal |
+| **times** (a series ending "after 10 times") | occurrences | `voice.md` v1 already rules out "occurrence" |
+
+Offsets are written as the browser gives them: "GMT-8", "GMT+5:30", "GMT".
+A route is "{from} → {to}" with the arrow U+2192 and a space each side.
+
+## Fixed copy (v2)
+
+**Time zone** (`time-zones.md`)
+
+- Disclosure, collapsed: "Time zone: {City} · {offset}"; expanded: "Time zone"
+- Labels: "Start time zone", "End time zone"; Flight: "Departure time zone",
+  "Arrival time zone"
+- Checkbox: "Same time zone for start and end"
+- Row helper: "{HH:mm} your time" / "{HH:mm} {EEE d MMM} your time"
+- Length: "Lasts {h} h {m} min" ("Lasts 45 min", "Lasts 2 h", "Lasts 1 day 3 h")
+- List groups: "Your time zone", "Recent", "All time zones"
+- Too many results: "Keep typing to narrow the list."
+- No match: "No time zone matches “{query}”. Try a city or an offset like
+  GMT+9."
+- Unknown stored zone: "This device doesn't know this time zone. Pick
+  another."
+- Review screen, zone not found on a flight: "Not found in the text — using
+  your time zone"
+- Summary names: "the time zone", "the departure time zone", "the arrival
+  time zone"
+- Calendar secondary line and chip name: "{HH:mm} {City} time"
+
+**Repeat** (`repeat-rules.md`)
+
+- Options: "Does not repeat", then the summary sentences ("Every day",
+  "Every Tuesday", "Every month on day 13", "Every year on 13 October",
+  "Every weekday"), then "Custom…" — **supersedes** "Daily / Weekly / Yearly"
+- Summary sentence: the grammar in `repeat-rules.md`
+- Ends: legend "Ends"; "Never", "On date", "After" … "times" ("time" for 1)
+- Skips: "Months without a day {d} are skipped." / "Years without 29
+  February are skipped."
+- Editing one event of a series: "Part of a series: {summary}"
+- Dialog: title "Custom repeat"; "Repeat every"; units "day(s)", "week(s)",
+  "month(s)", "year(s)"; group "Repeat on"; legend "Each month" with "On day
+  {d}", "On the {ordinal} {weekday}", "On the last {weekday}"; buttons
+  "Done", "Cancel"
+- Locked day: "Always includes {weekday}, the day this event starts."
+- Errors: "Enter a number from 1 to 99." · "Enter a number from 1 to 999." ·
+  "Pick the date the series ends." · "The series must end after it starts."
+  (v1, kept)
+- Chip name: ", repeats {pattern, first letter lower-cased}" — **supersedes**
+  ", repeats weekly"
+
+**Booking type and flight places** (`kind-templates.md`)
+
+- Kind editor: label "Booking type"; options "None", "Flight", "Hotel stay",
+  "Movie"; helpers:
+  - "Events of this kind have the standard fields."
+  - "Events get From and To instead of Location. Capture also looks for the
+    confirmation and flight numbers."
+  - "Capture also looks for the room and the number of guests."
+  - "Capture also looks for the screen and the seats."
+  - changing away from Flight: "From places on existing events stay saved
+    but are hidden." · changing to Flight: "Existing events show their
+    Location as To."
+- Fields: "From", "To"; placeholder "Airport or city"
+- Kind changed to a flight kind: "This was the event's Location."
+- Kind changed from a flight kind: "From ({place}) is kept but not shown for
+  this kind." · button "Add to notes" · then "Added to notes."
+- Summary names: "the departure place", "the arrival place"
+- Route: "SFO → JFK"; one end only: "From SFO" / "To JFK"; spoken: "from SFO
+  to JFK"
+- Reminder notification body: "{time} · {route}" → "10:05 · SFO → JFK";
+  foreign zone: "{your time} ({HH:mm} {City} time) · {route}"
+
+**Details** (`kind-templates.md`)
+
+- Legend: "Details for the notes" · line: "These are added to the event's
+  notes when you save."
+- Labels (also the text written into Notes): "Confirmation number", "Flight
+  number", "Room type", "Room details", "Guests", "Screen", "Seats", "Arrive
+  early", "What to wear", "What to bring", "Before you go"
+- Buttons: "Add a detail"; "Remove {label, lower-cased}"; custom line inputs
+  "Label", "Value"; "Remove detail"
+- Error: "Give this detail a label, or remove it."
+- Summary additions: " Plus {n} for the notes." ("Plus 1 for the notes.");
+  check-list name "the notes details"
+- In Notes: "{Label}: {value}", one per line
+
+**Icons** (`kind-icons.md`)
+
+- Label "Icon"; first choice "No icon"; plain names as tabled
+- Warning: "{Other kind} also uses this icon."
+
+**Several events** (`components.md`, v2)
+
+- Title: "Check the events" · status: "Found {n} events in what you shared."
+- Row: "Include {title}" · "Review {title}" (visible "Review") · "Check this
+  one" · "Add the title to save this one" / "Add the start time to save this
+  one"
+- In review: "Done" · "Skip this one"
+- Footer: "Save {n} events" ("Save 1 event") · "Tick at least one event to
+  save." · "Discard all"
+- Dialog: "Discard all {n} events?" — "Keep reviewing" / "Discard"
+- Toast: "Added {n} events" · View
+
+**Screenshot** (`components.md`, v2)
+
+- Header line: "Captured from a screenshot, {d MMM}" · button "View
+  screenshot"
+- Viewer: title "Screenshot"; alt "Screenshot this event was captured from";
+  "Actual size" / "Fit"; "Remove screenshot"
+- "Loading the screenshot…" · "The screenshot needs a connection." ·
+  "Couldn't load the screenshot. Try again." (Retry)
+- Dialog: "Remove the screenshot?" — "The event stays. You can't undo this."
+  (+ " It is also removed from {n} other events.") — Cancel / Remove
+
+**To review** (`components.md`, v2; outline)
+
+- Heading: "To review" · control name: "Capture, {n} to review"
+- Source line: "From Gmail · {sender} · {d MMM}"
+- Buttons: "Review", "Dismiss" · toast "Dismissed {title}" (Undo)
+- Empty: "Nothing to review. New bookings from Gmail will show up here."
+- Error: "Couldn't check Gmail. Try again." (Retry) · "Gmail isn't
+  connected." (Connect Gmail)

@@ -197,3 +197,26 @@ package, run as `pnpm exec supabase` (environment.md has the measurement).
 
 Verify: `node --version` (v24), `pnpm --version` inside the repo (10.34.7),
 `deno --version` (2.9.x), `pnpm exec supabase --version` (2.x).
+
+## v2 additions (planned 2026-12-03)
+
+> **Unverified.** Nothing in this section has been executed. The rest of this
+> file is verified by CAL-001 and the 114 stories since and is unchanged by
+> the v2 plan. Each row below names the story that first runs it; that story
+> corrects this section.
+
+v2 (`product-brief.md` section 5; `architecture.md`, "v2") adds **no
+dependency, no tool and no gate.** `/setup-environment` has nothing new to
+install.
+
+| Piece | Version / setting | Why | First run by |
+|---|---|---|---|
+| Zone arithmetic | `Intl.DateTimeFormat` with `timeZone`, and `Intl.supportedValuesOf('timeZone')` for the zone list; no library | `shared/recurrence.ts` already does its wall-clock work this way in both runtimes. The zone list and offsets come from the runtime's ICU, so two devices on different browser versions can disagree about a zone added or changed recently; accepted. `@date-fns/tz` and Temporal were considered and not taken (architecture, "v2 decisions"). | CAL-118 (Vitest, and a Deno smoke test) |
+| Recurrence | own expander, extended; no `rrule` | As above. | CAL-127 |
+| Kind icons | path data copied from Lucide (ISC licence; part of the set carries Feather's MIT notice) into `src/kinds/icons.ts`, with the licence text committed beside it | No runtime dependency, no icon font, no external origin: the CSP is `script-src 'self'` with no web fonts. The release copied from, and each icon name, are pinned by CAL-144; the designer's names were written from memory. | CAL-144 |
+| Supabase Storage | one private bucket, `captures`, created by migration, owner-only policies | The stored screenshot (brief section 5). Free tier: 1 GB, and images are downscaled before upload. The local stack serves Storage from `supabase start`; whether `config.toml` needs the storage service enabled is for CAL-150 to find. | CAL-150 (`db` gate) |
+| Gmail API | not chosen | CAL-155 is a spike; no scope, library or Google Cloud setting is decided here. | CAL-155 |
+
+Gate notes for v2 stories: the schema stories set `required_gates: [db]`
+and the layout and stored-screenshot stories `required_gates: [integration]`,
+as v1's did; both gates stay optional for the repository.

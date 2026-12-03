@@ -174,6 +174,23 @@ light/dark preference.
   Custom rules (every N weeks, "2nd Tuesday", RRULE) are v2; widened on
   2026-12-03 to match Google Calendar's custom recurrence (section 5).
 
+## v2 planning decisions (2026-12-03, owner)
+
+Taken on the `/plan-product` v2 pass; the question numbers are the planner's,
+recorded in the stories that depend on them.
+
+- **Q1 Home zone:** `America/Chicago`. Non-repeating v1 events are backfilled
+  with it; repeating ones keep their own zone (CAL-117).
+- **Q2 Gmail capture:** only the research spike (CAL-155) is in v2, run after
+  the rest of v2; go or no-go is decided from it.
+- **Q3 Captured details:** written into Notes only. The one structured field is
+  a flight's departure place; its arrival place is the existing location.
+- **Q5 Form order:** start and end on their own rows, Repeat and Reminder above
+  Location, Notes last (CAL-115).
+- **Q4, Q6-Q19:** proceed on the planner's recommendations, as written in each
+  affected story, unless the owner overrides one before that story leaves
+  PLANNED.
+
 ## Open questions
 
 - **Gemini model:** which model; to be pinned in `stack.md`.

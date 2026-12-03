@@ -1,7 +1,7 @@
 ---
 id: EPIC-07
 title: Reminders that fire with the app closed
-status: todo
+status: done
 stories: [CAL-026, CAL-057, CAL-027, CAL-028, CAL-029, CAL-058, CAL-073, CAL-072, CAL-085, CAL-086, CAL-087, CAL-088, CAL-089, CAL-090]
 ---
 

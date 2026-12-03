@@ -1,7 +1,7 @@
 ---
 id: EPIC-05
 title: A booking e-mail becomes an event
-status: todo
+status: done
 stories: [CAL-018, CAL-019, CAL-020, CAL-021, CAL-022, CAL-047, CAL-048]
 ---
 

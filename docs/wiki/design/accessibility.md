@@ -186,3 +186,113 @@ Integration (Playwright, the `integration` gate):
   `transition-duration` is `0s`.
 - **Focus return**: open a chip, Escape, expect `document.activeElement` to be
   that chip.
+
+---
+
+# v2 (2026-12-03)
+
+_Added by the Lead Designer for the v2 plan. The floor above stands in full;
+this part adds the control types v2 introduces and what v2 tests assert.
+Details live with each component (`time-zones.md`, `repeat-rules.md`,
+`kind-templates.md`, `kind-icons.md`, `components.md` "v2")._
+
+## New control types
+
+| Control | Pattern | Tab stops | Keys | Must not |
+|---|---|---|---|---|
+| **Zone combobox** | ARIA 1.2 editable combobox, list autocomplete: `input[role=combobox]` + `aria-expanded`, `aria-controls`, `aria-autocomplete="list"`, `aria-activedescendant`; popup `listbox` of `option`s in labelled `group`s | 1 | `↓`/`↑` open and move; `Enter` chooses; `Escape` closes the list only; `Tab` restores the old value and moves on; typing filters | let `Escape` with the list open close the sheet; let `Enter` submit the sheet; trap `Tab` |
+| **Disclosure** (Time zone) | a `button` with `aria-expanded` and `aria-controls`; the region is `role="group"` with a label | 1 + its contents when open | `Enter`/`Space` toggle | hide a zone that differs from the device's (the button is `aria-disabled` when collapse is not allowed, never removed) |
+| **Toggle-button group** (weekdays) | `role="group"` + label; each day a `button` with `aria-pressed` and a full-name `aria-label` | 7 | `Enter`/`Space` toggle | use a visible single letter as the only name ("T" twice); remove the locked day from the tab order (`aria-disabled`, not `disabled`) |
+| **Icon radiogroup grid** | `role="radiogroup"` + label; cells `button[role=radio]` with `aria-checked`, roving `tabindex` | 1 | arrows in two dimensions, `Home`/`End`; focus selects | name a cell by its key or leave it unnamed — plain names only ("Plane") |
+| **Detail line** | `<label>` + text input + icon-only Remove with `aria-label="Remove {label}"` | 2 per line | — | drop focus to `<body>` on Remove (it moves to the next line, the previous, or Add a detail) |
+| **Native radios with a revealed input** (Repeat ends; Each month) | a `fieldset`/`legend` with native radios; the revealed input follows its radio in DOM order | 1 for the radios + 1 for the input | native | reveal an input above the radio that reveals it |
+| **Stacked modal** (zone picker sheet, Custom repeat, screenshot viewer) | `dialog`, `aria-modal="true"`, `aria-labelledby`, focus trapped | — | `Escape` closes the top one only | return focus anywhere but the control that opened it |
+| **Checkbox list with a row action** (proposal list) | `<ul>`; each row a native checkbox "Include {title}" and a button "Review {title}" | 2 per row | native | make the row itself the only target |
+| **Badge on a navigation control** (To review) | the count is part of the control's accessible name ("Capture, 3 to review"); the badge element is `aria-hidden` | — | — | announce the count through a live region on every sync |
+
+## Focus order in the event form
+
+The single source is `components.md`, "Event form (v2)", "Tab order". Stated
+here because a test pins it: **`Tab` from the open kind list lands on the All
+day switch; `Shift+Tab` lands on the Kind trigger.**
+
+## Roles and names (v2 additions)
+
+| Element | Role | Accessible name |
+|---|---|---|
+| Time zone disclosure | `button` (`aria-expanded`) | collapsed: "Time zone: Los Angeles · GMT-8"; expanded: "Time zone" |
+| Zone fields | `combobox` | "Start time zone", "End time zone"; for a Flight kind "Departure time zone", "Arrival time zone" |
+| Same-zone checkbox | `checkbox` | "Same time zone for start and end" |
+| Zone picker sheet (phone) | `dialog` | "Time zone" |
+| Repeat | `combobox` (native select) | "Repeat" — options are the summary sentences |
+| Repeat ends | `group` | "Repeat ends"; radios "Never", "On date", "After"; inputs "Repeat until", "Number of times" |
+| Custom repeat | `dialog` | "Custom repeat"; "Interval" (`spinbutton`), "Unit" (`combobox`), group "Repeat on", group "Each month" |
+| Weekday toggle | `button` (`aria-pressed`) | "Monday" … "Sunday" |
+| Flight places | `textbox` | "From", "To" |
+| Booking type | `combobox` (native select) | "Booking type" |
+| Icon picker | `radiogroup` / `radio` | "Icon" / "No icon", "Plane", … |
+| Details | `group` | "Details for the notes"; inputs named by their label; "Remove confirmation number"; "Add a detail" |
+| Event chip | `button` | order of parts in `components.md`, "Event chip (v2)" |
+| Proposal list | `list`; `checkbox`, `button` per row | "Include Flight to New York", "Review Flight to New York" |
+| Screenshot | `button`; `dialog`; `img` | "View screenshot"; "Screenshot"; alt "Screenshot this event was captured from" |
+| Capture control with waiting proposals | `link`/`button` as v1 | "Capture, 3 to review" |
+
+Colour is never the only carrier, v2 additions: kind → **icon shape** or
+initial + name; a pressed weekday → `aria-pressed` + filled shape; a locked
+weekday → `aria-disabled` + its helper sentence; a low or assumed zone →
+glyph + helper; a proposal that needs a look → glyph + "Check this one".
+
+## Live regions (v2 additions)
+
+- The Custom repeat dialog's preview sentence is `role="status"`.
+- The event form has one visually hidden `role="status"` for kind-change
+  notices ("This was the event's Location.", "From (SFO) is kept but not
+  shown for this kind.", "Added to notes.").
+- The zone combobox announces nothing itself beyond what
+  `aria-activedescendant` gives; the "no match" row is a `status`.
+
+## Targets (v2 additions)
+
+Phone, all ≥ 44×44: each weekday toggle, each icon cell, each zone option row
+(48px tall), a detail line's Remove, the proposal row's checkbox and Review,
+every radio row in Repeat ends and Each month (the row is the label). Desktop:
+weekday toggles 40×40, icon cells 44×44, zone option rows 40px.
+
+## Contrast (v2 additions)
+
+- A kind icon is a graphic: ≥ 3:1 is required and it always takes a colour
+  already held to ≥ 4.5:1 (the derived chip text colour, or `--color-text`).
+  It is never drawn in the kind colour on the page surface.
+- Pressed weekday: `--color-primary-contrast` on `--color-primary`, 5.85:1 /
+  8.91:1. Unpressed: `--color-text` with a `--color-border-strong` boundary.
+- The day list's secondary line and all v2 helpers are `--color-text-muted`
+  on `--color-surface` or `--color-surface-raised` (≥ 5.6:1).
+- Warning-subtle backgrounds on zone and detail inputs are the same pairing
+  the v1 confirm screen already uses.
+
+## What v2 tests assert
+
+Component tests, by role and name as above — the per-file lists are at the
+foot of `time-zones.md`, `repeat-rules.md`, `kind-templates.md` and
+`kind-icons.md`. Integration (Playwright):
+
+- **The v1 audit gap:** open the event sheet, open the kind list, press
+  `Tab` → the focused element is the switch "All day"; reopen, press
+  `Shift+Tab` → the Kind trigger. In a real browser.
+- **Whole-form traversal:** on a new timed event with the Time zone group
+  expanded and a repeating rule, `Tab` from Title visits the controls in the
+  order listed in `components.md` and reaches Save without leaving the sheet
+  early (desktop docked panel: it then leaves to the grid, as v1).
+- **axe**, zero violations at the v1 tags, on: the sheet with the Time zone
+  group expanded and a zone list open; the Custom repeat dialog on unit week
+  and unit month; the kind editor with the icon picker; a Flight event's
+  sheet; the confirm screen with detail lines, one low; the proposal list —
+  each in both colour schemes.
+- **Narrow viewport (375×812):** the zone field opens the picker sheet;
+  Custom repeat is a bottom sheet; weekday toggles and icon cells are
+  ≥ 44×44; no horizontal scroll in any of them.
+- **Escape layering:** with a zone list open, one `Escape` closes the list
+  and the sheet is still open; with Custom repeat open, one `Escape` closes
+  it and the sheet is still open.
+- **CSP:** rendering every kind icon raises no violation
+  (`securitypolicyviolation` listener, as the existing CSP spec does).

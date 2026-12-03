@@ -99,3 +99,20 @@ surfaces, and refuses to save below 4.5:1 for text (it offers the nearest
 passing lightness). It warns, but does not refuse, below 3:1 against the
 surface and when the new colour is within 15° of hue of another kind at
 similar lightness. See `components.md`, Kind editor.
+
+---
+
+## v2 (2026-12-03)
+
+_Added by the Lead Designer for the v2 plan. The colours above are unchanged._
+
+- **The initial letter is superseded as the default non-colour carrier.**
+  Each of the eleven seeded kinds now has a default icon (`kind-icons.md`),
+  drawn in the same 16px slot; the icon's shape does the job the initial did
+  under deuteranopia. A kind the owner sets to "No icon" shows its initial as
+  before, and the two-letter rule for kinds sharing an initial applies only
+  among those.
+- **Each seeded kind also has a default booking type** (`kind-templates.md`):
+  Flights → Flight, Hotel stays → Hotel stay, Movies → Movie, the other eight
+  → None.
+- The neutral chip of a deleted kind keeps `?`.

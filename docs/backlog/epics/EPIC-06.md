@@ -1,7 +1,7 @@
 ---
 id: EPIC-06
 title: Recurring events
-status: todo
+status: done
 stories: [CAL-023, CAL-024, CAL-056, CAL-025, CAL-074, CAL-075, CAL-077, CAL-078, CAL-079, CAL-080, CAL-081, CAL-082, CAL-083, CAL-084]
 ---
 

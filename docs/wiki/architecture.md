@@ -1,6 +1,6 @@
 # Architecture — Clean Calendar
 
-_Written 2026-10-12 by `/plan-product`. Altitude: true for months. Anything
+_Written 2026-10-12 by `/plan-product`; v2 plan added 2026-12-03 (section "v2", at the end: where it and an earlier section disagree, the v2 section is the plan and the earlier text is what is deployed until the named story lands). Altitude: true for months. Anything
 that changes per story belongs in the story. Versions are in `stack.md`._
 
 ## Components
@@ -221,13 +221,13 @@ transaction - and prefills the capture screen (CAL-022).
 | Gemini key | Function secret, browser never sees it (brief's decision) | — |
 | Offline store | Dexie (IndexedDB) | TanStack Query persister: a cache, not a store; offline edits need an outbox anyway. localStorage: too small for images in the inbox. |
 | Sync | Full-copy cache + outbox + Realtime, server LWW | CRDT/op-log: a one-user product does not need it. Polling: Realtime is free and "within seconds" is a success criterion. |
-| Recurrence | Own expander for daily/weekly/yearly + until, stored as JSON (brief's decision) | `rrule` library: brings RRULE semantics v1 explicitly excludes; moving to it in v2 means replacing one module behind the same `expand()` signature. |
+| Recurrence (v1; widened in v2, see "v2 decisions") | Own expander for daily/weekly/yearly + until, stored as JSON (brief's decision) | `rrule` library: brings RRULE semantics v1 explicitly excludes; moving to it in v2 means replacing one module behind the same `expand()` signature. |
 | Overrides | `event_overrides` keyed by occurrence date | Splitting the series on edit (Google's model): more rows to keep consistent, and "edit the series" becomes a merge problem. |
 | Reminders | Server-side `pg_cron` + edge function + Web Push (brief's requirement) | Client-side `setTimeout`/Notification Triggers API: not available on Android Chrome stable; does not fire with the app closed. |
 | Rendering | React + CSS Modules + tokens | Svelte/Solid: fine, but React has the strongest Testing Library story and the harness's profile is written for it. Tailwind: adds a build-time palette that competes with runtime kind colours. |
 | Hosting | Cloudflare Pages | GitHub Pages: subpath origin complicates SW scope and share-target action. Vercel/Netlify: equivalent; Cloudflare chosen for the generous free tier and no sleep. |
 | Shared code | `shared/` at root, relative-imported by Deno | Duplicating recurrence in the function: two implementations of the one piece of logic that must agree. Publishing a package: ceremony for one consumer. |
-| Dates | `timestamptz` + `all_day` flag, device zone in the client | Separate `date` columns for all-day: two code paths for every query. Full time-zone support: brief excludes it. |
+| Dates (v1; **superseded in v2**, see "v2 decisions") | `timestamptz` + `all_day` flag, device zone in the client | Separate `date` columns for all-day: two code paths for every query. Full time-zone support: brief excludes it. |
 
 ## Limits worth knowing
 
@@ -245,3 +245,186 @@ transaction - and prefills the capture screen (CAL-022).
   it alive; CAL-030 documents the unpause.
 - The Realtime channel **does not deliver while the PWA is closed**; sync
   happens on next open (full refetch of rows with `updated_at > last_sync`).
+
+## v2 (planned 2026-12-03, `/plan-product`)
+
+_Status: **planned, not built.** Each paragraph names the story that makes it
+true; until that story is DONE the sections above describe the deployed
+system. Source: `product-brief.md` section 5 (the items marked v2). Design:
+`design/time-zones.md`, `design/repeat-rules.md`, `design/kind-templates.md`,
+`design/kind-icons.md` and the v2 parts of `design/components.md`._
+
+### Data model changes, and how existing rows migrate
+
+Every schema change is **expand-only**: columns are added and backfilled, no
+v1 column is dropped or re-typed in v2. The reason is the deployment shape: the
+schema and the static client deploy separately, a phone can run a cached v1
+client for one more open, and its outbox can hold v1-shaped writes. A v1 write
+against the v2 schema must still be accepted (the new columns are nullable or
+defaulted, and a row a v1 client wrote is completed by the rule under "Rows a
+v1 client writes" below). Dropping the retired columns is a v3 clean-up, not
+planned here.
+
+| Table | Added in v2 | Existing rows | Story |
+|---|---|---|---|
+| `events` | `start_date date null`, `end_date date null` (the **inclusive** last day), `start_tz text null`, `end_tz text null` (IANA ids) | **All-day rows:** `start_date` = the UTC date nearest `starts_at` (`(starts_at + interval '12 hours') at time zone 'UTC'` cast to date), `end_date` = the same rounding of `ends_at`, minus one day. A v1 all-day row holds the local midnight of the device that saved it, and every zone's midnight is within 12 h of exactly one UTC midnight (UTC-12 and UTC+14 excepted, where no owner device has been), so the day is recovered **without knowing the zone**. **Zones:** a series takes `recurrence->>'tz'` for both; every other row takes the owner's home zone, a constant in the migration (question 1 for the owner; nothing in the data records it). `starts_at`/`ends_at` are left as they are on every row. | CAL-117 |
+| `event_overrides` | the same four columns, nullable like every override copy | Backfilled by the same two rules from the override's own `starts_at`/`ends_at` and its series' zone; an override that changed neither stays null. | CAL-117 |
+| `kinds` | `template text null` check in (`flight`, `hotel`, `movie`) | A default kind whose name is still the seeded one gets its template (`Flights` → `flight`, `Hotel stays` → `hotel`, `Movies` → `movie`); a renamed kind stays null and the owner sets it in the kind editor. | CAL-135 |
+| `events`, `event_overrides` | `details jsonb null` | Null. | CAL-135 |
+| `kinds` | `icon text null` (a key of the vendored set) | A default kind whose name is unchanged gets the designer's default; others null, which renders the v1 initial. | CAL-145 |
+| `capture_jobs` | `image_path text null`; `saved jsonb null` (what the owner actually saved) | Null: v1 kept neither. | CAL-150, CAL-153 |
+| storage | private bucket `captures`, readable and writable by the owner predicate only | New. | CAL-150 |
+
+`recurrence jsonb` gains keys and loses none (below), so no series is
+rewritten.
+
+**The client cache** (`src/sync/db.ts`, Dexie) goes to `version(2)` in
+CAL-119: same stores and indexes plus `startDate` on `events`; the upgrade
+function applies the two all-day rules above to every cached event and
+override and to the `patch` of every pending outbox op, using the cached row's
+`recurrence.tz` or else the device zone, so an edit made offline under v1 is
+not lost and not sent in a shape that un-sets a date. A cache that fails to
+upgrade is dropped and re-hydrated (the server is the authority); the outbox
+is the one store that must survive, and CAL-119's criteria say so. Later v2
+columns (`template`, `details`, `icon`) are un-indexed object properties and
+need no further version.
+
+**Rows a v1 client writes** after the migration (stale tab, old outbox): a
+`before insert or update` trigger fills `start_date`/`end_date` by the same
+rounding rule when `all_day` is true and the dates are null or the instants
+changed without them, and fills a null zone from the row's previous zone or
+the home zone. This is the one place the server derives a date from an
+instant, and it exists only for v1 writers (CAL-117).
+
+### Time zones (EPIC-10)
+
+- **An all-day event is its dates.** `start_date`/`end_date` are the
+  authority for placement, expansion and reminders; `starts_at`/`ends_at` on
+  an all-day row are kept non-null only so v1 readers and the `ends_at >
+  starts_at` check keep working, written by the client as UTC midnight of
+  `start_date` and of the day after `end_date`, and read by nothing in v2
+  code.
+- **A timed event is two instants and two zones.** The instants stay
+  `timestamptz` and stay the authority for *when*; `start_tz`/`end_tz` say
+  which wall clock the owner meant, which decides the form's displayed time,
+  the "your time" helper and how a series repeats. They differ only when the
+  owner says so (a flight). New events take the device zone for both.
+- **A series repeats on the wall clock of `start_tz`**, which replaces
+  `recurrence.tz`. Readers take `start_tz` and fall back to `recurrence.tz`
+  for a row not yet migrated; writers stop writing `recurrence.tz` (CAL-120).
+- **The grid stays in the device zone** (as Google Calendar does). A zone is
+  "foreign" when its **offset at that instant** differs from the device's,
+  never by comparing ids (`America/Los_Angeles` and `America/Vancouver` are
+  the same clock).
+- **Zone arithmetic** is one import-free module, `shared/zone.ts`, using
+  `Intl` only (wall time in a zone to an instant and back, the offset at an
+  instant, whether an id is one the runtime knows), tested under Vitest and
+  smoke-tested under Deno like `shared/recurrence.ts` (CAL-118). The zone
+  list comes from `Intl.supportedValuesOf('timeZone')` plus the designer's
+  alias table (CAL-122).
+- **All-day reminders** fire at 09:00 on `start_date` in the event's
+  `start_tz` (the zone of the device that saved it, which is what v1 did in
+  effect). The push payload gains `startTz`, `startDate` and `from`, so the
+  device can write "10:05 Tokyo time" and a flight's route (CAL-125, CAL-141).
+- **Capture** returns local wall times as the message writes them plus
+  `startTz`/`endTz`: an IANA id when the message states a zone or names a
+  place that fixes one (an airport, a city), else null, and the client then
+  uses the device zone and says so. Each has a confidence (CAL-126). The
+  instruction "without inventing a time zone" in the v1 prompt is replaced by
+  this rule, not removed.
+
+### Recurrence (EPIC-11)
+
+The stored rule stays the `recurrence` JSON and grows to the subset of
+RFC 5545 that Google Calendar's "Custom" dialog can produce:
+
+    { freq: 'daily'|'weekly'|'monthly'|'yearly',
+      interval?: 1..99,            // absent = 1
+      byWeekday?: [0..6],          // weekly only; always includes the start's weekday
+      monthly?: 'date' | 'nth' | 'last',   // monthly only; absent = 'date'
+      until?: date | null,
+      count?: 1..999 }             // at most one of until / count
+
+Every v1 rule (`{freq, until, tz}`) is a valid v2 rule meaning what it meant,
+so existing series need no migration. The day-of-month, the weekday and the
+ordinal of a monthly or yearly rule are read from the series start, never
+stored twice. Semantics the design promises (`design/repeat-rules.md`):
+
+- Monthly on day 29-31 and yearly on 29 February **skip** periods without
+  that day (RFC 5545, Google, and v1's leap-year rule); they do not clamp.
+- `count` counts occurrences the rule generates, so an occurrence the owner
+  deleted (a cancelled override) still uses one, as in RFC 5545.
+- The DST rules of CAL-078, CAL-079 and CAL-083 hold for every frequency.
+
+One expander, still `shared/recurrence.ts`, still shared with
+`send-reminders` (CAL-127 to CAL-130).
+
+### Kinds that know what they are (EPIC-12)
+
+- **`kinds.template`** is the stable key behaviour hangs from, because a kind
+  is a renamable name and "the kind called Flights" is not an identity. The UI
+  calls it "Booking type".
+- **`shared/kindTemplates.ts`** is the registry (CAL-136): for each template,
+  the detail labels capture asks for, and the extra event fields. It is code,
+  shared with the `capture` function like `captureSchema.ts`.
+- **`events.details`** holds a template's extra event fields. First and only
+  case: a flight's `{ from: string }`. A flight's **To is the existing
+  `location`** (the designer's finding: one new field, not two), so changing
+  an event's kind, or a kind's booking type, moves and loses nothing. `details`
+  is kept on an event whose kind is no longer a flight, hidden, with an "Add
+  to notes" offer.
+- **Captured per-kind details go to notes, as the owner asked.** The capture
+  reply gains `details: [{label, value, confidence}]` and `from`; the review
+  screen shows the lines editable; on save they are written into `notes` as
+  `Label: value` lines and are plain text from then on. Nothing structured is
+  stored for them. The four "event confirmation" items (arrive early, what to
+  wear, what to bring, to do beforehand) are asked for on **every** capture;
+  a template adds its own.
+
+### Capture, later items (EPIC-13 to EPIC-15)
+
+- **Icons** are path data vendored from Lucide (ISC) into `src/kinds/icons.ts`
+  under our own keys: no dependency, no external origin, nothing for the CSP.
+- **Several events from one message:** the reply becomes a list of proposals
+  (at most ten) under a new key, with the first also in the v1 position so a
+  cached v1 client still reads a reply (CAL-148).
+- **The screenshot** is uploaded by the client on confirm, already downscaled
+  (`src/capture/downscale.ts`), to the private bucket; `capture_jobs.image_path`
+  links it; the event reaches it through `capture_job_id`. Shown through a
+  `blob:` URL, which `public/_headers` must allow in `img-src` in the same
+  story (CAL-152; "Response headers" above). This reverses the v1 limit
+  "images are not stored". Not available offline.
+- **Learning from corrections:** on confirm the client records what was saved
+  beside what was proposed (`capture_jobs.saved`); the function puts the most
+  recent corrected pairs into the prompt as examples (CAL-153, CAL-154). No
+  training, no second service; the examples go to Gemini like the message.
+- **Gmail:** not designed. CAL-155 is a spike whose document decides scopes,
+  Google's verification requirement, where the refresh token lives, polling
+  against push, cost and what is sent to Gemini; stories are cut after it.
+
+### v2 decisions
+
+| Decision | Chosen | Alternatives, and why they lost |
+|---|---|---|
+| All-day storage | `date` columns beside the instants; dates are the authority | **Keep one pair of `timestamptz` and store UTC midnight by convention:** no new column, but every reader must know the convention and a v1 row and a v2 row are indistinguishable in the same column. **Drop the instants on all-day rows:** breaks the v1 client still in a cache and the `not null` contract. v1's objection ("two code paths for every query") is small in practice: range queries run on the client's full-copy cache, and the one server reader is `send-reminders`. |
+| Zone per event | `start_tz` + `end_tz` on every event | **One `tz`:** cannot say a flight lands in another zone. **Zone on the series only (v1):** the brief asks for every timed event. **Floating wall times with no instant:** reminders need an instant, and sync orders by one. |
+| Backfilling the all-day date | Round the stored instant to the nearest UTC midnight, in SQL | **Convert in the owner's zone:** needs a zone the data does not hold for non-repeating rows, and is wrong for any event saved while travelling. **Let the first v2 client convert:** two devices, two possible answers, and nothing a `db` test can pin. |
+| Backfilling the zone | Series: `recurrence.tz`. Others: the home zone `America/Chicago` (owner, 2026-12-03) | **Leave null and read null as "device zone":** honest, but "a zone on every timed event" would be false for every v1 row until edited, and the server would have no zone for an all-day reminder. Kept as the fallback if the owner gives no answer. |
+| Zone arithmetic | Own `Intl`-only module in `shared/` | **`@date-fns/tz`:** fine in the browser, a second runtime to verify in Deno, and the expander already owns the DST-gap rules it would have to agree with. **Temporal:** not relied on until both runtimes ship it unflagged; nothing here was measured. |
+| Stored recurrence | Extend the JSON to the Google-custom subset; own expander | **RRULE string (RFC 5545) + the `rrule` library:** interoperable, but there is no import or export to interoperate with (a non-goal), the library's zone and DST handling is its known weak point and would replace three stories of pinned DST behaviour with different behaviour, and it would have to bundle for Deno too. The JSON maps field for field to an RRULE, so a `toRRule()` is one pure function if export ever arrives. |
+| Kind-specific data | `kinds.template` + a code registry + `events.details jsonb` | **Typed columns per field (`from_place`):** a migration, a row mapping, an override copy and a regenerated type for every field the owner adds. **Key behaviour on the kind's name:** kinds are renamable. **Templates as rows the owner edits:** an editor for schemas, for one user who can ask for a story. |
+| Captured per-kind details | Free-text lines in notes; only form fields are structured | **Structured fields for everything:** each detail becomes schema, form and sheet work, against the owner's stated wish ("into the event's notes"). **Both:** two copies that drift when notes are edited. |
+| Screenshot storage | Supabase Storage, private bucket, client upload on confirm | **Upload from the function at capture time:** stores images of captures the owner discards. **`bytea` in Postgres:** counts against the 500 MB database and rides along Realtime. |
+
+### v2 limits worth knowing
+
+- **The home-zone constant is a guess about the past.** A timed v1 event
+  saved while travelling gets the home zone, not the zone it was typed in. Its
+  instant is right, so it shows and reminds at the right moment; only the
+  "which clock" label can be wrong, and it is editable.
+- **A v1 client and a v2 client side by side** for one open: the v1 client
+  does not show or keep zones, and an edit it makes to an all-day event is
+  repaired by the trigger, not by the client.
+- **`shared/kindTemplates.ts` may not import zod** unless it imports
+  `shared/captureSchema.ts` first ("zod runs jitless" above). The guard that
+  would enforce this is an open audit item and is not planned in v2.

@@ -1,7 +1,7 @@
 ---
 id: EPIC-04
 title: Two devices, one calendar, online or not
-status: todo
+status: done
 stories: [CAL-014, CAL-015, CAL-016, CAL-017, CAL-114]
 ---
 

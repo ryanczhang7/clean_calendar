@@ -120,6 +120,8 @@ an empty week shows no special copy — the time grid is its own affordance.
 
 ## Event chip
 
+> **Superseded in v2 (2026-12-03), in part:** the leading slot (icon or initial), the recurring wording in the name, and the new route and zone lines — see "Event chip (v2)" below. The rest stands.
+
 The unit the brief calls colour-forward. Background = kind colour for the
 active theme; text = derived chip text colour (`tokens.md`); `--radius-sm`;
 12px/500; padding `2px var(--space-2)`; a 16px leading slot with the kind's
@@ -156,6 +158,8 @@ Keyboard move: with a chip focused, `Alt+Arrow` nudges by one day (month) or
 confirms each with Undo.
 
 ## Event sheet (edit/create)
+
+> **Superseded in v2 (2026-12-03), in part:** the list "Fields, in order" below — its order, field 4 (Starts / Ends side by side), field 5 for Flight kinds and field 7 (Repeat) — is replaced by "Event form (v2)" below, `time-zones.md`, `repeat-rules.md` and `kind-templates.md`. The sheet's container, header, footer and states stand.
 
 Desktop (≥ 1024): a **side panel** 400px wide, docked right, pushes the grid
 (does not overlay), `--color-surface-raised`, `--shadow-3`, slide-in per
@@ -213,6 +217,8 @@ the sheet with Retry / Discard.
 
 ## Kind legend
 
+> **v2 (2026-12-03):** rows show the kind's icon where it has one (`kind-icons.md`). Otherwise unchanged.
+
 Always reachable (brief §8). **Desktop:** a **Legend** button in the top bar
 toggles a popover (`--shadow-2`, anchored under the button) listing every
 live kind: 16px swatch with the initial, name, and a count of events in the
@@ -229,6 +235,8 @@ with the Add action); loading — not needed, kinds are in the cache before
 the grid renders; error — does not apply, it reads from the cache.
 
 ## Kinds walkthrough and kind editor
+
+> **v2 (2026-12-03):** the kind editor gains **Booking type** and **Icon** — see "Kind editor (v2)" below. The same-initial warning now applies only between kinds with no icon.
 
 **Walkthrough** (first sign-in, brief §3 step 2): a full-screen page, title
 "Your event kinds" at `--font-size-xl`, one line of copy (`voice.md`), then
@@ -304,6 +312,8 @@ pasting the text instead." with Retry; a too-large image (> 4 MB after
 client-side downscale) says so and offers to downscale.
 
 ## Confirm screen (`/capture/confirm`)
+
+> **Superseded in v2 (2026-12-03), in part:** the form is the v2 form; zones, From / To and detail lines are added; several proposals open a list first; "it is not persisted" no longer holds for a screenshot — see "Confirm screen (v2)", "Several events from one message" and "Stored screenshot" below.
 
 The event sheet's fields, rendered as a full page (phone) or the side panel
 (desktop), titled "Check the details", with the proposal filled in and
@@ -474,3 +484,296 @@ _Lead PO, 2026-10-12, during `/plan-product`._
    range (CAL-008). `voice.md` is updated to match.
 7. **Reordering kinds is cut from v1**: kinds keep creation order; the drag
    handles and move buttons in the walkthrough are not built (CAL-007).
+
+---
+
+# v2 (2026-12-03)
+
+_Added by the Lead Designer for the v2 plan (brief §5, the items marked v2).
+Everything above is v1 as shipped. Where a v1 paragraph carries a
+"Superseded in v2" note, this part is the decision; where it carries none, v1
+stands. Four topics have their own files and are only inventoried here:
+`time-zones.md`, `repeat-rules.md`, `kind-templates.md`, `kind-icons.md`._
+
+## v2 inventory
+
+| Component | New / changed | Specified in | States it must support |
+|---|---|---|---|
+| Event form | changed: field order, Starts and Ends on their own rows | below | as v1 |
+| Time zone group (disclosure) | new | `time-zones.md` | collapsed, expanded, expanded-and-locked, hidden (all day), unknown-zone error, low / assumed (review screen) |
+| Zone combobox | new | `time-zones.md` | closed, open with default list, filtered, no match, option active, option selected; phone: picker sheet |
+| Repeat select | changed: presets, `current`, Custom… | `repeat-rules.md` | as the select primitive |
+| Repeat ends (Never / On date / After) | changed: third choice | `repeat-rules.md` | default, date error, count error |
+| Custom repeat dialog | new | `repeat-rules.md` | default per unit (day / week / month / year), interval error |
+| Weekday toggle group | new | `repeat-rules.md` | unpressed, pressed, locked (start's weekday), hover, focus-visible, active |
+| From / To fields | new (Flight kinds) | `kind-templates.md` | as Input; low / missing (review screen); kind-change helpers |
+| Booking type select | new (kind editor) | `kind-templates.md` | as Input, with per-value helper |
+| Detail line, Add a detail | new (review screen) | `kind-templates.md` | confident, low, custom, label error; removed |
+| Kind icon | new | `kind-icons.md` | 16px / 20px; absent → initial; unknown key → initial |
+| Icon picker | new (kind editor) | `kind-icons.md` | unselected, hover, focus-visible, selected, duplicate warning |
+| Event chip | changed: icon slot, repeat wording, route and zone lines | below | as v1 |
+| Day list row | changed: secondary line | below | as v1 |
+| Proposal list | new (several events from one message) | below | default, needs-a-look, blocked, all unticked, saving |
+| Screenshot link and viewer | new | below | loading, shown, offline, error, removed |
+| To-review entry point and list | new, outline only | below | loading, default, empty, error, not connected |
+
+## Event form (v2)
+
+Supersedes the v1 list "Fields, in order" in "Event sheet (edit/create)". The
+sheet itself (panel / bottom sheet, header, footer, focus on open, unsaved-
+changes dialog) is unchanged.
+
+### Field order
+
+One column at every breakpoint. Each numbered item is a full-width row of the
+form; nothing sits side by side except a date and its time.
+
+1. **Title** — as v1.
+2. **Kind** — as v1, with the kind's icon in the trigger and options
+   (`kind-icons.md`).
+3. **All day** — switch, as v1. On: the time inputs and the Time zone group
+   are not rendered.
+4. **Starts** — its own row: fieldset with legend "Starts"; the date input
+   (`aria-label="Start date"`) and the time input (`aria-label="Start time"`)
+   share the row 3:2 with a `--space-2` gap. All day: the date input takes the
+   full row. Under the row: the "your time" helper when it applies
+   (`time-zones.md`).
+5. **Ends** — its own row, the same construction ("End date", "End time").
+   Under the row: the helper / "Lasts …" line when it applies, then the error
+   "End must be after start."
+6. **Time zone** — the disclosure group (`time-zones.md`). Timed events only.
+7. **Repeat** — select, summary line, and "Ends" choices while repeating
+   (`repeat-rules.md`).
+8. **Reminder** — as v1, including the inline permission card.
+9. **Location** — as v1; **or**, for a kind whose booking type is Flight,
+   **From** then **To**, each a full row (`kind-templates.md`).
+10. **Details for the notes** — review screen only, and only when there are
+    detail lines (`kind-templates.md`).
+11. **Notes** — as v1, now last.
+
+Why this order: everything about *when* is together (rows 3–8), then *where*,
+then free text. Notes moves to the end because captured details now land in
+it and it is the one field that grows; in v1 a long note pushed Repeat and
+Reminder off the screen. **This changes v1's order** (v1: …Starts/Ends,
+Location, Notes, Repeat, Reminder); tests that pin the old order change with
+the story that implements this.
+
+Why separate rows (owner's request, brief §5): in the 400px panel the content
+width is 368px. v1 put four inputs across it on desktop (≈ 86px each), which
+clips a date in most locales. On its own row a date gets ≈ 216px and a time
+≈ 144px. On a 360px phone (328px content) they get ≈ 192px and ≈ 128px. The
+3:2 split holds down to a 320px viewport (288px content: 168 / 112); it does
+not stack further.
+
+### Tab order
+
+DOM order **is** Tab order; nothing uses a positive `tabindex`. For an open
+sheet, from the top (items in brackets exist only in the state named):
+
+1. Close
+2. [Delete — editing an existing event]
+3. [View screenshot — the event has a stored screenshot]
+4. Title
+5. Kind (the trigger button)
+6. All day
+7. Start date
+8. [Start time — timed]
+9. End date
+10. [End time — timed]
+11. [Time zone (the disclosure button) — timed]
+12. [Start time zone → Same time zone for start and end → End time zone
+    (only while that checkbox is off) — group expanded]
+13. Repeat
+14. [Ends radios (one stop) → Repeat until, or Number of times — repeating]
+15. Reminder
+16. [Allow notifications → Not now — permission card showing]
+17. Location — or From, then To
+18. [each detail line's input then its Remove, in order → Add a detail —
+    review screen]
+19. Notes
+20. Cancel, then Save (v1's footer order, kept)
+
+**From the open kind list.** While the kind list is open, focus is on the
+listbox (v1: `aria-activedescendant`). From there:
+
+- `Tab` closes the list **without changing the chosen kind** and focus lands
+  on **All day** — the control after the Kind trigger. Not on the trigger, not
+  on "Manage kinds…", not at the start of the page.
+- `Shift+Tab` closes the list without changing the kind and focus lands on
+  the **Kind trigger**.
+- `Escape` closes the list, focus on the Kind trigger, and the sheet stays
+  open (v1).
+
+This is the sentence v1's open audit item needs (EPIC-03 audit, 2026-12-03,
+item 3): a browser test opens the list, presses `Tab`, and expects
+`document.activeElement` to be `getByRole('switch', {name: 'All day'})`; and
+with `Shift+Tab`, the Kind trigger. It has to be a real-browser test: a
+component test cannot observe where the browser sends focus when the focused
+listbox is unmounted during the keydown.
+
+The same rule is the pattern for every popup in the form: `Tab` from an open
+zone combobox list goes to the next form control (`time-zones.md`); a native
+select needs nothing.
+
+### States
+
+As v1's sheet. New in v2: the form has one visually hidden `role="status"`
+region for the kind-change notices (`kind-templates.md`); on submit, focus
+goes to the first invalid field **in the order above** (which now may be a
+zone combobox, Repeat until, or Number of times).
+
+## Event chip (v2)
+
+Changes to the v1 chip; everything not listed is unchanged.
+
+- **Leading slot:** the kind's icon when it has one, else the initial; `?`
+  for a deleted kind (`kind-icons.md`, including where the slot is dropped).
+- **Recurring:** glyph unchanged; the name reads ", repeats {pattern}"
+  (`repeat-rules.md`).
+- **Flight:** week/day blocks ≥ 40px append " · {route}" to the time line; the
+  name carries "from … to …" after the kind (`kind-templates.md`).
+- **Foreign zone:** Day view blocks ≥ 60px add a third line "{HH:mm} {City}
+  time"; the name carries it after the time (`time-zones.md`).
+- **Captured, with a stored screenshot:** nothing on the chip; the name still
+  ends "captured".
+
+Accessible name, full order: "`<title>`, `<kind>`, `<from … to …>`, `<time or
+all day>`, `<HH:mm City time>`, `repeats <pattern>`, `reminder <…>`,
+`captured`, `saving | not synced`" — each part only when it applies.
+
+## Day list row (phone, v2)
+
+The 56px row gains a **secondary line** under the chip text: 12px
+`--color-text-muted` on `--color-surface` (it is drawn by the row, outside any
+filled chip, so its contrast is the tabulated 6.05:1 / 8.18:1). It shows,
+joined by " · ", whichever apply: the flight route, the foreign-zone time.
+With neither, the row is as v1 and the chip text is vertically centred. The
+line is `aria-hidden`; the chip's name already says both.
+
+## Kind editor (v2)
+
+Field order: **Name**, **Booking type** (`kind-templates.md`), **Icon**
+(`kind-icons.md`), **Colour, light**, **Colour, dark**, **Preview** (the
+preview chips show the icon), **Delete kind**. The dialog's body scrolls; the
+actions stay pinned. Everything else as v1.
+
+## Confirm screen (v2)
+
+The v1 screen with the v2 form: field order above; From and To for a Flight
+proposal (the core count becomes six); zones in the Time zone group with
+their own low / assumed marks (`time-zones.md`); detail lines above Notes and
+the extended summary sentence (`kind-templates.md`). "Show what was captured"
+is unchanged for the current session; with a stored screenshot it shows the
+stored image.
+
+## Several events from one message (outline)
+
+One capture may come back with more than one proposal (an outbound and a
+return flight; a flight and a hotel). Outline decisions, enough to cut
+stories:
+
+- **One proposal:** exactly the confirm screen above. No list.
+- **Two or more:** `/capture/confirm` opens on a **proposal list** instead.
+  Pattern chosen: **a list with drill-in**, not a forced stepper — the owner
+  sees the whole set at once (a round trip reads as a round trip), can save
+  the good ones in one action, and opens only the ones that need a look.
+  - Title "Check the events" (`<h1>`); status line "Found {n} events in what
+    you shared."
+  - A `<ul>`; each row: a checkbox "Include {title}" (ticked by default), the
+    proposed title, one line of when ("Tue 13 Oct, 10:05 – 15:40"; a flight
+    adds the route), the kind's swatch, icon and name, and a `secondary`
+    button **Review** ("Review {title}").
+  - Row states: **default**; **needs a look** — any core field low, or any
+    detail low: a warning glyph and "Check this one" (text, not colour only);
+    **blocked** — no title or no start: the checkbox is unticked and
+    `aria-disabled`, with "Add {the title | the start time} to save this
+    one"; Review is how it is fixed.
+  - **Review** opens the single confirm form for that proposal with a Back
+    control and **Done** in place of Save event; Done returns to the list with
+    focus on that row's Review button and the row's state recomputed.
+    "Discard" there becomes **Skip this one** (unticks it and returns).
+  - Footer: **Save {n} events** (primary; "Save 1 event"; disabled with the
+    described reason "Tick at least one event to save." when none is ticked)
+    and **Discard all** (ghost; confirms with "Discard all {n} events?" /
+    "Keep reviewing" / "Discard" only if any proposal was edited).
+  - After save: the toast "Added {n} events · View" and navigation to the
+    earliest saved event's day with its chip focused.
+- Phone: full page, rows ≥ 72px, the checkbox and Review each ≥ 44×44.
+  Desktop: the side panel, as the confirm screen.
+- Empty: cannot be empty (zero proposals is the v1 "Couldn't find event
+  details" form). Error: as the confirm screen. Loading: the capture screen's
+  "Asking the assistant…" state covers it.
+- An upper bound on proposals per message is the PO's to set; the list is
+  specified to scroll, and the design assumes "a handful" (≤ 10).
+
+## Stored screenshot (outline)
+
+A capture made from an image keeps the image with the event(s) it produced.
+
+- **Entry point:** the event sheet's header, on the capture-origin line:
+  "Captured from a screenshot, 12 Oct" followed by a link-styled `ghost`
+  button **View screenshot**. Text captures keep v1's line ("Captured from
+  text, 12 Oct") and have no button.
+- **Viewer:** a modal `dialog` named "Screenshot" — full-screen on phone,
+  up to 90vw × 90vh on desktop — with Close, the image
+  (`alt="Screenshot this event was captured from"`) in a scrollable region
+  that starts fitted to the width, a **Actual size / Fit** toggle button
+  (`aria-pressed`), and **Remove screenshot** (danger ghost). Escape closes;
+  focus returns to View screenshot.
+- **Remove** confirms: "Remove the screenshot?" — "The event stays. You can't
+  undo this." (+ "It is also removed from {n} other events." when several
+  events share it) — Cancel / Remove.
+- States: loading — spinner and "Loading the screenshot…" (`role="status"`);
+  offline — "The screenshot needs a connection."; error — "Couldn't load the
+  screenshot. Try again." with Retry; removed elsewhere — the header button is
+  gone on next open.
+- Deleting an event does not ask about its screenshot; the image goes when
+  the last event that references it is gone for good (after the undo
+  window) — the mechanism is the PO's.
+- **CSP note for the PO:** the page's policy is `img-src 'self' data:`. A
+  private stored image has to be fetched with the session and shown from an
+  object URL, which needs `blob:` added to `img-src` (or the storage origin,
+  for a signed URL). That is a config change a story must own; the design
+  works with either.
+
+## To review — proposals from Gmail (outline; last, may be parked)
+
+- **Name:** "To review".
+- **Entry point:** the existing **Capture** destination, not a new
+  navigation item (the phone's bottom nav is full at five). When proposals
+  are waiting, the Capture control — top-bar button on desktop, bottom-nav
+  tab on phone — carries a count badge (12px/500 on `--color-primary`,
+  `--radius-full`), and its accessible name becomes "Capture, {n} to review".
+  The Capture page shows a **To review** section above the paste box.
+- **List:** `<h2>` "To review"; a `<ul>`, each row: proposed title, when,
+  the kind's swatch/icon/name, a muted source line "From Gmail · {sender} ·
+  {received, d MMM}", and two actions — **Review** (opens the confirm form,
+  or the proposal list when the message held several) and **Dismiss** (ghost;
+  toast "Dismissed {title}" with Undo). Newest first. Rows ≥ 72px on phone.
+- **Empty:** the section is not shown on the Capture page when there is
+  nothing waiting and Gmail is connected. In Settings → Gmail the empty line
+  reads "Nothing to review. New bookings from Gmail will show up here."
+- **Loading:** three skeleton rows, `aria-busy` on the list.
+- **Error:** an alert strip in the section, "Couldn't check Gmail. Try
+  again." with Retry; **not connected / access expired:** "Gmail isn't
+  connected." with **Connect Gmail**.
+- Nothing from Gmail is ever saved to the calendar without Review → Save:
+  the brief's "owner reviews and confirms before anything is saved" holds.
+
+## v2 concerns for the PO
+
+1. **"Manage kinds…" inside the open kind list cannot be reached from the
+   keyboard in v1.** Arrow keys stop at the last kind and `Tab` closes the
+   list (read from `src/events/KindPicker.tsx`; not driven in a browser in
+   this pass). The kinds page is reachable from the avatar menu, so no task
+   is blocked, but a control exists that only a pointer can use, which
+   `accessibility.md` rules out. Recommendation for a small story: make it
+   the last row of the list that `↓` can reach and `Enter` follows.
+2. **The form's field order changes** (Repeat and Reminder move above
+   Location; Notes moves last). Existing component and e2e tests that walk
+   the form in v1 order will need to change in the layout story.
+3. **Chip names change for recurring events** (", repeats weekly" → ",
+   repeats every Tuesday"). Anything asserting the v1 words changes with the
+   repeat story.
+4. **The Repeat select's option labels change** ("Daily" → "Every day", …).
+5. **Stored screenshots need a CSP change** (above).

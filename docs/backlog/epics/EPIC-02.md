@@ -1,7 +1,7 @@
 ---
 id: EPIC-02
 title: Event kinds with default colours
-status: todo
+status: done
 stories: [CAL-006, CAL-007, CAL-008, CAL-091, CAL-092, CAL-093, CAL-094]
 ---
 

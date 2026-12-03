@@ -1,7 +1,7 @@
 ---
 id: EPIC-01
 title: The repository runs, builds and signs in
-status: todo
+status: done
 stories: [CAL-001, CAL-002, CAL-003, CAL-004, CAL-005]
 ---
 

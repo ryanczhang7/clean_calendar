@@ -1,7 +1,7 @@
 ---
 id: EPIC-03
 title: A calendar you can browse and edit
-status: todo
+status: done
 stories: [CAL-009, CAL-010, CAL-011, CAL-012, CAL-013, CAL-059]
 ---
 

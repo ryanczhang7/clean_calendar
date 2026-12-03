@@ -205,3 +205,27 @@ Outline icons, 20px in chrome, 16px inside chips, 1.75px stroke, drawn in
 carry `aria-hidden="true"`. The kind "icon" on a chip in v1 is the kind's
 initial letter (see `kinds-palette.md`); real glyphs per kind are a later
 story and would reuse the same 16px slot.
+
+---
+
+# v2 (2026-12-03)
+
+_Added by the Lead Designer for the v2 plan. **No new custom property is
+introduced by v2**: every v2 component is specified with the tokens above._
+
+- **Iconography, superseded in part.** The sentence above, "The kind 'icon'
+  on a chip in v1 is the kind's initial letter … real glyphs per kind are a
+  later story", is now that story: `kind-icons.md` names the set (Lucide,
+  ISC), the stroke widths at 16px and 20px, and what colour an icon takes on
+  each surface. A kind with no icon still shows its initial.
+- **Count badge** (To review): `--color-primary` fill,
+  `--color-primary-contrast` text (5.85:1 light, 8.91:1 dark), 12px/500,
+  `--radius-full`, min 16×16px, 4px horizontal padding.
+- **Pressed toggle** (weekday buttons, selected icon cell): `--color-primary`
+  fill with `--color-primary-contrast` text for the weekday buttons;
+  `--color-primary-subtle` with a 2px `--color-primary` border for the icon
+  cell. Both keep the standard focus ring (doubled on the filled one).
+- **Motion:** the stacked sheets and the Custom repeat dialog use the existing
+  bottom-sheet and dialog transitions; the Time zone disclosure and the
+  zone list open with **no** transition (they change the form's height, and
+  an animated height is not on the "what animates" list).
