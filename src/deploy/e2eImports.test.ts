@@ -473,4 +473,27 @@ describe("only the CSP fixture takes values from @playwright/test (AC-7)", () =>
       expect(found[0]).toContain(path);
     },
   );
+
+  test("rejects a default import of @playwright/test beside type-only named specifiers, and accepts the same specifiers with no default name (CAL-112 AC-1)", () => {
+    // [text, the findings expected under e2e/k.spec.ts]
+    const rows: ReadonlyArray<readonly [string, readonly string[]]> = [
+      [
+        'import test, { type Page } from "@playwright/test";',
+        ['e2e/k.spec.ts: import test, { type Page } from "@playwright/test";'],
+      ],
+      [
+        'import pw, { type Locator, type Page } from "@playwright/test";',
+        [
+          'e2e/k.spec.ts: import pw, { type Locator, type Page } from "@playwright/test";',
+        ],
+      ],
+      ['import { type Locator, type Page } from "@playwright/test";', []],
+    ];
+    expect(
+      rows.map(([text]) => [
+        text,
+        valueImportsFromPlaywright("e2e/k.spec.ts", `${text}\n`),
+      ]),
+    ).toEqual(rows.map(([text, findings]) => [text, findings]));
+  });
 });
