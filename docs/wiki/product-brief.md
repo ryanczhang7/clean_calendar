@@ -99,8 +99,13 @@ In priority order; each is load-bearing for the summary above.
 - iOS. (Android only on mobile; the web app still works in Safari but is not a
   target.)
 - Native Android app / Play Store. PWA is the v1 answer.
-- Multiple calendars, time-zone juggling beyond the device's zone, attachments,
-  video-call links, free/busy, tasks.
+- Multiple calendars, attachments, video-call links, free/busy, tasks.
+- Robust time zones — **v2** (owner, 2026-12-03). v1 uses the device's zone
+  throughout. v2: store all-day events as plain dates rather than local-midnight
+  instants, so they stay on their day when the device changes zone (travel, or
+  phone and laptop in different zones); record a zone on every timed event,
+  not only on repeating ones; and have capture keep the zones a booking states,
+  so a cross-zone flight keeps its real length and its reminders fire on time.
 
 ## 6. Constraints
 
@@ -160,4 +165,4 @@ light/dark preference.
 - **Reminder delivery when the laptop is closed** is out of reach (no server
   push to a closed browser); the phone is the device that must be reliable.
 - **Time zones:** v1 assumes the device's zone; flights across zones are
-  entered as shown on the booking. Revisit if it bites.
+  entered as shown on the booking. Robust time zones are v2 (section 5).
