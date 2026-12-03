@@ -2,7 +2,7 @@
 id: EPIC-04
 title: Two devices, one calendar, online or not
 status: todo
-stories: [CAL-014, CAL-015, CAL-016, CAL-017]
+stories: [CAL-014, CAL-015, CAL-016, CAL-017, CAL-114]
 ---
 
 ## Goal
@@ -29,6 +29,7 @@ a visible notice; "Install" on Android Chrome puts the icon on the home screen.
 2. CAL-015 — offline edits queue in an outbox and drain, with a conflict notice
 3. CAL-016 — changes from another device arrive over Realtime within seconds
 4. CAL-017 — installable PWA with an offline app shell
+5. CAL-114 — the page declares its icon, so the tab and bookmark show it (fix)
 
 ## Deliberately not in this epic
 
