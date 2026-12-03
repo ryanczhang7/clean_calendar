@@ -106,6 +106,22 @@ In priority order; each is load-bearing for the summary above.
   phone and laptop in different zones); record a zone on every timed event,
   not only on repeating ones; and have capture keep the zones a booking states,
   so a cross-zone flight keeps its real length and its reminders fire on time.
+- Owner's requests after first use of v1 — **v2** (owner, 2026-12-03):
+  - **Event form layout (web):** start and end on separate rows, to give each
+    more horizontal space.
+  - **Custom repeat rules at least matching Google Calendar's "Custom"
+    recurrence:** every N days/weeks/months/years; chosen weekdays in a
+    weekly rule; monthly on a date or on the nth (or last) weekday; ending
+    never, on a date, or after N occurrences. Supersedes the narrower v2 line
+    in "Decisions taken after the interview" below.
+  - **Richer capture, per kind, into the event's notes** when the message
+    holds it: flights — confirmation number and flight number; hotels — room
+    type and description and number of guests (not the confirmation number);
+    movies — theatre/screen number and seat number(s); event confirmations —
+    recommended early arrival, what to wear, what to bring, anything to do
+    beforehand. The owner may add more per kind later.
+  - **Kind-specific event fields:** a kind can carry its own data; first case,
+    a flight has a departure and an arrival place instead of one location.
 
 ## 6. Constraints
 
@@ -155,7 +171,8 @@ light/dark preference.
 - **Gemini key:** server-side secret. Captures go browser → edge function →
   Gemini; the key never reaches the browser.
 - **Recurrence in v1:** daily, weekly, yearly, with an optional end date.
-  Custom rules (every N weeks, "2nd Tuesday", RRULE) are v2.
+  Custom rules (every N weeks, "2nd Tuesday", RRULE) are v2; widened on
+  2026-12-03 to match Google Calendar's custom recurrence (section 5).
 
 ## Open questions
 
