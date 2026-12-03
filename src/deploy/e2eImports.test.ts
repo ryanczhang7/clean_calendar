@@ -441,6 +441,22 @@ describe("only the CSP fixture takes values from @playwright/test (AC-7)", () =>
     ).toEqual(rows.map(([path, text]) => [path, text, []]));
   });
 
+  test("accepts a call to any function other than the bare name require with the @playwright/test string, load(...) and require.resolve(...) (CAL-111 R-1)", () => {
+    // Block 2, condition 2: the callee must be the bare identifier `require`.
+    // Beyond the criteria; added by R-1 so that loosening that check fails.
+    const rows: ReadonlyArray<readonly [string, string]> = [
+      ["e2e/k.spec.cjs", 'load("@playwright/test");'],
+      ["e2e/k.spec.cjs", 'require.resolve("@playwright/test");'],
+    ];
+    expect(
+      rows.map(([path, text]) => [
+        path,
+        text,
+        valueImportsFromPlaywright(path, `${text}\n`),
+      ]),
+    ).toEqual(rows.map(([path, text]) => [path, text, []]));
+  });
+
   test.each([
     "e2e/k.spec.jsx",
     "e2e/k.spec.js",
