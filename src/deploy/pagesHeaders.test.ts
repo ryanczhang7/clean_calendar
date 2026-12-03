@@ -358,6 +358,10 @@ describe("extra sources are loopback http/ws with a port, or the preview refuses
     ["http://127a0.0.1:54321", "http://127a0.0.1:54321"],
     ["http://127.0a0.1:54321", "http://127.0a0.1:54321"],
     ["http://127.0.0a1:54321", "http://127.0.0a1:54321"],
+    ["http://127.0.0.1:*", "http://127.0.0.1:*"],
+    ["http://10.0.0.1:54321", "http://10.0.0.1:54321"],
+    ["http://192.168.1.1:80", "http://192.168.1.1:80"],
+    ["http://intranet:8080", "http://intranet:8080"],
   ];
   const ACCEPTED = [
     "http://127.0.0.1:54321",
