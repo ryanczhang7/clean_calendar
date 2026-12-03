@@ -18,6 +18,10 @@ import { describe, expect, test } from "vitest";
 // specifier. CAL-110: every script Playwright could run is read (.ts .tsx .mts
 // .cts .js .jsx .mjs .cjs, see SCRIPT_KINDS), each parsed in the script kind of
 // its extension; before, only `.ts` was read, so a `.js` spec escaped.
+// CAL-111: a `require("@playwright/test")` call anywhere in the file, and a
+// non-type `import x = require(...)` of it, are rejected too; before, only
+// `import` and `export ... from` declarations were read, so a `.cjs` spec
+// taking `test` through require escaped.
 //
 // Passes on arrival once RED has switched the imports, so it is earned by the
 // story's DV-2: mutate.sh points e2e/boot.spec.ts back at @playwright/test and
@@ -68,8 +72,10 @@ function scriptKind(path: string): ts.ScriptKind {
  * Every import declaration in `text` that takes a value (not only types) from
  * @playwright/test, and every export declaration that re-exports a value from
  * it (CAL-107 R-2: a helper re-exporting `test` would let a spec escape the
- * fixture), as `path: <the declaration, on one line>`. Empty for the fixture
- * itself.
+ * fixture), as `path: <the declaration, on one line>`. CAL-111: also every
+ * `require("@playwright/test")` call, at any depth (`path: <the call>`), and
+ * every non-type `import x = require("@playwright/test")`, exported or not
+ * (`path: <the declaration>`). Empty for the fixture itself.
  */
 function valueImportsFromPlaywright(path: string, text: string): string[] {
   if (path === FIXTURE) return [];
@@ -114,6 +120,32 @@ function valueImportsFromPlaywright(path: string, text: string): string[] {
       found.push(`${path}: ${statement.getText(source).replace(/\s+/g, " ")}`);
     }
   }
+  // CAL-111: a `require("@playwright/test")` call anywhere in the file, and a
+  // non-type `import x = require("@playwright/test")` (exported or not). The
+  // walk reads the parsed tree, never the text, so a comment or a string that
+  // mentions the call holds none; it visits every node, so a require inside a
+  // function, a callback or an expression is reached.
+  const isPlaywright = (node: ts.Node | undefined): boolean =>
+    node !== undefined &&
+    ts.isStringLiteralLike(node) &&
+    node.text === PLAYWRIGHT;
+  const visit = (node: ts.Node): void => {
+    const isRequire =
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "require" &&
+      isPlaywright(node.arguments[0]);
+    const isImportEquals =
+      ts.isImportEqualsDeclaration(node) &&
+      !node.isTypeOnly &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      isPlaywright(node.moduleReference.expression);
+    if (isRequire || isImportEquals) {
+      found.push(`${path}: ${node.getText(source).replace(/\s+/g, " ")}`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
   return found;
 }
 
@@ -303,5 +335,126 @@ describe("only the CSP fixture takes values from @playwright/test (AC-7)", () =>
       ).toEqual([]);
     },
     LIST_BUDGET_MS,
+  );
+
+  test("rejects a require of @playwright/test anywhere in the file, in every shape and under .cjs .cts .js and .ts, with one finding naming the path (CAL-111 AC-1)", () => {
+    // [path, text, the one finding expected]
+    const rows: ReadonlyArray<readonly [string, string, string]> = [
+      [
+        "e2e/k.spec.cjs",
+        'const { test } = require("@playwright/test");',
+        'e2e/k.spec.cjs: require("@playwright/test")',
+      ],
+      [
+        "e2e/k.spec.cjs",
+        'const pw = require("@playwright/test");',
+        'e2e/k.spec.cjs: require("@playwright/test")',
+      ],
+      [
+        "e2e/k.spec.cjs",
+        'require("@playwright/test");',
+        'e2e/k.spec.cjs: require("@playwright/test")',
+      ],
+      [
+        "e2e/k.spec.cjs",
+        'const test = require("@playwright/test").test;',
+        'e2e/k.spec.cjs: require("@playwright/test")',
+      ],
+      [
+        "e2e/k.spec.cjs",
+        "const pw = require(`@playwright/test`);",
+        "e2e/k.spec.cjs: require(`@playwright/test`)",
+      ],
+      [
+        "e2e/k.spec.cjs",
+        'function load() { return require("@playwright/test"); }',
+        'e2e/k.spec.cjs: require("@playwright/test")',
+      ],
+      [
+        "e2e/k.spec.cts",
+        'const { test } = require("@playwright/test");',
+        'e2e/k.spec.cts: require("@playwright/test")',
+      ],
+      [
+        "e2e/k.spec.js",
+        'const { test } = require("@playwright/test");',
+        'e2e/k.spec.js: require("@playwright/test")',
+      ],
+      [
+        "e2e/k.spec.ts",
+        'const { test } = require("@playwright/test");',
+        'e2e/k.spec.ts: require("@playwright/test")',
+      ],
+    ];
+    expect(
+      rows.map(([path, text]) => [
+        path,
+        text,
+        valueImportsFromPlaywright(path, `${text}\n`),
+      ]),
+    ).toEqual(rows.map(([path, text, finding]) => [path, text, [finding]]));
+  });
+
+  test("rejects import = require and export import = require of @playwright/test under .cts, and accepts import type = require (CAL-111 AC-2)", () => {
+    // [text, the findings expected under e2e/k.spec.cts]
+    const rows: ReadonlyArray<readonly [string, readonly string[]]> = [
+      [
+        'import pw = require("@playwright/test");',
+        ['e2e/k.spec.cts: import pw = require("@playwright/test");'],
+      ],
+      [
+        'export import pw = require("@playwright/test");',
+        ['e2e/k.spec.cts: export import pw = require("@playwright/test");'],
+      ],
+      ['import type pw = require("@playwright/test");', []],
+    ];
+    expect(
+      rows.map(([text]) => [
+        text,
+        valueImportsFromPlaywright("e2e/k.spec.cts", `${text}\n`),
+      ]),
+    ).toEqual(rows.map(([text, findings]) => [text, findings]));
+  });
+
+  test("accepts a require of another module, require text in a comment or a string, a type-level import(), and a require in the CSP fixture (CAL-111 AC-3)", () => {
+    const rows: ReadonlyArray<readonly [string, string]> = [
+      ["e2e/k.spec.cjs", 'const { test } = require("./fixtures/csp.ts");'],
+      ["e2e/k.spec.cjs", 'const fs = require("node:fs");'],
+      ["e2e/k.spec.cjs", '// const { test } = require("@playwright/test");'],
+      [
+        "e2e/k.spec.cjs",
+        "const hint = 'use require(\"@playwright/test\") only in the fixture';",
+      ],
+      ["e2e/k.spec.cts", 'type P = typeof import("@playwright/test");'],
+      [
+        "e2e/k.spec.cjs",
+        '/** @type {import("@playwright/test").Page} */\nlet page;',
+      ],
+      [FIXTURE, 'const { test: base } = require("@playwright/test");'],
+    ];
+    expect(
+      rows.map(([path, text]) => [
+        path,
+        text,
+        valueImportsFromPlaywright(path, `${text}\n`),
+      ]),
+    ).toEqual(rows.map(([path, text]) => [path, text, []]));
+  });
+
+  test.each([
+    "e2e/k.spec.jsx",
+    "e2e/k.spec.js",
+    "e2e/k.spec.mjs",
+    "e2e/k.spec.cjs",
+  ])(
+    "rejects the K-1 text under %s, which only a JavaScript script kind parses as an import (CAL-111 AC-5)",
+    (path) => {
+      const found = valueImportsFromPlaywright(
+        path,
+        'const label = <p>`</p>;\nimport { test } from "@playwright/test";\n',
+      );
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain(path);
+    },
   );
 });
