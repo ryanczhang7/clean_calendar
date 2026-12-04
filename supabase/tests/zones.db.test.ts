@@ -487,7 +487,7 @@ async function runBackfill(): Promise<Backfilled> {
                    (id, title, kind_id, starts_at, ends_at, all_day, recurrence, deleted_at)
                  values (${r.id}, ${r.label.slice(0, 120)}, ${KIND_ID},
                    ${r.startsAt}::timestamptz, ${r.endsAt}::timestamptz, ${r.allDay},
-                   ${r.recurrence}::jsonb,
+                   ${r.recurrence}::text::jsonb,
                    ${r.deleted ? "2026-06-01T00:00:00Z" : null}::timestamptz)`;
       }
       for (const o of OVERRIDE_ROWS) {
