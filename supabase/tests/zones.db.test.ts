@@ -1154,6 +1154,89 @@ describe("AC-5: a v1-shaped write is completed", () => {
       });
       expect(await readFour("event_overrides", id)).toEqual(FOUR_NULLS);
     });
+
+    // R-3, diff review round 2, finding 1: an override that had only an end
+    // (the sheet extended the end alone), then was dragged to new times, then
+    // the drag was undone - the v1 Undo writes starts_at null and the first
+    // ends_at back. The cleared start takes its date with it; the restored end
+    // must get its own date back (13-hour day rule: 2026-08-11T15:00Z + 13 h is
+    // 2026-08-12, exclusive end, so 2026-08-11), not keep the moved day's.
+    it("a v1 Undo that clears a moved override's start and restores its first end leaves no start date and the first end date, not the moved day's", async () => {
+      const id = await mustInsert("event_overrides", {
+        event_id: seriesId,
+        occurrence_date: "2026-08-10",
+        ends_at: "2026-08-11T15:00:00Z",
+      });
+      // Precondition: an end-only override has an end date and no start date.
+      expect(await readFour("event_overrides", id)).toEqual({
+        start_date: null,
+        end_date: "2026-08-11",
+        start_tz: "Asia/Tokyo",
+        end_tz: "Asia/Tokyo",
+      });
+      // The move: a v1 write of both times.
+      await mustUpdate("event_overrides", id, {
+        starts_at: "2026-08-16T15:00:00Z",
+        ends_at: "2026-08-18T15:00:00Z",
+      });
+      // Precondition: the move re-derived both dates, so the end date differs
+      // from the one the Undo must restore.
+      expect(await readFour("event_overrides", id)).toEqual({
+        start_date: "2026-08-17",
+        end_date: "2026-08-18",
+        start_tz: "Asia/Tokyo",
+        end_tz: "Asia/Tokyo",
+      });
+      // The Undo: exactly the two columns the app sends.
+      await mustUpdate("event_overrides", id, {
+        starts_at: null,
+        ends_at: "2026-08-11T15:00:00Z",
+      });
+      expect(await readFour("event_overrides", id)).toEqual({
+        start_date: null,
+        end_date: "2026-08-11",
+        start_tz: "Asia/Tokyo",
+        end_tz: "Asia/Tokyo",
+      });
+    });
+
+    // The mirror of the test above: a start-only override, moved, then undone
+    // with ends_at null and the first starts_at. It exercises the other
+    // clearing clause (ends_at / end_date) and the start branch of the
+    // re-derivation, so it can fail on its own.
+    it("a v1 Undo that clears a moved override's end and restores its first start leaves the first start date and no end date, not the moved day's", async () => {
+      const id = await mustInsert("event_overrides", {
+        event_id: seriesId,
+        occurrence_date: "2026-08-10",
+        starts_at: "2026-08-09T15:00:00Z",
+      });
+      expect(await readFour("event_overrides", id)).toEqual({
+        start_date: "2026-08-10",
+        end_date: null,
+        start_tz: "Asia/Tokyo",
+        end_tz: "Asia/Tokyo",
+      });
+      await mustUpdate("event_overrides", id, {
+        starts_at: "2026-08-16T15:00:00Z",
+        ends_at: "2026-08-18T15:00:00Z",
+      });
+      expect(await readFour("event_overrides", id)).toEqual({
+        start_date: "2026-08-17",
+        end_date: "2026-08-18",
+        start_tz: "Asia/Tokyo",
+        end_tz: "Asia/Tokyo",
+      });
+      await mustUpdate("event_overrides", id, {
+        starts_at: "2026-08-09T15:00:00Z",
+        ends_at: null,
+      });
+      expect(await readFour("event_overrides", id)).toEqual({
+        start_date: "2026-08-10",
+        end_date: null,
+        start_tz: "Asia/Tokyo",
+        end_tz: "Asia/Tokyo",
+      });
+    });
   });
 });
 
@@ -1355,6 +1438,39 @@ describe("AC-6: a v2 write is stored as written", () => {
       start_tz: null,
       end_tz: null,
     });
+  });
+
+  // R-3, diff review round 2, finding 2. Contract Block 4 (amended R-2): a v2
+  // write that clears the times and names dates or zones different from the
+  // stored ones keeps what it wrote - the clearing applies only to what the
+  // write left unchanged.
+  it("an override update that clears the times and names new dates and zones stores those dates and zones as written", async () => {
+    const eventId = await mustInsert("events", v2Row());
+    const id = await mustInsert("event_overrides", {
+      event_id: eventId,
+      occurrence_date: "2027-03-17",
+      starts_at: "2027-03-16T15:00:00Z",
+      ends_at: "2027-03-17T15:00:00Z",
+    });
+    // Precondition: the stored dates and zones differ from those written next.
+    expect(await readFour("event_overrides", id)).toEqual({
+      start_date: "2027-03-17",
+      end_date: "2027-03-17",
+      start_tz: "Asia/Tokyo",
+      end_tz: "Asia/Tokyo",
+    });
+    const written: Four = {
+      start_date: "2027-03-12",
+      end_date: "2027-03-14",
+      start_tz: "Europe/London",
+      end_tz: "Europe/London",
+    };
+    await mustUpdate("event_overrides", id, {
+      starts_at: null,
+      ends_at: null,
+      ...written,
+    });
+    expect(await readFour("event_overrides", id)).toEqual(written);
   });
 });
 
