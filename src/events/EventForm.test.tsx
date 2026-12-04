@@ -19,8 +19,8 @@ vi.mock(
   async () => (await import("../test/supabase-mock")).supabaseModule,
 );
 
-// CAL-012 Contract, Block 4 (AC-2, AC-3; components.md "Event sheet",
-// fields in order). The unit alone: controlled by a host that keeps the
+// CAL-012 Contract, Block 4 (AC-2, AC-3), with the field order CAL-115 gives
+// (components.md "Event form (v2)"). The unit alone: controlled by a host that keeps the
 // value in state, so a change is observed both as the onChange argument and
 // as what the inputs then show. MECHANICAL: labels, roles and the copy are
 // pinned exactly. Native date and time inputs are set with fireEvent.change
@@ -113,29 +113,32 @@ const allDaySwitch = () => screen.getByRole("switch", { name: "All day" });
 const lastValue = (onChange: Mock<(value: EventFormValue) => void>) =>
   onChange.mock.lastCall?.[0];
 
-describe("the fields, in components.md's order (Block 4)", () => {
-  it("Title, Kind, All day, Start date, Start time, End date, End time, Location, Notes, Repeat - in that document order (CAL-024 Block 2: Repeat after Notes)", () => {
+// CAL-115 Contract, Block 2: the v2 order (owner, 2026-12-03) - Repeat and
+// Reminder above Location, Notes last. The order is read by sorting the named
+// controls by compareDocumentPosition, so a failure prints the whole order.
+const inDocumentOrder = (named: [string, HTMLElement][]): string[] =>
+  [...named]
+    .sort(([, a], [, b]) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+    )
+    .map(([name]) => name);
+
+describe("the fields, in components.md's v2 order (CAL-012 Block 4, CAL-115 Block 2)", () => {
+  it("Title, Kind, All day, Start date, Start time, End date, End time, Repeat, Location, Notes - in that document order (CAL-115 AC-2)", () => {
     renderForm();
-    const order = [
-      title(),
-      screen.getByRole("button", { name: "Kind, Gym" }),
-      allDaySwitch(),
-      field("Start date"),
-      field("Start time"),
-      field("End date"),
-      field("End time"),
-      screen.getByRole("textbox", { name: "Location" }),
-      screen.getByRole("textbox", { name: "Notes" }),
-      screen.getByRole("combobox", { name: "Repeat" }),
+    const named: [string, HTMLElement][] = [
+      ["Title", title()],
+      ["Kind", screen.getByRole("button", { name: "Kind, Gym" })],
+      ["All day", allDaySwitch()],
+      ["Start date", field("Start date")],
+      ["Start time", field("Start time")],
+      ["End date", field("End date")],
+      ["End time", field("End time")],
+      ["Repeat", screen.getByRole("combobox", { name: "Repeat" })],
+      ["Location", screen.getByRole("textbox", { name: "Location" })],
+      ["Notes", screen.getByRole("textbox", { name: "Notes" })],
     ];
-    for (let i = 1; i < order.length; i += 1) {
-      const before = order[i - 1] as HTMLElement;
-      expect(
-        before.compareDocumentPosition(order[i] as HTMLElement) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-        `field ${i} follows field ${i - 1}`,
-      ).toBeTruthy();
-    }
+    expect(inDocumentOrder(named)).toEqual(named.map(([name]) => name));
   });
 
   it("Title is a one-line text input carrying the given id and maxLength 120, showing the value", () => {
@@ -193,7 +196,7 @@ describe("the fields, in components.md's order (Block 4)", () => {
     expect(allDaySwitch()).toHaveAttribute("type", "button");
   });
 
-  // CAL-024 Block 2 adds Repeat after Notes; Reminder is a later epic.
+  // Without the reminder prop (CAL-057 Block 3) there is no Reminder field.
   it("has no Reminder field, and no <form> of its own", () => {
     const { container } = renderForm();
     expect(screen.queryByLabelText(/Reminder/)).toBeNull();
@@ -675,21 +678,33 @@ describe("per-field confirm state (CAL-021 Block 2, AC-1, AC-2)", () => {
   });
 });
 
-// CAL-024 Contract, Block 2: EventForm renders <RepeatField> after Notes and
-// before nothing else, passing errors.repeatUntil; its changes go out
-// through the form's own onChange. RepeatField's markup is pinned in
-// RepeatField.test.tsx; here only the wiring.
+// CAL-024 Contract, Block 2, with CAL-115's order: EventForm renders
+// <RepeatField> right after the Ends group and before Location (Notes is
+// last), passing errors.repeatUntil; its changes go out through the form's
+// own onChange. RepeatField's markup is pinned in RepeatField.test.tsx; here
+// only the wiring.
 
 describe("the Repeat field inside the form (CAL-024 AC-1, AC-2, Block 2)", () => {
-  it('a group named "Repeat" is the form\'s last field, after Notes', () => {
+  it("CAL-115 AC-2: the group named Repeat follows the Ends group and comes before Location, and Notes is the form's last row", () => {
     const { container } = renderForm();
     const repeat = screen.getByRole("group", { name: "Repeat" });
-    const form = container.firstElementChild as HTMLElement;
-    expect(form.lastElementChild?.contains(repeat)).toBe(true);
+    const ends = screen.getByRole("group", { name: "Ends" });
+    const location = screen.getByRole("textbox", { name: "Location" });
     const notes = screen.getByRole("textbox", { name: "Notes" });
     expect(
-      notes.compareDocumentPosition(repeat) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ends.compareDocumentPosition(repeat) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "Repeat follows the Ends group",
     ).toBeTruthy();
+    expect(
+      repeat.compareDocumentPosition(location) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      "Location follows Repeat",
+    ).toBeTruthy();
+    const form = container.firstElementChild as HTMLElement;
+    expect(
+      form.lastElementChild?.contains(notes),
+      "the form's last row holds Notes",
+    ).toBe(true);
   });
 
   it('choosing Weekly goes out through onChange as { ...value, repeat: "weekly" } and shows "Every Wednesday"', async () => {
@@ -742,8 +757,9 @@ describe("the Repeat field inside the form (CAL-024 AC-1, AC-2, Block 2)", () =>
   });
 });
 
-// CAL-057 Contract, Block 3 (AC-1, AC-4 at the form; components.md "Event
-// sheet", field 8 is last). One optional prop, `reminder: { choice, onChange
+// CAL-057 Contract, Block 3 (AC-1, AC-4 at the form), with CAL-115's order
+// (components.md "Event form (v2)": Reminder right after Repeat, before
+// Location). One optional prop, `reminder: { choice, onChange
 // }`. Given, the Reminder field renders after Repeat, with allDay taken from
 // the form's value; absent, the form has no Reminder field (ConfirmPage does
 // not pass it). EventFormValue is not extended: the reminder's choice is held
@@ -797,12 +813,19 @@ describe("CAL-057 the Reminder field in the form (AC-1, AC-4, Block 3)", () => {
   const reminderSelect = () =>
     screen.getByRole("combobox", { name: "Reminder" }) as HTMLSelectElement;
 
-  it("given the reminder prop, the Reminder select comes after the Repeat select - field 8 is last", () => {
+  it("CAL-115 AC-2: given the reminder prop, the Reminder select comes after the Repeat select and before Location", () => {
     renderWithReminder();
     const repeat = screen.getByRole("combobox", { name: "Repeat" });
     expect(
       repeat.compareDocumentPosition(reminderSelect()) &
         Node.DOCUMENT_POSITION_FOLLOWING,
+      "Reminder follows Repeat",
+    ).toBeTruthy();
+    expect(
+      reminderSelect().compareDocumentPosition(
+        screen.getByRole("textbox", { name: "Location" }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "Location follows Reminder",
     ).toBeTruthy();
   });
 
@@ -830,5 +853,161 @@ describe("CAL-057 the Reminder field in the form (AC-1, AC-4, Block 3)", () => {
     expect(reminderSelect()).not.toHaveAttribute("aria-describedby");
     await user.click(allDaySwitch());
     expect(reminderSelect()).toHaveAccessibleDescription("At 09:00 on the day");
+  });
+});
+
+// CAL-115 Contract, Blocks 2 and 5 (AC-1's DOM half, AC-2, AC-5; components.md
+// "Event form (v2)"). MECHANICAL: the form root's direct element children are
+// its rows, one field per row, in the owner's order - Title, Kind, All day,
+// Starts, Ends, Repeat, Reminder (only with the reminder prop), Location,
+// Notes. Starts and Ends are each their own <fieldset> directly under the
+// root (v1 wrapped both in one div.when), and each fieldset's row - the date
+// input's parent - holds the date then, on a timed event, the time. The
+// geometry (3:2, widths, no sideways scroll) is e2e/layout.spec.ts's.
+
+describe("CAL-115 the form's rows (AC-1 DOM half, AC-2, AC-5; Block 2)", () => {
+  function renderRows(
+    options: { value?: EventFormValue; withReminder?: boolean } = {},
+  ): HTMLElement {
+    const { container } = render(
+      <MemoryRouter>
+        <EventForm
+          value={options.value ?? TIMED}
+          onChange={() => undefined}
+          errors={{}}
+          kinds={[GYM, MOVIES]}
+          kindRemoved={false}
+          titleId="the-title"
+          reminder={
+            options.withReminder === true
+              ? { choice: "none", onChange: () => undefined }
+              : undefined
+          }
+        />
+      </MemoryRouter>,
+    );
+    return container.firstElementChild as HTMLElement;
+  }
+
+  /** "the form root", or the tag and class of whatever else holds `el`. */
+  const parentOf = (el: HTMLElement, root: HTMLElement): string => {
+    const parent = el.parentElement;
+    if (parent === root) return "the form root";
+    return parent === null
+      ? "no parent"
+      : `<${parent.tagName.toLowerCase()} class="${parent.className}">`;
+  };
+
+  /** Each row of the root, named by the Block 2 control(s) it contains. */
+  function rowNames(root: HTMLElement, withReminder: boolean): string[] {
+    const controls: [string, HTMLElement][] = [
+      ["Title", title()],
+      ["Kind", screen.getByRole("button", { name: "Kind, Gym" })],
+      ["All day", allDaySwitch()],
+      ["Starts", field("Start date")],
+      ["Ends", field("End date")],
+      ["Repeat", screen.getByRole("combobox", { name: "Repeat" })],
+      ...(withReminder
+        ? ([
+            ["Reminder", screen.getByRole("combobox", { name: "Reminder" })],
+          ] as [string, HTMLElement][])
+        : []),
+      ["Location", screen.getByRole("textbox", { name: "Location" })],
+      ["Notes", screen.getByRole("textbox", { name: "Notes" })],
+    ];
+    return Array.from(root.children).map((row) => {
+      const inside = controls
+        .filter(([, el]) => row.contains(el))
+        .map(([name]) => name);
+      return inside.length === 0
+        ? `<${row.tagName.toLowerCase()}> with no field`
+        : inside.join(" + ");
+    });
+  }
+
+  it("CAL-115 AC-2: with the reminder prop the form's rows are exactly Title, Kind, All day, Starts, Ends, Repeat, Reminder, Location, Notes", () => {
+    const root = renderRows({ withReminder: true });
+    expect(rowNames(root, true)).toEqual([
+      "Title",
+      "Kind",
+      "All day",
+      "Starts",
+      "Ends",
+      "Repeat",
+      "Reminder",
+      "Location",
+      "Notes",
+    ]);
+  });
+
+  it("CAL-115 AC-2: without the reminder prop the rows are the same eight, with no Reminder", () => {
+    const root = renderRows();
+    expect(screen.queryByRole("combobox", { name: "Reminder" })).toBeNull();
+    expect(rowNames(root, false)).toEqual([
+      "Title",
+      "Kind",
+      "All day",
+      "Starts",
+      "Ends",
+      "Repeat",
+      "Location",
+      "Notes",
+    ]);
+  });
+
+  it("CAL-115 AC-1: Starts and Ends are separate rows - each fieldset is a direct child of the form root, and its row holds the date then the time", () => {
+    const root = renderRows();
+    const starts = screen.getByRole("group", { name: "Starts" });
+    const ends = screen.getByRole("group", { name: "Ends" });
+    expect(starts.tagName, "Starts is a fieldset").toBe("FIELDSET");
+    expect(ends.tagName, "Ends is a fieldset").toBe("FIELDSET");
+    expect(starts, "Starts and Ends are two groups").not.toBe(ends);
+    expect(parentOf(starts, root), "the Starts fieldset's parent").toBe(
+      "the form root",
+    );
+    expect(parentOf(ends, root), "the Ends fieldset's parent").toBe(
+      "the form root",
+    );
+    for (const [group, date, time] of [
+      [starts, field("Start date"), field("Start time")],
+      [ends, field("End date"), field("End time")],
+    ] as const) {
+      const row = date.parentElement as HTMLElement;
+      expect(group.contains(row), "the date's row is inside its group").toBe(
+        true,
+      );
+      expect(
+        Array.from(row.children),
+        "the row holds the date then the time, and nothing else",
+      ).toEqual([date, time]);
+    }
+  });
+
+  it("CAL-115 AC-5: all day - no time inputs, and the Starts row and the Ends row each hold exactly one control, its date, in separate fieldsets that are direct children of the root", () => {
+    const root = renderRows({ value: { ...TIMED, allDay: true } });
+    expect(screen.queryByLabelText("Start time")).toBeNull();
+    expect(screen.queryByLabelText("End time")).toBeNull();
+    expect(root.querySelectorAll('input[type="time"]')).toHaveLength(0);
+    const starts = screen.getByRole("group", { name: "Starts" });
+    const ends = screen.getByRole("group", { name: "Ends" });
+    expect(starts, "Starts and Ends are two groups").not.toBe(ends);
+    expect(parentOf(starts, root), "the Starts fieldset's parent").toBe(
+      "the form root",
+    );
+    expect(parentOf(ends, root), "the Ends fieldset's parent").toBe(
+      "the form root",
+    );
+    for (const [group, date] of [
+      [starts, field("Start date")],
+      [ends, field("End date")],
+    ] as const) {
+      const row = date.parentElement as HTMLElement;
+      expect(group.contains(row), "the date's row is inside its group").toBe(
+        true,
+      );
+      expect(Array.from(row.children), "the row holds the date alone").toEqual([
+        date,
+      ]);
+    }
   });
 });

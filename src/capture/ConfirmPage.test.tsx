@@ -35,9 +35,9 @@ import { createKindsStore, type KindsStore } from "../sync/kindsStore";
 import { installMatchMedia } from "../test/media";
 import { installServer, onTable } from "../test/msw";
 import { ToastHost, ToastProvider } from "../ui/Toast";
-import type { CaptureHandoff } from "./captureClient";
 import { CapturePage } from "./CapturePage";
 import { ConfirmPage, proposalToFormValue } from "./ConfirmPage";
+import type { CaptureHandoff } from "./captureClient";
 
 vi.mock(
   "../lib/supabase",
@@ -1674,5 +1674,39 @@ describe("CAL-070 AC-2: a refusal on Repeat until alone puts focus on Repeat unt
     await settle();
     expect(document.activeElement).toBe(field("Repeat until"));
     expect(actions.createEvent).not.toHaveBeenCalled();
+  });
+});
+
+// CAL-115 Contract, Block 5 (AC-2 at the capture review screen, as worded
+// with the owner at PLANNED: the same order, without Reminder, which this
+// screen has never had - CAL-057 Block 3). MECHANICAL: the order is read by
+// sorting the named controls by compareDocumentPosition.
+
+describe("CAL-115 the review screen's field order (AC-2, Block 5)", () => {
+  it("CAL-115 AC-2: the review screen's fields read Title, Kind, All day, Start date, Start time, End date, End time, Repeat, Location, Notes in document order, and there is no Reminder field", async () => {
+    renderConfirm();
+    await formReady();
+    expect(screen.queryByRole("combobox", { name: "Reminder" })).toBeNull();
+    expect(screen.queryByLabelText(/Reminder/)).toBeNull();
+    const named: [string, HTMLElement][] = [
+      ["Title", titleBox()],
+      ["Kind", kindTrigger()],
+      ["All day", screen.getByRole("switch", { name: "All day" })],
+      ["Start date", field("Start date")],
+      ["Start time", field("Start time")],
+      ["End date", field("End date")],
+      ["End time", field("End time")],
+      ["Repeat", screen.getByRole("combobox", { name: "Repeat" })],
+      ["Location", screen.getByRole("textbox", { name: "Location" })],
+      ["Notes", screen.getByRole("textbox", { name: "Notes" })],
+    ];
+    const order = [...named]
+      .sort(([, a], [, b]) =>
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+          ? -1
+          : 1,
+      )
+      .map(([name]) => name);
+    expect(order).toEqual(named.map(([name]) => name));
   });
 });

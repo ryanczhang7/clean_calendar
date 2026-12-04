@@ -3186,3 +3186,59 @@ describe("CAL-099 AC-2: nothing in the sheet has a positive tabindex", () => {
     expect(positive(dialog)).toStrictEqual([]);
   });
 });
+
+// CAL-115 Contract, Block 5 (AC-2 at the sheet; components.md "Event form
+// (v2)"). The sheet always passes `reminder` to EventForm, so both the
+// create and the edit sheet carry all eleven controls. MECHANICAL: the order
+// is read by sorting the named controls by compareDocumentPosition, so a
+// failure prints the whole order the sheet actually has.
+
+describe("CAL-115 the sheet's field order (AC-2, Block 5)", () => {
+  const V2_ORDER = [
+    "Title",
+    "Kind",
+    "All day",
+    "Start date",
+    "Start time",
+    "End date",
+    "End time",
+    "Repeat",
+    "Reminder",
+    "Location",
+    "Notes",
+  ];
+
+  function fieldsInDocumentOrder(): string[] {
+    const named: [string, HTMLElement][] = [
+      ["Title", title()],
+      ["Kind", screen.getByRole("button", { name: /^Kind,/ })],
+      ["All day", allDaySwitch()],
+      ["Start date", field("Start date")],
+      ["Start time", field("Start time")],
+      ["End date", field("End date")],
+      ["End time", field("End time")],
+      ["Repeat", screen.getByRole("combobox", { name: "Repeat" })],
+      ["Reminder", screen.getByRole("combobox", { name: "Reminder" })],
+      ["Location", screen.getByRole("textbox", { name: "Location" })],
+      ["Notes", screen.getByRole("textbox", { name: "Notes" })],
+    ];
+    return named
+      .sort(([, a], [, b]) =>
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+          ? -1
+          : 1,
+      )
+      .map(([name]) => name);
+  }
+
+  it.each([
+    ["create", createTimed(oct(15, 14), oct(15, 15))],
+    ["edit", edit(DENTIST)],
+  ] as const)(
+    "CAL-115 AC-2: the %s sheet's fields read Title, Kind, All day, Start date, Start time, End date, End time, Repeat, Reminder, Location, Notes in document order",
+    async (_mode, make) => {
+      await openSheet(make);
+      expect(fieldsInDocumentOrder()).toEqual(V2_ORDER);
+    },
+  );
+});
