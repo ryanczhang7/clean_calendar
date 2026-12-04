@@ -181,6 +181,27 @@ begin
   from public.events e
   where e.id = new.event_id;
 
+  -- 0. On update, a cleared instant clears what it set: its date, unless the
+  --    write named a different one, and both zones once neither instant is
+  --    left, unless the write named different ones (a v1 Undo leaves four
+  --    nulls; a v2 write keeps what it wrote).
+  if tg_op = 'UPDATE' then
+    if old.starts_at is not null and new.starts_at is null
+       and new.start_date is not distinct from old.start_date then
+      new.start_date := null;
+    end if;
+    if old.ends_at is not null and new.ends_at is null
+       and new.end_date is not distinct from old.end_date then
+      new.end_date := null;
+    end if;
+    if new.starts_at is null and new.ends_at is null
+       and new.start_tz is not distinct from old.start_tz
+       and new.end_tz is not distinct from old.end_tz then
+      new.start_tz := null;
+      new.end_tz := null;
+    end if;
+  end if;
+
   -- 1. Zones, only for an override that carries a time.
   if new.starts_at is not null or new.ends_at is not null then
     if new.start_tz is null then
