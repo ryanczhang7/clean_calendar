@@ -267,7 +267,7 @@ planned here.
 
 | Table | Added in v2 | Existing rows | Story |
 |---|---|---|---|
-| `events` | `start_date date null`, `end_date date null` (the **inclusive** last day), `start_tz text null`, `end_tz text null` (IANA ids) | **All-day rows:** `start_date` = the UTC date nearest `starts_at` (`(starts_at + interval '12 hours') at time zone 'UTC'` cast to date), `end_date` = the same rounding of `ends_at`, minus one day. A v1 all-day row holds the local midnight of the device that saved it, and every zone's midnight is within 12 h of exactly one UTC midnight (UTC-12 and UTC+14 excepted, where no owner device has been), so the day is recovered **without knowing the zone**. **Zones:** a series takes `recurrence->>'tz'` for both; every other row takes the owner's home zone, a constant in the migration (question 1 for the owner; nothing in the data records it). `starts_at`/`ends_at` are left as they are on every row. | CAL-117 |
+| `events` | `start_date date null`, `end_date date null` (the **inclusive** last day), `start_tz text null`, `end_tz text null` (IANA ids) | **All-day rows:** `start_date` = the UTC date of `starts_at` plus 13 hours (`((starts_at + interval '13 hours') at time zone 'UTC')::date`), `end_date` = the same shift of `ends_at`, minus one day, and never before `start_date`. A v1 all-day row holds the local midnight of the device that saved it, and a 13-hour shift lands on that device's date for every offset from UTC-10:59 to UTC+13:00, so the day is recovered **without knowing the zone**. (Corrected 2026-12-04 while planning CAL-117: this said 12 hours, "the nearest UTC midnight", which is a day early at UTC+13, Auckland in its summer. The limit is under "v2 limits worth knowing".) **Zones:** a series takes `recurrence->>'tz'` for both; every other row takes the owner's home zone, a constant in the migration (question 1 for the owner; nothing in the data records it). `starts_at`/`ends_at` are left as they are on every row. | CAL-117 |
 | `event_overrides` | the same four columns, nullable like every override copy | Backfilled by the same two rules from the override's own `starts_at`/`ends_at` and its series' zone; an override that changed neither stays null. | CAL-117 |
 | `kinds` | `template text null` check in (`flight`, `hotel`, `movie`) | A default kind whose name is still the seeded one gets its template (`Flights` → `flight`, `Hotel stays` → `hotel`, `Movies` → `movie`); a renamed kind stays null and the owner sets it in the kind editor. | CAL-135 |
 | `events`, `event_overrides` | `details jsonb null` | Null. | CAL-135 |
@@ -291,9 +291,12 @@ need no further version.
 
 **Rows a v1 client writes** after the migration (stale tab, old outbox): a
 `before insert or update` trigger fills `start_date`/`end_date` by the same
-rounding rule when `all_day` is true and the dates are null or the instants
-changed without them, and fills a null zone from the row's previous zone or
-the home zone. This is the one place the server derives a date from an
+13-hour rule when `all_day` is true and the dates are null or the instants
+changed without them, and fills a null zone from the row's previous zone, a
+series' `recurrence.tz`, or the home zone. The same trigger refuses a zone id
+that is not a name in the database's `pg_timezone_names`. The backfill leaves
+`updated_at` alone, so an edit waiting in a phone's outbox is not turned into
+a conflict. This is the one place the server derives a date from an
 instant, and it exists only for v1 writers (CAL-117).
 
 ### Time zones (EPIC-10)
@@ -408,7 +411,7 @@ One expander, still `shared/recurrence.ts`, still shared with
 |---|---|---|
 | All-day storage | `date` columns beside the instants; dates are the authority | **Keep one pair of `timestamptz` and store UTC midnight by convention:** no new column, but every reader must know the convention and a v1 row and a v2 row are indistinguishable in the same column. **Drop the instants on all-day rows:** breaks the v1 client still in a cache and the `not null` contract. v1's objection ("two code paths for every query") is small in practice: range queries run on the client's full-copy cache, and the one server reader is `send-reminders`. |
 | Zone per event | `start_tz` + `end_tz` on every event | **One `tz`:** cannot say a flight lands in another zone. **Zone on the series only (v1):** the brief asks for every timed event. **Floating wall times with no instant:** reminders need an instant, and sync orders by one. |
-| Backfilling the all-day date | Round the stored instant to the nearest UTC midnight, in SQL | **Convert in the owner's zone:** needs a zone the data does not hold for non-repeating rows, and is wrong for any event saved while travelling. **Let the first v2 client convert:** two devices, two possible answers, and nothing a `db` test can pin. |
+| Backfilling the all-day date | Shift the stored instant by 13 hours and take the UTC date, in SQL (12 hours, "the nearest UTC midnight", until 2026-12-04: wrong at UTC+13) | **Convert in the owner's zone:** needs a zone the data does not hold for non-repeating rows, and is wrong for any event saved while travelling. **Let the first v2 client convert:** two devices, two possible answers, and nothing a `db` test can pin. |
 | Backfilling the zone | Series: `recurrence.tz`. Others: the home zone `America/Chicago` (owner, 2026-12-03) | **Leave null and read null as "device zone":** honest, but "a zone on every timed event" would be false for every v1 row until edited, and the server would have no zone for an all-day reminder. Kept as the fallback if the owner gives no answer. |
 | Zone arithmetic | Own `Intl`-only module in `shared/` | **`@date-fns/tz`:** fine in the browser, a second runtime to verify in Deno, and the expander already owns the DST-gap rules it would have to agree with. **Temporal:** not relied on until both runtimes ship it unflagged; nothing here was measured. |
 | Stored recurrence | Extend the JSON to the Google-custom subset; own expander | **RRULE string (RFC 5545) + the `rrule` library:** interoperable, but there is no import or export to interoperate with (a non-goal), the library's zone and DST handling is its known weak point and would replace three stories of pinned DST behaviour with different behaviour, and it would have to bundle for Deno too. The JSON maps field for field to an RRULE, so a `toRRule()` is one pure function if export ever arrives. |
@@ -417,6 +420,14 @@ One expander, still `shared/recurrence.ts`, still shared with
 | Screenshot storage | Supabase Storage, private bucket, client upload on confirm | **Upload from the function at capture time:** stores images of captures the owner discards. **`bytea` in Postgres:** counts against the 500 MB database and rides along Realtime. |
 
 ### v2 limits worth knowing
+
+- **The all-day backfill is exact from UTC-10:59 to UTC+13:00.** A v1 all-day
+  event saved on a device at UTC-11 (Pago Pago, Niue), UTC+13:45 (Chatham in
+  summer) or UTC+14 (Kiritimati) is backfilled onto the neighbouring day. No
+  shift covers both ends: the inhabited offsets span 25 hours (CAL-117).
+- **The database decides which zone ids exist.** A zone is checked against the
+  database's own tz data on write. A browser with a newer zone list can send
+  an id the database refuses; that write fails and stays failed (CAL-117).
 
 - **The home-zone constant is a guess about the past.** A timed v1 event
   saved while travelling gets the home zone, not the zone it was typed in. Its
