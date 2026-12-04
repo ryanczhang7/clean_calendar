@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type JSX, useState } from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, type Mock, vi } from "vitest";
 import type { Kind } from "../data/rows";
+import { blocksAt, parseCss, propertyValue } from "../test/css";
 import { KindPicker } from "./KindPicker";
 
 vi.mock(
@@ -66,6 +69,12 @@ function Host(props: {
   );
 }
 
+/** CAL-116 Contract, Block 3: the router location, so a navigation is observable. */
+function LocationProbe(): JSX.Element {
+  const { pathname } = useLocation();
+  return <output data-testid="location">{pathname}</output>;
+}
+
 function renderPicker(
   initial: string | null = GYM.id,
   removed = false,
@@ -75,6 +84,7 @@ function renderPicker(
   render(
     <MemoryRouter>
       <Host initial={initial} removed={removed} onChange={onChange} />
+      <LocationProbe />
     </MemoryRouter>,
   );
   return { user, onChange };
@@ -383,23 +393,11 @@ describe("CAL-055 AC-1: the closed trigger's keys", () => {
   });
 });
 
+// CAL-116 Contract, Block 7: this describe's first test ("ArrowDown on the
+// last option keeps it active, and Enter then chooses it") asserted the
+// defect CAL-116 removes - the active row could not pass the last kind. It
+// is replaced by "CAL-116 AC-1" below, test 1.
 describe("CAL-055 AC-2: the list's arrows stop at the ends", () => {
-  it("ArrowDown on the last option keeps it active, and Enter then chooses it", () => {
-    const { onChange } = renderPicker(TRAVEL.id);
-    fireEvent.keyDown(trigger("Travel"), { key: "ArrowDown" });
-    expect(activeOptionIds().activedescendant).toBe(option("Travel").id);
-    const notPrevented = fireEvent.keyDown(listbox(), { key: "ArrowDown" });
-    expect(notPrevented).toBe(false);
-    expect(activeOptionIds()).toStrictEqual({
-      activedescendant: option("Travel").id,
-      marked: [option("Travel").id],
-    });
-    expect(option("Travel")).toHaveAttribute("data-active", "true");
-    fireEvent.keyDown(listbox(), { key: "Enter" });
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(onChange).toHaveBeenCalledWith(TRAVEL.id);
-  });
-
   it("ArrowUp on the first option keeps it active, default prevented", () => {
     renderPicker(GYM.id);
     fireEvent.keyDown(trigger("Gym"), { key: "ArrowDown" });
@@ -422,7 +420,10 @@ describe("CAL-055 AC-2: the list's arrows stop at the ends", () => {
 });
 
 describe("CAL-055 AC-3: a picker with no kinds", () => {
-  it("opened with no kinds, Enter throws nothing, calls no onChange, and the listbox names no active option", async () => {
+  // CAL-116 Contract, Block 7 and PO decision 4: with no kinds the list
+  // opens with "Manage kinds…" active, so the listbox now names the link
+  // (it named nothing before), and Enter goes to /kinds.
+  it("opened with no kinds, Manage kinds… is the active row, and Enter throws nothing, calls no onChange, and goes to /kinds", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn<(id: string) => void>();
     const errors: unknown[] = [];
@@ -440,16 +441,26 @@ describe("CAL-055 AC-3: a picker with no kinds", () => {
             removed={false}
             onChange={onChange}
           />
+          <LocationProbe />
         </MemoryRouter>,
       );
       await user.click(screen.getByRole("button", { name: "Kind," }));
       expect(within(listbox()).queryAllByRole("option")).toHaveLength(0);
-      expect(listbox()).not.toHaveAttribute("aria-activedescendant");
+      expect(listbox()).toHaveAttribute(
+        "aria-activedescendant",
+        manageLink().id,
+      );
+      expect(manageLink().id).toMatch(/^.+-manage$/);
+      const { marked } = activeRow();
+      expect(marked).toHaveLength(1);
+      expect(marked[0]).toBe(manageRow());
+      expect(pathname()).toBe("/");
       expect(() =>
         fireEvent.keyDown(listbox(), { key: "Enter" }),
       ).not.toThrow();
       expect(errors).toStrictEqual([]);
       expect(onChange).not.toHaveBeenCalled();
+      expect(pathname()).toBe("/kinds");
     } finally {
       window.removeEventListener("error", onError);
     }
@@ -506,5 +517,210 @@ describe("CAL-099 AC-1: the open list is focusable but outside the tab order", (
     const { user } = renderPicker(GYM.id);
     await user.click(trigger("Gym"));
     expect(listbox()).toHaveAttribute("tabindex", "-1");
+  });
+});
+
+// CAL-116 Contract, Blocks 2 and 3. The open list's rows are the kinds, then
+// "Manage kinds…" (index kinds.length). "X is the active row" means all
+// three of: the listbox's aria-activedescendant is X's id (the link's id,
+// `${baseId}-manage`, for "Manage kinds…"); exactly one element inside the
+// listbox carries data-active="true"; and that element is X's <li>. Every
+// test but AC-1's first reaches "Manage kinds…" with End, so the DV-1
+// mutation (ArrowDown clamped to the last kind) kills exactly two tests.
+// "Default prevented" is fireEvent.keyDown's return value, as for CAL-055.
+
+const pathname = () => screen.getByTestId("location").textContent;
+const manageLink = () =>
+  within(listbox()).getByRole("link", { name: "Manage kinds…" });
+const manageRow = () => manageLink().closest("li");
+
+/** The active row, read two ways, over EVERY element in the listbox - not only options. */
+function activeRow(): { activedescendant: string | null; marked: Element[] } {
+  const box = listbox();
+  return {
+    activedescendant: box.getAttribute("aria-activedescendant"),
+    marked: [...box.querySelectorAll('[data-active="true"]')],
+  };
+}
+
+/** The id the "Manage kinds…" link must carry: the options' `${baseId}` + "-manage". */
+function expectedManageId(): string {
+  const first = within(listbox()).getAllByRole("option")[0];
+  const id = first?.getAttribute("id") ?? "";
+  expect(id).toMatch(/^.+-option-0$/);
+  return id.replace(/-option-0$/, "-manage");
+}
+
+function expectManageActive(): void {
+  const want = expectedManageId();
+  const { activedescendant, marked } = activeRow();
+  expect(
+    activedescendant,
+    'aria-activedescendant names the "Manage kinds…" link',
+  ).toBe(want);
+  expect(manageLink().getAttribute("id")).toBe(want);
+  expect(marked, 'exactly one row carries data-active="true"').toHaveLength(1);
+  expect(marked[0], 'the data-active row is "Manage kinds…"').toBe(manageRow());
+}
+
+function expectKindActive(name: string): void {
+  const { activedescendant, marked } = activeRow();
+  expect(activedescendant, `aria-activedescendant names ${name}`).toBe(
+    option(name).id,
+  );
+  expect(marked, 'exactly one row carries data-active="true"').toHaveLength(1);
+  expect(marked[0], `the data-active row is ${name}`).toBe(option(name));
+}
+
+/** Open the list (chosen Gym) and press End: "Manage kinds…" becomes active. */
+function openOnManage(): void {
+  fireEvent.keyDown(trigger("Gym"), { key: "ArrowDown" });
+  expectKindActive("Gym");
+  fireEvent.keyDown(listbox(), { key: "End" });
+  expectManageActive();
+}
+
+describe("CAL-116 AC-1: Arrow Down reaches Manage kinds…", () => {
+  it("ArrowDown on the last kind makes Manage kinds… the active row, default prevented, focus still on the listbox", () => {
+    renderPicker(TRAVEL.id);
+    fireEvent.keyDown(trigger("Travel"), { key: "ArrowDown" });
+    expectKindActive("Travel");
+    const notPrevented = fireEvent.keyDown(listbox(), { key: "ArrowDown" });
+    expectManageActive();
+    for (const o of within(listbox()).getAllByRole("option")) {
+      expect(o).not.toHaveAttribute("data-active");
+    }
+    expect(document.activeElement).toBe(listbox());
+    expect(notPrevented).toBe(false);
+  });
+
+  it("ArrowDown on Manage kinds… keeps it active, default prevented", () => {
+    renderPicker(GYM.id);
+    openOnManage();
+    const notPrevented = fireEvent.keyDown(listbox(), { key: "ArrowDown" });
+    expectManageActive();
+    expect(notPrevented).toBe(false);
+  });
+});
+
+describe("CAL-116 AC-2: Enter on Manage kinds… goes to the kinds page", () => {
+  it("Enter on Manage kinds… goes to /kinds, calls no onChange, default prevented", () => {
+    const { onChange } = renderPicker(GYM.id);
+    openOnManage();
+    expect(pathname()).toBe("/");
+    const notPrevented = fireEvent.keyDown(listbox(), { key: "Enter" });
+    expect(pathname()).toBe("/kinds");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger("Gym")).toBeInTheDocument();
+    expect(notPrevented).toBe(false);
+  });
+
+  it("Space on Manage kinds… does the same", () => {
+    const { onChange } = renderPicker(GYM.id);
+    openOnManage();
+    expect(pathname()).toBe("/");
+    const notPrevented = fireEvent.keyDown(listbox(), { key: " " });
+    expect(pathname()).toBe("/kinds");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger("Gym")).toBeInTheDocument();
+    expect(notPrevented).toBe(false);
+  });
+
+  it('KindPicker.module.css gives .manage[data-active="true"] the background var(--color-selection)', () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "KindPicker.module.css"),
+      "utf8",
+    );
+    const rules = blocksAt(parseCss(css), '.manage[data-active="true"]');
+    expect(rules.length).toBeGreaterThan(0);
+    const body = rules.map((r) => r.body).join(";");
+    expect(propertyValue(body, "background")).toBe("var(--color-selection)");
+  });
+});
+
+describe("CAL-116 AC-3: Arrow Up and End around Manage kinds…", () => {
+  it("ArrowUp on Manage kinds… makes the last kind active, default prevented", () => {
+    renderPicker(GYM.id);
+    openOnManage();
+    const notPrevented = fireEvent.keyDown(listbox(), { key: "ArrowUp" });
+    expectKindActive("Travel");
+    expect(notPrevented).toBe(false);
+  });
+
+  const FROM: Record<string, Kind> = {
+    Gym: GYM,
+    Movies: MOVIES,
+    Travel: TRAVEL,
+  };
+
+  it.each(["Gym", "Movies", "Travel", "Manage kinds…"])(
+    "End from %s lands on Manage kinds…, default prevented",
+    (from) => {
+      const chosen = FROM[from];
+      if (chosen === undefined) {
+        renderPicker(GYM.id);
+        openOnManage();
+      } else {
+        renderPicker(chosen.id);
+        fireEvent.keyDown(trigger(from), { key: "ArrowDown" });
+        expectKindActive(from);
+      }
+      const notPrevented = fireEvent.keyDown(listbox(), { key: "End" });
+      expectManageActive();
+      expect(notPrevented).toBe(false);
+    },
+  );
+
+  it("Home from Manage kinds… lands on the first kind, default prevented", () => {
+    renderPicker(GYM.id);
+    openOnManage();
+    const notPrevented = fireEvent.keyDown(listbox(), { key: "Home" });
+    expectKindActive("Gym");
+    expect(notPrevented).toBe(false);
+  });
+});
+
+describe("CAL-116 AC-4: Tab closes the list from any row", () => {
+  /** Chosen is Gym, so every row below differs from the chosen kind. */
+  function reach(row: string): void {
+    if (row === "Manage kinds…") {
+      openOnManage();
+      return;
+    }
+    fireEvent.keyDown(trigger("Gym"), { key: "ArrowDown" });
+    const steps = row === "Movies" ? 1 : 2;
+    for (let i = 0; i < steps; i += 1) {
+      fireEvent.keyDown(listbox(), { key: "ArrowDown" });
+    }
+    expectKindActive(row);
+  }
+
+  function expectClosedUnchanged(onChange: Mock): void {
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(trigger("Gym")).toHaveAttribute("aria-expanded", "false");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(pathname()).toBe("/");
+  }
+
+  it.each(["Movies", "Travel", "Manage kinds…"])(
+    "Tab from %s closes the list, calls no onChange, stays on /, and is not default-prevented",
+    (row) => {
+      const { onChange } = renderPicker(GYM.id);
+      reach(row);
+      const notPrevented = fireEvent.keyDown(listbox(), { key: "Tab" });
+      expectClosedUnchanged(onChange);
+      expect(notPrevented).toBe(true);
+    },
+  );
+
+  it("Shift+Tab from Manage kinds… does the same", () => {
+    const { onChange } = renderPicker(GYM.id);
+    reach("Manage kinds…");
+    const notPrevented = fireEvent.keyDown(listbox(), {
+      key: "Tab",
+      shiftKey: true,
+    });
+    expectClosedUnchanged(onChange);
+    expect(notPrevented).toBe(true);
   });
 });

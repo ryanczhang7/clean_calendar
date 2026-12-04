@@ -2,7 +2,7 @@
 id: EPIC-09
 title: A roomier event form
 status: todo
-stories: [CAL-115, CAL-116]
+stories: [CAL-115, CAL-116, CAL-159, CAL-160]
 ---
 
 ## Goal
@@ -21,6 +21,8 @@ Opening an event shows Title, Kind, All day, Starts, Ends, Repeat, Reminder, Loc
 
 - CAL-115 - Start and end each get their own row, in the v2 field order
 - CAL-116 - "Manage kinds…" in the open kind list is reachable by keyboard
+- CAL-159 - The open kind list keeps its active row when the kinds change under it
+- CAL-160 - A row made active by the keyboard in the kind list is scrolled into view
 
 ## Deliberately not in this epic
 
