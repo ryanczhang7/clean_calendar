@@ -37,10 +37,14 @@ export function KindPicker(props: {
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const manageLink = useRef<HTMLAnchorElement>(null);
 
   const chosen = removed ? undefined : kinds.find((k) => k.id === value);
   const shownName = chosen?.name ?? (removed ? KIND_REMOVED : "");
   const optionId = (index: number) => `${baseId}-option-${index}`;
+  // CAL-116: the rows are the kinds, then "Manage kinds…" at this index.
+  const manageIndex = kinds.length;
+  const manageId = `${baseId}-manage`;
 
   const openAt = (index: number) => {
     setActive(Math.max(0, Math.min(index, kinds.length - 1)));
@@ -85,15 +89,28 @@ export function KindPicker(props: {
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
-        setActive((i) => Math.min(i + 1, kinds.length - 1));
+        setActive((i) => Math.min(i + 1, manageIndex));
         break;
       case "ArrowUp":
         event.preventDefault();
         setActive((i) => Math.max(i - 1, 0));
         break;
+      case "Home":
+        event.preventDefault();
+        setActive(0);
+        break;
+      case "End":
+        event.preventDefault();
+        setActive(manageIndex);
+        break;
       case "Enter":
       case " ": {
         event.preventDefault();
+        // The keyboard follows the link exactly as a click on it does.
+        if (active === manageIndex) {
+          manageLink.current?.click();
+          break;
+        }
         const kind = kinds[active];
         if (kind !== undefined) choose(kind);
         break;
@@ -144,7 +161,7 @@ export function KindPicker(props: {
           aria-label="Kind"
           tabIndex={-1}
           aria-activedescendant={
-            kinds.length > 0 ? optionId(active) : undefined
+            active === manageIndex ? manageId : optionId(active)
           }
           className={styles.list}
           onKeyDown={onListKeyDown}
@@ -165,8 +182,14 @@ export function KindPicker(props: {
               <span className={styles.name}>{kind.name}</span>
             </li>
           ))}
-          <li role="presentation" className={styles.manage}>
-            <Link to="/kinds">Manage kinds…</Link>
+          <li
+            role="presentation"
+            data-active={active === manageIndex ? "true" : undefined}
+            className={styles.manage}
+          >
+            <Link ref={manageLink} id={manageId} to="/kinds">
+              Manage kinds…
+            </Link>
           </li>
         </ul>
       ) : null}
