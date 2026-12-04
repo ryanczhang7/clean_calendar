@@ -175,11 +175,20 @@ declare
   series_all_day boolean;
   series_tz text;
   rederive boolean := false;
+  dates_unnamed boolean := false;
 begin
   -- A missing parent counts as not all-day, in the home zone.
   select e.all_day, e.start_tz into series_all_day, series_tz
   from public.events e
   where e.id = new.event_id;
+
+  -- Whether the write named a date is decided on the write as it arrived,
+  -- before step 0 clears anything: step 0's own clearing is not a named date.
+  if tg_op = 'UPDATE' then
+    dates_unnamed :=
+      new.start_date is not distinct from old.start_date
+      and new.end_date is not distinct from old.end_date;
+  end if;
 
   -- 0. On update, a cleared instant clears what it set: its date, unless the
   --    write named a different one, and both zones once neither instant is
@@ -242,8 +251,7 @@ begin
   if coalesce(new.all_day, series_all_day, false) then
     if tg_op = 'UPDATE' then
       rederive :=
-        new.start_date is not distinct from old.start_date
-        and new.end_date is not distinct from old.end_date
+        dates_unnamed
         and ((new.starts_at, new.ends_at) is distinct from (old.starts_at, old.ends_at)
              or not coalesce(old.all_day, series_all_day, false));
     end if;
