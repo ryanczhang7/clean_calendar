@@ -1,6 +1,6 @@
 /* components.md, "Event sheet": the fields, in order. Inputs are 16px so a
-   phone does not zoom on focus (layout.md); Starts and Ends sit side by side
-   from 600px. */
+   phone does not zoom on focus (layout.md). One column at every width
+   (layout.md v2): Starts and Ends each have their own row. */
 .form {
   display: flex;
   flex-direction: column;
@@ -88,12 +88,6 @@
   left: 18px;
 }
 
-.when {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 .group {
   display: flex;
   flex-direction: column;
@@ -104,24 +98,20 @@
   border: 0;
 }
 
+/* components.md "Event form (v2)": date and time share one row, 3:2. An
+   all-day row holds only the date, which takes the whole row. */
 .pair {
-  display: flex;
+  display: grid;
+  grid-template-columns: 3fr 2fr;
   gap: var(--space-2);
 }
 
 .pair > .input {
-  flex: 1;
   min-width: 0;
 }
 
-@media (min-width: 600px) {
-  .when {
-    flex-direction: row;
-  }
-
-  .group {
-    flex: 1;
-  }
+.pair > .input:only-child {
+  grid-column: 1 / -1;
 }
 
 /* CAL-021 (components.md "Confirm screen"): a low or missing field, keyed

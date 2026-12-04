@@ -186,75 +186,87 @@ export function EventForm(props: {
         </button>
       </div>
 
-      <div className={styles.when}>
-        <fieldset className={styles.group} data-state={stateOf("start")}>
-          <legend className={styles.label}>
-            Starts
-            {glyph("start")}
-          </legend>
-          <div className={styles.pair}>
+      <fieldset className={styles.group} data-state={stateOf("start")}>
+        <legend className={styles.label}>
+          Starts
+          {glyph("start")}
+        </legend>
+        <div className={styles.pair}>
+          <input
+            type="date"
+            aria-label="Start date"
+            className={styles.input}
+            value={value.startDate}
+            aria-describedby={startDescribedBy}
+            onChange={(e) =>
+              onChange(moveStart(value, e.target.value, value.startTime))
+            }
+          />
+          {value.allDay ? null : (
             <input
-              type="date"
-              aria-label="Start date"
+              type="time"
+              step={900}
+              aria-label="Start time"
               className={styles.input}
-              value={value.startDate}
+              value={value.startTime}
               aria-describedby={startDescribedBy}
               onChange={(e) =>
-                onChange(moveStart(value, e.target.value, value.startTime))
+                onChange(moveStart(value, value.startDate, e.target.value))
               }
             />
-            {value.allDay ? null : (
-              <input
-                type="time"
-                step={900}
-                aria-label="Start time"
-                className={styles.input}
-                value={value.startTime}
-                aria-describedby={startDescribedBy}
-                onChange={(e) =>
-                  onChange(moveStart(value, value.startDate, e.target.value))
-                }
-              />
-            )}
-          </div>
-          {helper("start")}
-        </fieldset>
-        <fieldset className={styles.group} data-state={stateOf("end")}>
-          <legend className={styles.label}>
-            Ends
-            {glyph("end")}
-          </legend>
-          <div className={styles.pair}>
+          )}
+        </div>
+        {helper("start")}
+      </fieldset>
+
+      <fieldset className={styles.group} data-state={stateOf("end")}>
+        <legend className={styles.label}>
+          Ends
+          {glyph("end")}
+        </legend>
+        <div className={styles.pair}>
+          <input
+            type="date"
+            aria-label="End date"
+            className={styles.input}
+            value={value.endDate}
+            aria-invalid={endInvalid}
+            aria-describedby={endDescribedBy}
+            onChange={(e) => set({ endDate: e.target.value })}
+          />
+          {value.allDay ? null : (
             <input
-              type="date"
-              aria-label="End date"
+              type="time"
+              step={900}
+              aria-label="End time"
               className={styles.input}
-              value={value.endDate}
+              value={value.endTime}
               aria-invalid={endInvalid}
               aria-describedby={endDescribedBy}
-              onChange={(e) => set({ endDate: e.target.value })}
+              onChange={(e) => set({ endTime: e.target.value })}
             />
-            {value.allDay ? null : (
-              <input
-                type="time"
-                step={900}
-                aria-label="End time"
-                className={styles.input}
-                value={value.endTime}
-                aria-invalid={endInvalid}
-                aria-describedby={endDescribedBy}
-                onChange={(e) => set({ endTime: e.target.value })}
-              />
-            )}
-          </div>
-          {helper("end")}
-          {errors.end === undefined ? null : (
-            <p id={endErrorId} className={styles.error}>
-              {errors.end}
-            </p>
           )}
-        </fieldset>
-      </div>
+        </div>
+        {helper("end")}
+        {errors.end === undefined ? null : (
+          <p id={endErrorId} className={styles.error}>
+            {errors.end}
+          </p>
+        )}
+      </fieldset>
+
+      <RepeatField
+        value={value}
+        onChange={onChange}
+        error={errors.repeatUntil}
+      />
+      {reminder === undefined ? null : (
+        <ReminderField
+          choice={reminder.choice}
+          allDay={reminder.allDay ?? value.allDay}
+          onChange={reminder.onChange}
+        />
+      )}
 
       <div className={styles.field} data-state={stateOf("location")}>
         <label htmlFor={locationId} className={styles.label}>
@@ -284,19 +296,6 @@ export function EventForm(props: {
           onChange={(e) => set({ notes: e.target.value })}
         />
       </div>
-
-      <RepeatField
-        value={value}
-        onChange={onChange}
-        error={errors.repeatUntil}
-      />
-      {reminder === undefined ? null : (
-        <ReminderField
-          choice={reminder.choice}
-          allDay={reminder.allDay ?? value.allDay}
-          onChange={reminder.onChange}
-        />
-      )}
     </div>
   );
 }
