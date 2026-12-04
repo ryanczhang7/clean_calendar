@@ -1129,6 +1129,31 @@ describe("AC-5: a v1-shaped write is completed", () => {
         end_tz: "Asia/Tokyo",
       });
     });
+
+    // R-2: the v1 Undo of a moved occurrence (CalendarPage.tsx, scope
+    // "occurrence") writes starts_at null and ends_at null back onto the
+    // override, naming no other column. Contract Block 4: an override with no
+    // times has four nulls, so the moved day's dates and both zones must go.
+    it("a v1 update that clears a moved override's times (the Undo) leaves four nulls, not the moved day's dates and zones", async () => {
+      const id = await mustInsert("event_overrides", {
+        event_id: seriesId,
+        occurrence_date: "2026-08-10",
+        starts_at: "2026-08-11T15:00:00Z",
+        ends_at: "2026-08-12T15:00:00Z",
+      });
+      // Precondition: the move was completed, so there is something to clear.
+      expect(await readFour("event_overrides", id)).toEqual({
+        start_date: "2026-08-12",
+        end_date: "2026-08-12",
+        start_tz: "Asia/Tokyo",
+        end_tz: "Asia/Tokyo",
+      });
+      await mustUpdate("event_overrides", id, {
+        starts_at: null,
+        ends_at: null,
+      });
+      expect(await readFour("event_overrides", id)).toEqual(FOUR_NULLS);
+    });
   });
 });
 
