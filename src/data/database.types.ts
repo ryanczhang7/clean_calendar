@@ -53,14 +53,14 @@ export type Database = {
                   ]
                 },"event_overrides": {
                   Row: {
-                    "all_day": boolean | null,"cancelled": boolean,"created_at": string,"ends_at": string | null,"event_id": string,"id": string,"kind_id": string | null,"location": string | null,"notes": string | null,"occurrence_date": string,"starts_at": string | null,"title": string | null,"updated_at": string
+                    "all_day": boolean | null,"cancelled": boolean,"created_at": string,"end_date": string | null,"end_tz": string | null,"ends_at": string | null,"event_id": string,"id": string,"kind_id": string | null,"location": string | null,"notes": string | null,"occurrence_date": string,"start_date": string | null,"start_tz": string | null,"starts_at": string | null,"title": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "all_day"?: boolean | null,"cancelled"?: boolean,"created_at"?: string,"ends_at"?: string | null,"event_id": string,"id"?: string,"kind_id"?: string | null,"location"?: string | null,"notes"?: string | null,"occurrence_date": string,"starts_at"?: string | null,"title"?: string | null,"updated_at"?: string
+                    "all_day"?: boolean | null,"cancelled"?: boolean,"created_at"?: string,"end_date"?: string | null,"end_tz"?: string | null,"ends_at"?: string | null,"event_id": string,"id"?: string,"kind_id"?: string | null,"location"?: string | null,"notes"?: string | null,"occurrence_date": string,"start_date"?: string | null,"start_tz"?: string | null,"starts_at"?: string | null,"title"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "all_day"?: boolean | null,"cancelled"?: boolean,"created_at"?: string,"ends_at"?: string | null,"event_id"?: string,"id"?: string,"kind_id"?: string | null,"location"?: string | null,"notes"?: string | null,"occurrence_date"?: string,"starts_at"?: string | null,"title"?: string | null,"updated_at"?: string
+                    "all_day"?: boolean | null,"cancelled"?: boolean,"created_at"?: string,"end_date"?: string | null,"end_tz"?: string | null,"ends_at"?: string | null,"event_id"?: string,"id"?: string,"kind_id"?: string | null,"location"?: string | null,"notes"?: string | null,"occurrence_date"?: string,"start_date"?: string | null,"start_tz"?: string | null,"starts_at"?: string | null,"title"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -79,14 +79,14 @@ isOneToOne: false
                   ]
                 },"events": {
                   Row: {
-                    "all_day": boolean,"capture_job_id": string | null,"created_at": string,"deleted_at": string | null,"ends_at": string,"id": string,"kind_id": string,"location": string | null,"notes": string | null,"origin": string,"recurrence": Json | null,"starts_at": string,"title": string,"updated_at": string
+                    "all_day": boolean,"capture_job_id": string | null,"created_at": string,"deleted_at": string | null,"end_date": string | null,"end_tz": string | null,"ends_at": string,"id": string,"kind_id": string,"location": string | null,"notes": string | null,"origin": string,"recurrence": Json | null,"start_date": string | null,"start_tz": string | null,"starts_at": string,"title": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "all_day"?: boolean,"capture_job_id"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"ends_at": string,"id"?: string,"kind_id": string,"location"?: string | null,"notes"?: string | null,"origin"?: string,"recurrence"?: Json | null,"starts_at": string,"title": string,"updated_at"?: string
+                    "all_day"?: boolean,"capture_job_id"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"end_date"?: string | null,"end_tz"?: string | null,"ends_at": string,"id"?: string,"kind_id": string,"location"?: string | null,"notes"?: string | null,"origin"?: string,"recurrence"?: Json | null,"start_date"?: string | null,"start_tz"?: string | null,"starts_at": string,"title": string,"updated_at"?: string
                   }
                   Update: {
-                    "all_day"?: boolean,"capture_job_id"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"ends_at"?: string,"id"?: string,"kind_id"?: string,"location"?: string | null,"notes"?: string | null,"origin"?: string,"recurrence"?: Json | null,"starts_at"?: string,"title"?: string,"updated_at"?: string
+                    "all_day"?: boolean,"capture_job_id"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"end_date"?: string | null,"end_tz"?: string | null,"ends_at"?: string,"id"?: string,"kind_id"?: string,"location"?: string | null,"notes"?: string | null,"origin"?: string,"recurrence"?: Json | null,"start_date"?: string | null,"start_tz"?: string | null,"starts_at"?: string,"title"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
