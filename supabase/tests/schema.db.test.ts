@@ -78,6 +78,11 @@ const COLUMNS: Record<(typeof ALL_TABLES)[number], Col[]> = {
     ["origin", TEXT, "NO"],
     ["capture_job_id", UUID, "YES"],
     ["deleted_at", TS, "YES"],
+    // CAL-117 Block 1 (migration 0006): v2 plain dates and zones, expand-only.
+    ["start_date", DATE, "YES"],
+    ["end_date", DATE, "YES"],
+    ["start_tz", TEXT, "YES"],
+    ["end_tz", TEXT, "YES"],
   ],
   event_overrides: [
     ...COMMON,
@@ -91,6 +96,11 @@ const COLUMNS: Record<(typeof ALL_TABLES)[number], Col[]> = {
     ["all_day", BOOL, "YES"],
     ["location", TEXT, "YES"],
     ["notes", TEXT, "YES"],
+    // CAL-117 Block 1 (migration 0006): v2 plain dates and zones, expand-only.
+    ["start_date", DATE, "YES"],
+    ["end_date", DATE, "YES"],
+    ["start_tz", TEXT, "YES"],
+    ["end_tz", TEXT, "YES"],
   ],
   reminders: [
     ...COMMON,

@@ -2,7 +2,7 @@
 id: EPIC-10
 title: Events keep their day and their zone
 status: todo
-stories: [CAL-117, CAL-118, CAL-119, CAL-120, CAL-121, CAL-122, CAL-123, CAL-124, CAL-125, CAL-126, CAL-158]
+stories: [CAL-117, CAL-118, CAL-119, CAL-120, CAL-121, CAL-122, CAL-123, CAL-124, CAL-125, CAL-126, CAL-158, CAL-161, CAL-162, CAL-163]
 ---
 
 ## Goal
@@ -30,6 +30,9 @@ With the laptop's zone changed to Tokyo, every all-day event created under v1 is
 - CAL-125 - Reminders use the event's dates and zone
 - CAL-126 - Capture keeps the time zones a booking states
 - CAL-158 - The review screen shows the time zones capture found
+- CAL-161 - An event made repeating by a v1 update takes its series' zone
+- CAL-162 - The zone triggers look a zone id up once when both ends name the same zone
+- CAL-163 - An override keeps the dates a v2 write names together with new times
 
 ## Deliberately not in this epic
 
