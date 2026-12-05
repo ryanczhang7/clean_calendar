@@ -1,0 +1,694 @@
+{
+  "conversions": [
+    {
+      "name": "AC-1 west, winter: America/Los_Angeles 2026-01-15 09:00:00.000",
+      "zone": "America/Los_Angeles",
+      "wall": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-01-15T17:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 west, summer: America/Los_Angeles 2026-07-15 09:00:00.000",
+      "zone": "America/Los_Angeles",
+      "wall": {
+        "year": 2026,
+        "month": 7,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-07-15T16:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 7,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 east, winter: Europe/Berlin 2026-01-15 09:00:00.000",
+      "zone": "Europe/Berlin",
+      "wall": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-01-15T08:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 east, summer: Europe/Berlin 2026-07-15 09:00:00.000",
+      "zone": "Europe/Berlin",
+      "wall": {
+        "year": 2026,
+        "month": 7,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-07-15T07:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 7,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 east, no DST, winter: Asia/Tokyo 2026-01-15 09:00:00.000",
+      "zone": "Asia/Tokyo",
+      "wall": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-01-15T00:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 east, no DST, summer: Asia/Tokyo 2026-07-15 09:00:00.000",
+      "zone": "Asia/Tokyo",
+      "wall": {
+        "year": 2026,
+        "month": 7,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-07-15T00:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 7,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 half-hour, winter: Asia/Kolkata 2026-01-15 09:00:00.000",
+      "zone": "Asia/Kolkata",
+      "wall": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-01-15T03:30:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 half-hour, summer: Asia/Kolkata 2026-07-15 09:00:00.000",
+      "zone": "Asia/Kolkata",
+      "wall": {
+        "year": 2026,
+        "month": 7,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-07-15T03:30:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 7,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 half-hour with DST, southern summer (+10:30): Australia/Adelaide 2026-01-15 09:00:00.000",
+      "zone": "Australia/Adelaide",
+      "wall": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-01-14T22:30:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 half-hour with DST, southern winter (+09:30): Australia/Adelaide 2026-07-15 09:00:00.000",
+      "zone": "Australia/Adelaide",
+      "wall": {
+        "year": 2026,
+        "month": 7,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-07-14T23:30:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 7,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 45-minute offset: Asia/Kathmandu 2026-01-15 09:00:00.000",
+      "zone": "Asia/Kathmandu",
+      "wall": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-01-15T03:15:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 9,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 before 1970, with milliseconds: America/Chicago 1969-07-20 15:17:40.250",
+      "zone": "America/Chicago",
+      "wall": {
+        "year": 1969,
+        "month": 7,
+        "day": 20,
+        "hour": 15,
+        "minute": 17,
+        "second": 40,
+        "ms": 250
+      },
+      "instant": "1969-07-20T20:17:40.250Z",
+      "back": {
+        "year": 1969,
+        "month": 7,
+        "day": 20,
+        "hour": 15,
+        "minute": 17,
+        "second": 40,
+        "ms": 250
+      }
+    },
+    {
+      "name": "AC-1 UTC: UTC 2026-01-15 12:00:00.000",
+      "zone": "UTC",
+      "wall": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 12,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-01-15T12:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 1,
+        "day": 15,
+        "hour": 12,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 last second before a gap: America/New_York 2026-03-08 01:59:59.000",
+      "zone": "America/New_York",
+      "wall": {
+        "year": 2026,
+        "month": 3,
+        "day": 8,
+        "hour": 1,
+        "minute": 59,
+        "second": 59,
+        "ms": 0
+      },
+      "instant": "2026-03-08T06:59:59.000Z",
+      "back": {
+        "year": 2026,
+        "month": 3,
+        "day": 8,
+        "hour": 1,
+        "minute": 59,
+        "second": 59,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-2 gap, its first instant: America/New_York 2026-03-08 02:00:00.000",
+      "zone": "America/New_York",
+      "wall": {
+        "year": 2026,
+        "month": 3,
+        "day": 8,
+        "hour": 2,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-03-08T07:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 3,
+        "day": 8,
+        "hour": 3,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-2 gap, 60 minutes: America/New_York 2026-03-08 02:30:00.000",
+      "zone": "America/New_York",
+      "wall": {
+        "year": 2026,
+        "month": 3,
+        "day": 8,
+        "hour": 2,
+        "minute": 30,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-03-08T07:30:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 3,
+        "day": 8,
+        "hour": 3,
+        "minute": 30,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 first wall time after a gap: America/New_York 2026-03-08 03:00:00.000",
+      "zone": "America/New_York",
+      "wall": {
+        "year": 2026,
+        "month": 3,
+        "day": 8,
+        "hour": 3,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-03-08T07:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 3,
+        "day": 8,
+        "hour": 3,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-2 gap, 60 minutes, zone at UTC+0: Europe/London 2026-03-29 01:30:00.000",
+      "zone": "Europe/London",
+      "wall": {
+        "year": 2026,
+        "month": 3,
+        "day": 29,
+        "hour": 1,
+        "minute": 30,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-03-29T01:30:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 3,
+        "day": 29,
+        "hour": 2,
+        "minute": 30,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-2 gap, 30 minutes: Australia/Lord_Howe 2026-10-04 02:15:00.000",
+      "zone": "Australia/Lord_Howe",
+      "wall": {
+        "year": 2026,
+        "month": 10,
+        "day": 4,
+        "hour": 2,
+        "minute": 15,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-10-03T15:45:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 10,
+        "day": 4,
+        "hour": 2,
+        "minute": 45,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-2 gap, a whole skipped day: Pacific/Apia 2011-12-30 12:00:00.000",
+      "zone": "Pacific/Apia",
+      "wall": {
+        "year": 2011,
+        "month": 12,
+        "day": 30,
+        "hour": 12,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2011-12-30T22:00:00.000Z",
+      "back": {
+        "year": 2011,
+        "month": 12,
+        "day": 31,
+        "hour": 12,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 last second before an overlap: America/New_York 2026-11-01 00:59:59.000",
+      "zone": "America/New_York",
+      "wall": {
+        "year": 2026,
+        "month": 11,
+        "day": 1,
+        "hour": 0,
+        "minute": 59,
+        "second": 59,
+        "ms": 0
+      },
+      "instant": "2026-11-01T04:59:59.000Z",
+      "back": {
+        "year": 2026,
+        "month": 11,
+        "day": 1,
+        "hour": 0,
+        "minute": 59,
+        "second": 59,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-2 overlap, its first wall time: America/New_York 2026-11-01 01:00:00.000",
+      "zone": "America/New_York",
+      "wall": {
+        "year": 2026,
+        "month": 11,
+        "day": 1,
+        "hour": 1,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-11-01T05:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 11,
+        "day": 1,
+        "hour": 1,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-2 overlap, 60 minutes: America/New_York 2026-11-01 01:30:00.000",
+      "zone": "America/New_York",
+      "wall": {
+        "year": 2026,
+        "month": 11,
+        "day": 1,
+        "hour": 1,
+        "minute": 30,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-11-01T05:30:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 11,
+        "day": 1,
+        "hour": 1,
+        "minute": 30,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-1 first wall time after an overlap: America/New_York 2026-11-01 02:00:00.000",
+      "zone": "America/New_York",
+      "wall": {
+        "year": 2026,
+        "month": 11,
+        "day": 1,
+        "hour": 2,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-11-01T07:00:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 11,
+        "day": 1,
+        "hour": 2,
+        "minute": 0,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-2 overlap, zone at UTC+0: Europe/London 2026-10-25 01:30:00.000",
+      "zone": "Europe/London",
+      "wall": {
+        "year": 2026,
+        "month": 10,
+        "day": 25,
+        "hour": 1,
+        "minute": 30,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-10-25T00:30:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 10,
+        "day": 25,
+        "hour": 1,
+        "minute": 30,
+        "second": 0,
+        "ms": 0
+      }
+    },
+    {
+      "name": "AC-2 overlap, 30 minutes: Australia/Lord_Howe 2026-04-05 01:45:00.000",
+      "zone": "Australia/Lord_Howe",
+      "wall": {
+        "year": 2026,
+        "month": 4,
+        "day": 5,
+        "hour": 1,
+        "minute": 45,
+        "second": 0,
+        "ms": 0
+      },
+      "instant": "2026-04-04T14:45:00.000Z",
+      "back": {
+        "year": 2026,
+        "month": 4,
+        "day": 5,
+        "hour": 1,
+        "minute": 45,
+        "second": 0,
+        "ms": 0
+      }
+    }
+  ],
+  "offsets": [
+    {
+      "zone": "America/Los_Angeles",
+      "instant": "2026-01-15T19:00:00.000Z",
+      "minutes": -480
+    },
+    {
+      "zone": "America/Los_Angeles",
+      "instant": "2026-07-15T19:00:00.000Z",
+      "minutes": -420
+    },
+    {
+      "zone": "America/Vancouver",
+      "instant": "2026-01-15T19:00:00.000Z",
+      "minutes": -480
+    },
+    {
+      "zone": "America/Vancouver",
+      "instant": "2026-07-15T19:00:00.000Z",
+      "minutes": -420
+    },
+    {
+      "zone": "America/Phoenix",
+      "instant": "2026-01-15T19:00:00.000Z",
+      "minutes": -420
+    },
+    {
+      "zone": "America/Phoenix",
+      "instant": "2026-07-15T19:00:00.000Z",
+      "minutes": -420
+    },
+    {
+      "zone": "America/Denver",
+      "instant": "2026-01-15T19:00:00.000Z",
+      "minutes": -420
+    },
+    {
+      "zone": "America/Denver",
+      "instant": "2026-07-15T19:00:00.000Z",
+      "minutes": -360
+    },
+    {
+      "zone": "Asia/Kolkata",
+      "instant": "2026-01-15T19:00:00.000Z",
+      "minutes": 330
+    },
+    {
+      "zone": "Asia/Kathmandu",
+      "instant": "2026-01-15T19:00:00.000Z",
+      "minutes": 345
+    },
+    {
+      "zone": "Asia/Tokyo",
+      "instant": "2026-01-15T19:00:00.000Z",
+      "minutes": 540
+    },
+    {
+      "zone": "UTC",
+      "instant": "2026-01-15T19:00:00.000Z",
+      "minutes": 0
+    },
+    {
+      "zone": "Australia/Adelaide",
+      "instant": "2026-01-15T19:00:00.000Z",
+      "minutes": 630
+    },
+    {
+      "zone": "Australia/Adelaide",
+      "instant": "2026-07-15T19:00:00.000Z",
+      "minutes": 570
+    },
+    {
+      "zone": "Australia/Lord_Howe",
+      "instant": "2026-01-15T19:00:00.000Z",
+      "minutes": 660
+    },
+    {
+      "zone": "Australia/Lord_Howe",
+      "instant": "2026-07-15T19:00:00.000Z",
+      "minutes": 630
+    },
+    {
+      "zone": "America/New_York",
+      "instant": "2026-11-01T05:59:59.000Z",
+      "minutes": -240
+    },
+    {
+      "zone": "America/New_York",
+      "instant": "2026-11-01T06:00:00.000Z",
+      "minutes": -300
+    }
+  ]
+}
