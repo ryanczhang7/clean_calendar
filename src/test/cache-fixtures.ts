@@ -1,3 +1,4 @@
+import Dexie, { type Table } from "dexie";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import type {
   EventOverride,
@@ -5,7 +6,7 @@ import type {
   Kind,
   Reminder,
 } from "../data/rows";
-import { CalendarDb } from "../sync/db";
+import { CalendarDb, type MetaRow, type OutboxOp } from "../sync/db";
 
 // CAL-014 Contract, Block 7: shared builders for the cache suites. Every
 // suite builds its own CalendarDb over a fresh `IDBFactory` from
@@ -161,4 +162,40 @@ export function reminder(n: number, extra: Partial<Reminder> = {}): Reminder {
 /** Rows by id, so a table's contents compare without depending on order. */
 export function byId<T extends { id: string }>(rows: T[]): T[] {
   return [...rows].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/**
+ * CAL-119 Contract, Block 8: the cache as version 1 wrote it, over a given
+ * factory and name, with plain Dexie and the version 1 schema written out as
+ * a literal. The literal is history: it is not imported from db.ts, which
+ * now declares version 2. Fill it, close it, then open the same name and
+ * factory with `new CalendarDb(name, { indexedDB, IDBKeyRange }, env)` to run
+ * the upgrade.
+ */
+export type V1Cache = Dexie & {
+  kinds: Table<Kind, string>;
+  events: Table<EventRow, string>;
+  overrides: Table<EventOverride, string>;
+  reminders: Table<Reminder, string>;
+  outbox: Table<OutboxOp, number>;
+  meta: Table<MetaRow, string>;
+};
+
+export function v1Cache(name: string, indexedDB: IDBFactory): V1Cache {
+  const d = new Dexie(name, { indexedDB, IDBKeyRange }) as V1Cache;
+  d.version(1).stores({
+    kinds: "id, updatedAt",
+    events: "id, updatedAt, startsAt, endsAt",
+    overrides: "id, eventId, updatedAt",
+    reminders: "id, eventId",
+    outbox: "++seq",
+    meta: "key",
+  });
+  return d;
+}
+
+/** A database name no other case uses, for a v1 cache and its upgrade. */
+export function freshName(): string {
+  serial += 1;
+  return `cal-119-upgrade-${serial}`;
 }

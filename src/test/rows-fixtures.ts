@@ -99,6 +99,11 @@ export const eventRowFull: EventRow = {
   deleted_at: DELETED_AT,
   created_at: CREATED_AT,
   updated_at: UPDATED_AT,
+  // CAL-119 Block 8: four different values, so a swapped pair cannot round trip.
+  start_date: "2026-10-20",
+  end_date: "2026-10-22",
+  start_tz: "Europe/London",
+  end_tz: "America/New_York",
 };
 
 export const eventFull: Event = {
@@ -116,6 +121,10 @@ export const eventFull: Event = {
   deletedAt: DELETED_AT,
   createdAt: CREATED_AT,
   updatedAt: UPDATED_AT,
+  startDate: "2026-10-20",
+  endDate: "2026-10-22",
+  startTz: "Europe/London",
+  endTz: "America/New_York",
 };
 
 export const eventRowNulls: EventRow = {
@@ -133,6 +142,10 @@ export const eventRowNulls: EventRow = {
   deleted_at: null,
   created_at: "2026-10-02T07:30:00.000002+00:00",
   updated_at: "2026-10-02T07:30:00.000002+00:00",
+  start_date: null,
+  end_date: null,
+  start_tz: null,
+  end_tz: null,
 };
 
 export const eventNulls: Event = {
@@ -150,6 +163,10 @@ export const eventNulls: Event = {
   deletedAt: null,
   createdAt: "2026-10-02T07:30:00.000002+00:00",
   updatedAt: "2026-10-02T07:30:00.000002+00:00",
+  startDate: null,
+  endDate: null,
+  startTz: null,
+  endTz: null,
 };
 
 // --- event_overrides ---------------------------------------------------------
@@ -168,6 +185,10 @@ export const overrideRowFull: EventOverrideRow = {
   notes: "Moved after lunch",
   created_at: CREATED_AT,
   updated_at: UPDATED_AT,
+  start_date: "2026-10-27",
+  end_date: "2026-10-28",
+  start_tz: "Europe/London",
+  end_tz: "Asia/Tokyo",
 };
 
 export const overrideFull: EventOverride = {
@@ -184,6 +205,10 @@ export const overrideFull: EventOverride = {
   notes: "Moved after lunch",
   createdAt: CREATED_AT,
   updatedAt: UPDATED_AT,
+  startDate: "2026-10-27",
+  endDate: "2026-10-28",
+  startTz: "Europe/London",
+  endTz: "Asia/Tokyo",
 };
 
 export const overrideRowNulls: EventOverrideRow = {
@@ -200,6 +225,10 @@ export const overrideRowNulls: EventOverrideRow = {
   notes: null,
   created_at: "2026-10-03T10:00:00.000003+00:00",
   updated_at: "2026-10-03T10:00:00.000003+00:00",
+  start_date: null,
+  end_date: null,
+  start_tz: null,
+  end_tz: null,
 };
 
 export const overrideNulls: EventOverride = {
@@ -216,4 +245,8 @@ export const overrideNulls: EventOverride = {
   notes: null,
   createdAt: "2026-10-03T10:00:00.000003+00:00",
   updatedAt: "2026-10-03T10:00:00.000003+00:00",
+  startDate: null,
+  endDate: null,
+  startTz: null,
+  endTz: null,
 };
