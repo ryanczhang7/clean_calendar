@@ -285,7 +285,18 @@ override and to the `patch` of every pending outbox op, using the cached row's
 `recurrence.tz` or else the device zone, so an edit made offline under v1 is
 not lost and not sent in a shape that un-sets a date. A cache that fails to
 upgrade is dropped and re-hydrated (the server is the authority); the outbox
-is the one store that must survive, and CAL-119's criteria say so. Later v2
+is the one store that must survive, and CAL-119's criteria say so.
+Pinned while planning CAL-119 (2026-12-04; its Contract has the detail): a
+pending op gains **dates only**, never a zone, so an op the server would have
+accepted cannot start failing on a zone id; a zone is `null` when neither the
+series nor the device names one the runtime knows; and "dropped" means the
+`events` and `overrides` stores are cleared and their two high-water marks
+deleted inside the same upgrade, so the next pass pulls both from the epoch.
+`kinds` and `reminders` are not touched (an empty kinds cache would seed
+default kinds). Owner decision, 2026-12-05: an upgrade that **succeeds**
+deletes the same two marks, keeping its rows, so the next pass re-pulls both
+tables from the epoch and the cache takes the server's zones (the backfill
+did not move `updated_at`, so a pull by mark would never deliver them). Later v2
 columns (`template`, `details`, `icon`) are un-indexed object properties and
 need no further version.
 
@@ -429,6 +440,20 @@ One expander, still `shared/recurrence.ts`, still shared with
   database's own tz data on write. A browser with a newer zone list can send
   an id the database refuses; that write fails and stays failed (CAL-117).
 
+- **A phone's upgraded cache and the server can name different zones for the
+  same v1 event, until the first pull after the upgrade.** The cache upgrade
+  gives a non-repeating v1 event the device zone; the server's backfill gave
+  it the home zone, without moving `updated_at`. The upgrade therefore
+  deletes the events and overrides marks, and the next pass re-pulls both
+  tables from the epoch and overwrites the cached zones (CAL-119, owner
+  decision of 2026-12-05). What is left: a phone that stays offline keeps
+  the device zone until it syncs, and a row with a pending edit keeps it
+  until that edit is sent. Instants and all-day dates agree on both sides
+  throughout; only the zone label can differ.
+- **After a failed cache upgrade, a row with a pending edit is off screen
+  until that edit is sent or discarded.** The pull does not write a row that
+  has an op in the outbox; once the op lands the row's `updated_at` is past
+  the mark and the next pass brings it back (CAL-119).
 - **The home-zone constant is a guess about the past.** A timed v1 event
   saved while travelling gets the home zone, not the zone it was typed in. Its
   instant is right, so it shows and reminds at the right moment; only the
