@@ -34,7 +34,32 @@ function toOverride(o: EventOverride): Override {
     allDay: o.allDay,
     location: o.location,
     notes: o.notes,
+    startDate: o.startDate,
+    endDate: o.endDate,
   };
+}
+
+// CAL-120 Block 5. A local wall time read as if it were UTC: the range a
+// dated series (whose occurrences sit on UTC-midnight placeholders) is asked
+// for, so it returns exactly the dates that overlap the device's days.
+function floating(d: Date): Date {
+  return new Date(
+    Date.UTC(
+      d.getFullYear(),
+      d.getMonth(),
+      d.getDate(),
+      d.getHours(),
+      d.getMinutes(),
+      d.getSeconds(),
+      d.getMilliseconds(),
+    ),
+  );
+}
+
+/** `YYYY-MM-DD` (+ `days`) to the device's local midnight, as monthGrid. */
+function localMidnight(date: string, days = 0): Date {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return new Date(y, m - 1, d + days);
 }
 
 /** Pure: `[start, end)`, half-open, as eventsInRange. Inputs are not touched. */
@@ -55,8 +80,16 @@ export function occurrencesIn(
     }
     const own = overrides.filter((o) => o.eventId === event.id).map(toOverride);
     const series = { ...event, recurrence };
-    for (const o of expand(series, own, { start, end })) {
-      out.push({
+    // Block 2's definition of a dated series, as expand reads it.
+    const dated =
+      event.allDay &&
+      typeof event.startDate === "string" &&
+      typeof event.endDate === "string";
+    const range = dated
+      ? { start: floating(start), end: floating(end) }
+      : { start, end };
+    for (const o of expand(series, own, range)) {
+      const occurrence: Event = {
         ...event,
         title: o.title,
         kindId: o.kindId,
@@ -66,7 +99,19 @@ export function occurrencesIn(
         location: o.location,
         notes: o.notes,
         occurrenceDate: o.occurrenceDate,
-      });
+      };
+      if (o.startDate !== undefined && o.endDate !== undefined) {
+        // Placed by its dates, on the device's own midnights.
+        occurrence.startsAt = localMidnight(o.startDate);
+        occurrence.endsAt = localMidnight(o.endDate, 1);
+        occurrence.startDate = o.startDate;
+        occurrence.endDate = o.endDate;
+      } else if (dated) {
+        // Moved by instants (Block 4, rule 2): not the series' dates.
+        occurrence.startDate = null;
+        occurrence.endDate = null;
+      }
+      out.push(occurrence);
     }
   }
   out.push(...eventsInRange(plain, start, end));
