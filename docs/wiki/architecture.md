@@ -290,8 +290,9 @@ Pinned while planning CAL-119 (2026-12-04; its Contract has the detail): a
 pending op gains **dates only**, never a zone, so an op the server would have
 accepted cannot start failing on a zone id; a zone is `null` when neither the
 series nor the device names one the runtime knows; and "dropped" means the
-`events` and `overrides` stores are cleared and their two high-water marks
-deleted inside the same upgrade, so the next pass pulls both from the epoch.
+`events` and `overrides` rows no outbox op names are deleted (a row an op
+names is kept as version 1 held it, owner decision 5 of 2026-12-05) and
+their two high-water marks deleted inside the same upgrade, so the next pass pulls both from the epoch.
 `kinds` and `reminders` are not touched (an empty kinds cache would seed
 default kinds). Owner decision, 2026-12-05: an upgrade that **succeeds**
 deletes the same two marks, keeping its rows, so the next pass re-pulls both
@@ -450,10 +451,12 @@ One expander, still `shared/recurrence.ts`, still shared with
   the device zone until it syncs, and a row with a pending edit keeps it
   until that edit is sent. Instants and all-day dates agree on both sides
   throughout; only the zone label can differ.
-- **After a failed cache upgrade, a row with a pending edit is off screen
-  until that edit is sent or discarded.** The pull does not write a row that
-  has an op in the outbox; once the op lands the row's `updated_at` is past
-  the mark and the next pass brings it back (CAL-119).
+- **After a failed cache upgrade, a row with a pending edit shows as version
+  1 held it, without dates or zones, until that edit is sent or discarded.**
+  The recovery keeps every cached row an outbox op names in its v1 form and
+  clears the rest; the pull does not write a row that has an op in the
+  outbox. Once the op lands the row's `updated_at` is past the mark and the
+  next pass replaces it with the server's row (CAL-119, owner decision 5).
 - **The home-zone constant is a guess about the past.** A timed v1 event
   saved while travelling gets the home zone, not the zone it was typed in. Its
   instant is right, so it shows and reminds at the right moment; only the

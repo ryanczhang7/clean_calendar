@@ -130,9 +130,11 @@ function datesFor(
     const cached = events.get(op.id);
     if (cached === undefined) return null;
     const allDay = (patch.allDay as boolean | undefined) ?? cached.allDay;
+    // A one-sided patch gains no date (owner decision 6): the unnamed side
+    // would come from the cache's later queued state, so leave both to the
+    // server's trigger.
     const names =
-      patch.startsAt !== undefined ||
-      patch.endsAt !== undefined ||
+      (patch.startsAt !== undefined && patch.endsAt !== undefined) ||
       patch.allDay !== undefined;
     if (!allDay || !names) return null;
     return allDayDates(
@@ -192,8 +194,9 @@ export function upgradeOp(
  * cache is opened. Order: (1) read events and overrides as v1 wrote them;
  * (2) upgrade the outbox against those rows, op by op, leaving an op whose
  * rules throw as it was; (3) compute every upgraded event and override, then
- * write them. If step 3 fails the two stores are cleared instead, so the
- * cache is never half-upgraded. Either way `mark:events` and
+ * write them. If step 3 fails, every row no outbox op names is deleted and
+ * every row one names is kept as v1 held it, so the cache is never
+ * half-upgraded and the drain keeps its tokens. Either way `mark:events` and
  * `mark:overrides` are deleted, so the next hydrate re-pulls both from the
  * server (owner decisions 1 and 2). kinds and reminders are never touched.
  */
@@ -211,7 +214,8 @@ export async function upgradeCacheToV2(
   const eventsById = new Map(v1Events.map((e) => [e.id, e]));
   const overridesById = new Map(v1Overrides.map((o) => [o.id, o]));
 
-  for (const op of await outbox.toArray()) {
+  const ops = await outbox.toArray();
+  for (const op of ops) {
     let upgraded: OutboxOp;
     try {
       upgraded = upgradeOp(op, eventsById, overridesById);
@@ -229,8 +233,21 @@ export async function upgradeCacheToV2(
     await eventsTable.bulkPut(events);
     await overridesTable.bulkPut(overrides);
   } catch {
+    // Keep every row an outbox op names exactly as v1 held it, so the drain
+    // still has its token; drop the rest (owner decision 5). Clear, then put
+    // the v1 rows back, because a bulkPut may already have upgraded some.
+    const namedEvents = new Set<string>();
+    const namedOverrides = new Set<string>();
+    for (const op of ops) {
+      if (op.table === "events") namedEvents.add(op.id);
+      else if (op.table === "event_overrides") namedOverrides.add(op.id);
+    }
     await eventsTable.clear();
     await overridesTable.clear();
+    await eventsTable.bulkPut(v1Events.filter((e) => namedEvents.has(e.id)));
+    await overridesTable.bulkPut(
+      v1Overrides.filter((o) => namedOverrides.has(o.id)),
+    );
   }
   await meta.bulkDelete(["mark:events", "mark:overrides"]);
 }
