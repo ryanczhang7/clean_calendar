@@ -800,15 +800,115 @@ describe("an upgrade that throws part-way keeps the outbox and rebuilds the cach
     expect(await d.outbox.toArray()).toStrictEqual(UPGRADED_OUTBOX);
   });
 
-  it("events and overrides are emptied rather than left half-upgraded, and their two marks are gone", async () => {
+  // CAL-119 R-1 (AM-1, owner decision 5): the recovery keeps every cached
+  // event and override an outbox op names, exactly as version 1 held it, and
+  // clears the rest. Here V1_OUTBOX[1] names e2Honolulu; no op names
+  // e1Auckland, the broken row, or either override.
+  it("the events and overrides no queued op names are cleared rather than left half-upgraded, the row an op names is kept as version 1 held it, and the two marks are gone", async () => {
     const factory = new IDBFactory();
     const name = freshName();
     await seedFaultyV1(factory, name);
     const d = openV2(factory, name);
-    expect(await d.events.toArray()).toStrictEqual([]);
+    expect(await d.events.toArray()).toStrictEqual([e2Honolulu]);
     expect(await d.overrides.toArray()).toStrictEqual([]);
     expect(await d.meta.get("mark:events")).toBeUndefined();
     expect(await d.meta.get("mark:overrides")).toBeUndefined();
+  });
+
+  // Diff review round 1, finding 1: offline, the owner edits one event twice
+  // (both ops based on the same stamp) or creates an event and then edits it.
+  // The drain takes each edit's "unchanged since" token from the cached row,
+  // so that row has to survive a failed upgrade - else the second edit goes
+  // with the first's stale token and is bounced as "edited elsewhere".
+  describe("rows a queued op names survive a failed upgrade, so the drain still has their tokens", () => {
+    // Every op here is one step 2 leaves as it is (no instant named, a timed
+    // create), so the outbox after the open is exactly the seeded one.
+    const created = ev(30, TIMED.startsAt, TIMED.endsAt);
+    const twiceEdited = e3Chicago;
+    const namedOverride = o1Moved;
+    const queued = (
+      op: OutboxOp["op"],
+      table: OutboxOp["table"],
+      id: string,
+      patch: unknown,
+      baseUpdatedAt: string | null,
+    ): OutboxOp => ({
+      op,
+      table,
+      id,
+      patch,
+      baseUpdatedAt,
+      clientTs: CLIENT_TS,
+      status: "queued",
+    });
+    const OUTBOX: OutboxOp[] = [
+      queued("update", "events", twiceEdited.id, { title: "One" }, STAMP_A),
+      queued("update", "events", twiceEdited.id, { title: "Two" }, STAMP_A),
+      queued(
+        "insert",
+        "events",
+        created.id,
+        { ...allDayCreate, ...TIMED, allDay: false, title: "New" },
+        null,
+      ),
+      queued("update", "events", created.id, { title: "Renamed" }, null),
+      queued(
+        "update",
+        "event_overrides",
+        namedOverride.id,
+        { title: "Moved" },
+        STAMP_A,
+      ),
+    ];
+
+    async function seed(factory: IDBFactory, name: string) {
+      await seedV1(factory, name, async (v1) => {
+        await v1.events.bulkPut([e1Auckland, broken, twiceEdited, created]);
+        await v1.overrides.bulkPut([namedOverride, o2Cancelled]);
+        for (const o of OUTBOX) await v1.outbox.add(o);
+        await v1.meta.bulkPut(MARKS);
+      });
+    }
+
+    it("an event edited twice while offline is still cached, exactly as version 1 held it", async () => {
+      const factory = new IDBFactory();
+      const name = freshName();
+      await seed(factory, name);
+      const d = openV2(factory, name);
+      expect(await d.events.get(twiceEdited.id)).toStrictEqual(twiceEdited);
+    });
+
+    it("an event created and then edited while offline is still cached, exactly as version 1 held it", async () => {
+      const factory = new IDBFactory();
+      const name = freshName();
+      await seed(factory, name);
+      const d = openV2(factory, name);
+      expect(await d.events.get(created.id)).toStrictEqual(created);
+    });
+
+    it("an override a queued op names is still cached as version 1 held it; every unnamed event and override is gone", async () => {
+      const factory = new IDBFactory();
+      const name = freshName();
+      await seed(factory, name);
+      const d = openV2(factory, name);
+      expect(byId(await d.events.toArray())).toStrictEqual(
+        byId([twiceEdited, created]),
+      );
+      expect(await d.overrides.toArray()).toStrictEqual([namedOverride]);
+    });
+
+    it("the outbox is untouched and both marks are still deleted", async () => {
+      const factory = new IDBFactory();
+      const name = freshName();
+      await seed(factory, name);
+      const d = openV2(factory, name);
+      expect(await d.outbox.toArray()).toStrictEqual(
+        OUTBOX.map((o, i) => ({ ...o, seq: i + 1 })),
+      );
+      expect(await d.meta.get("mark:events")).toBeUndefined();
+      expect(await d.meta.get("mark:overrides")).toBeUndefined();
+      expect(await d.meta.get("mark:kinds")).toStrictEqual(MARKS[0]);
+    });
   });
 
   it("kinds, reminders, mark:kinds and mark:reminders are left alone", async () => {
@@ -865,7 +965,11 @@ describe("an upgrade that throws part-way keeps the outbox and rebuilds the cach
 
     expect(repos.events.listSince).toHaveBeenCalledWith(EPOCH);
     expect(repos.overrides.listSince).toHaveBeenCalledWith(EPOCH);
-    expect(byId(await d.events.toArray())).toStrictEqual(byId(serverEvents));
+    // e2Honolulu, named by the queued V1_OUTBOX[1], was kept by the recovery
+    // (R-1) and is not written by hydrate while its op is pending.
+    expect(byId(await d.events.toArray())).toStrictEqual(
+      byId([...serverEvents, e2Honolulu]),
+    );
     expect(await d.overrides.toArray()).toStrictEqual(serverOverrides);
   });
 });

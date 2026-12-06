@@ -550,13 +550,33 @@ describe("upgradeOp: a queued op gains the dates of its instants and nothing els
       });
     });
 
-    it("a patch naming only startsAt gains both dates, the end read from the cached row", () => {
+    // CAL-119 R-2 (owner decision 6): a one-sided patch gains no date at all.
+    // Reading the unnamed side from the cache would read the LATER queued
+    // state, and the server's trigger stores a named date as written; left
+    // without dates, the trigger derives both from the instants it holds.
+    it.each([
+      ["startsAt", { startsAt: CHICAGO.startsAt }],
+      ["endsAt", { endsAt: CHICAGO.endsAt }],
+    ])(
+      "a patch naming only %s is returned unchanged: no date is read from the cached row",
+      (_, patch) => {
+        const input = op({ id: cachedAllDay.id, patch });
+        const expected = structuredClone(input);
+        expect(upgradeOp(input, events, NO_OVERRIDES)).toStrictEqual(expected);
+      },
+    );
+
+    it("a patch naming allDay and only startsAt still gains both dates, the end read from the cached row", () => {
       const out = upgradeOp(
-        op({ id: cachedAllDay.id, patch: { startsAt: CHICAGO.startsAt } }),
+        op({
+          id: cachedAllDay.id,
+          patch: { allDay: true, startsAt: CHICAGO.startsAt },
+        }),
         events,
         NO_OVERRIDES,
       );
       expect(out.patch).toStrictEqual({
+        allDay: true,
         startsAt: CHICAGO.startsAt,
         startDate: "2026-03-08",
         endDate: "2026-03-12",
