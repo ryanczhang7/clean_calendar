@@ -131,7 +131,9 @@ export function aliasZone(
 }
 
 function fold(s: string): string {
+  // First: U+2212 MINUS SIGN, as pasted from "UTC−08:00", is the ASCII sign.
   return s
+    .replaceAll("−", "-")
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()
