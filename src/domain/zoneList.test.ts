@@ -384,6 +384,22 @@ describe("AC-2: search over hand-built entries, case and accents ignored on both
     ]);
   });
 
+  // R-6 (diff review round 2, finding 3): an offset pasted with the
+  // typographic minus U+2212 (as OFFSET_STRING above already accepts) finds
+  // what the ASCII hyphen finds. Contract Block 5, "Folding", amended.
+  it.each([
+    ["UTC−08:00", "utc-08:00"],
+    ["−8", "-8"],
+    ["GMT−8", "gmt-8"],
+    ["−08:00", "-08:00"],
+  ])(
+    "an offset typed with the typographic minus, %s, finds the rows the ASCII hyphen finds (%s): the UTC-8 zone",
+    (query, ascii) => {
+      expect(zonesOf(FIXTURE, query)).toEqual(["America/Los_Angeles"]);
+      expect(zonesOf(FIXTURE, query)).toEqual(zonesOf(FIXTURE, ascii));
+    },
+  );
+
   // R-3 (diff review round 1, finding 3): the offset spellings are built from
   // the same whole minutes as the offset text, so no decimal is searchable.
   it("a zone whose offset is not a whole number of minutes is searched by whole minutes, with no decimal in any spelling", () => {
@@ -397,6 +413,23 @@ describe("AC-2: search over hand-built entries, case and accents ignored on both
     expect(zonesOf([monrovia1971], "gmt-0:44")).toEqual(["Africa/Monrovia"]);
     expect(zonesOf([monrovia1971], "-00:44")).toEqual(["Africa/Monrovia"]);
     expect(zonesOf([monrovia1971], ".")).toEqual([]);
+  });
+
+  // R-5 (diff review round 2, finding 2): the spellings truncate toward
+  // zero, as the label does ("GMT+0:59"), and do not round: at 59.99
+  // minutes rounding would give "+01:00".
+  it("an offset of 59.99 minutes is found by +00:59, as its label reads, and not by +01:00", () => {
+    const almostAnHour = fx(
+      "Etc/Almost_An_Hour",
+      "Almost An Hour",
+      null,
+      59.99,
+      "GMT+0:59",
+    );
+    expect(zonesOf([almostAnHour], "+00:59")).toEqual(["Etc/Almost_An_Hour"]);
+    expect(zonesOf([almostAnHour], "gmt+0:59")).toEqual(["Etc/Almost_An_Hour"]);
+    expect(zonesOf([almostAnHour], "+01:00")).toEqual([]);
+    expect(zonesOf([almostAnHour], "gmt+1")).toEqual([]);
   });
 
   // R-2 (diff review round 1, finding 2): a hyphen in a city or id folds to a
@@ -676,6 +709,22 @@ describe("AC-3: results are ordered by rank, then device zone, then offset, then
       "Pacific/Auckland",
       "America/Port-au-Prince",
       "Pacific/Nauru",
+    ]);
+  });
+
+  // R-4 (diff review round 2, finding 1): rank 1 compares the city with the
+  // text copy of the query, so a city typed with a hyphen still starts it.
+  it("a city typed with a hyphen is a city-start match, ahead of an alias word start at an earlier offset", () => {
+    const sanJuan = fx(
+      "America/Puerto_Rico",
+      "San Juan",
+      "Atlantic Time",
+      -240,
+      "GMT-4",
+    );
+    expect(searchZones([LA, sanJuan], "san-", null)).toEqual([
+      { entry: sanJuan, alias: null },
+      { entry: LA, alias: "San Francisco" },
     ]);
   });
 
