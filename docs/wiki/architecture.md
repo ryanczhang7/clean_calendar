@@ -440,6 +440,21 @@ One expander, still `shared/recurrence.ts`, still shared with
 - **The database decides which zone ids exist.** A zone is checked against the
   database's own tz data on write. A browser with a newer zone list can send
   an id the database refuses; that write fails and stays failed (CAL-117).
+- **The zone picker lists what the runtime lists, in the runtime's spelling.**
+  `Intl.supportedValuesOf('timeZone')` is taken as it comes: nothing is
+  renamed or merged, and one row is added, `Etc/UTC`, when the list has
+  neither `UTC` nor `Etc/UTC`. Measured on Node 24.19.0 (V8, ICU 78.3): 418
+  ids, with `Asia/Calcutta`, `Europe/Kiev` and `Asia/Saigon` rather than
+  `Asia/Kolkata`, `Europe/Kyiv` and `Asia/Ho_Chi_Minh`, and no `UTC`. So a
+  user on such a runtime sees "Calcutta", "Kiev" and "Saigon"; the owner
+  accepted that for v2 (2026-12-05) and there is no rename table. Another
+  engine can list the modern spellings, so the same zone can be stored under
+  either id from two browsers; both are valid to the database and name the
+  same clock. The alias table reaches `Asia/Kolkata` under either spelling,
+  and "kolkata" is itself an alias, so it finds the Calcutta row; no other
+  old spelling is bridged. The offset in a label is built from the
+  offset in minutes, not from `Intl`'s `shortOffset`, which writes zero as
+  "GMT+0" on that ICU where the design writes "GMT" (CAL-122).
 
 - **A phone's upgraded cache and the server can name different zones for the
   same v1 event, until the first pull after the upgrade.** The cache upgrade
