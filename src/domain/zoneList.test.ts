@@ -176,6 +176,24 @@ describe("AC-1: a zone's label is city, generic name and offset at the instant",
     expect(formatOffset(minutes)).toBe(text);
   });
 
+  // R-3 (diff review round 1, finding 3): before standard time an offset has
+  // seconds, so offsetMinutes is fractional. Contract Block 2, amended:
+  // truncate toward zero to whole minutes first; a result of 0 or -0 is "GMT".
+  it.each([
+    [-44.5, "GMT-0:44"],
+    [-25.35, "GMT-0:25"],
+    [-296.0333333333333, "GMT-4:56"],
+    [59.99, "GMT+0:59"],
+    [330.9, "GMT+5:30"],
+    [-0.5, "GMT"],
+    [0.5, "GMT"],
+  ])(
+    "an offset of %s minutes, not a whole number, is written in whole minutes truncated toward zero: %s",
+    (minutes, text) => {
+      expect(formatOffset(minutes)).toBe(text);
+    },
+  );
+
   it("Los Angeles in January reads GMT-8, with Intl's generic name between city and offset", () => {
     const name = intlGenericName("America/Los_Angeles", JAN);
     expect(name).toBeTruthy();
@@ -309,11 +327,143 @@ describe("AC-2: search over hand-built entries, case and accents ignored on both
     ["+05:30", ["Asia/Kolkata"]],
     ["gmt+9", ["Asia/Tokyo", "Australia/Darwin"]],
     ["+10:30", ["Australia/Adelaide"]],
-    ["gmt+0", ["Europe/London"]],
-    ["utc+0", ["Europe/London"]],
+    // Widened in return R-1 (owner decision 6): "gmt+0" is a substring of
+    // the prefixed padded spellings "gmt+03:00", "gmt+05:30", "gmt+09:00"
+    // and "gmt+09:30", as the design's prefix rule implies.
+    [
+      "gmt+0",
+      [
+        "Europe/London",
+        "Europe/Istanbul",
+        "Asia/Kolkata",
+        "Asia/Tokyo",
+        "Australia/Darwin",
+      ],
+    ],
+    [
+      "utc+0",
+      [
+        "Europe/London",
+        "Europe/Istanbul",
+        "Asia/Kolkata",
+        "Asia/Tokyo",
+        "Australia/Darwin",
+      ],
+    ],
     ["+00:00", ["Europe/London"]],
   ])("the offset query %s finds exactly %j", (query, zones) => {
     expect(sortedZonesOf(FIXTURE, query)).toEqual([...zones].sort());
+  });
+
+  // R-1 (diff review round 1, finding 1; owner decision 6): an offset typed
+  // with a "gmt"/"utc" prefix AND a padded hour ("UTC+05:30", Intl's
+  // "GMT+00:00" shape) finds its zone. Contract Block 5, haystack 5, amended.
+  it.each([
+    ["utc+05:30", ["Asia/Kolkata"]],
+    ["gmt+05:30", ["Asia/Kolkata"]],
+    ["UTC+05:30", ["Asia/Kolkata"]],
+    ["GMT+09:00", ["Asia/Tokyo"]],
+    ["gmt+09", ["Asia/Tokyo", "Australia/Darwin"]],
+    ["utc-08:00", ["America/Los_Angeles"]],
+    ["Gmt-08", ["America/Los_Angeles"]],
+    ["gmt+00:00", ["Europe/London"]],
+    ["UTC+00:00", ["Europe/London"]],
+  ])(
+    "the offset query %s, typed with a prefix and a padded hour, finds exactly %j",
+    (query, zones) => {
+      expect(sortedZonesOf(FIXTURE, query)).toEqual([...zones].sort());
+    },
+  );
+
+  it("a prefixed padded offset finds a row the runtime spells Asia/Calcutta, with no alias", () => {
+    expect(searchZones([CALCUTTA, TOKYO], "gmt+05:30", null)).toEqual([
+      { entry: CALCUTTA, alias: null },
+    ]);
+    expect(searchZones([CALCUTTA, TOKYO], "UTC+05:30", null)).toEqual([
+      { entry: CALCUTTA, alias: null },
+    ]);
+  });
+
+  // R-3 (diff review round 1, finding 3): the offset spellings are built from
+  // the same whole minutes as the offset text, so no decimal is searchable.
+  it("a zone whose offset is not a whole number of minutes is searched by whole minutes, with no decimal in any spelling", () => {
+    const monrovia1971 = fx(
+      "Africa/Monrovia",
+      "Monrovia",
+      "Greenwich Mean Time",
+      -44.5,
+      "GMT-0:44",
+    );
+    expect(zonesOf([monrovia1971], "gmt-0:44")).toEqual(["Africa/Monrovia"]);
+    expect(zonesOf([monrovia1971], "-00:44")).toEqual(["Africa/Monrovia"]);
+    expect(zonesOf([monrovia1971], ".")).toEqual([]);
+  });
+
+  // R-2 (diff review round 1, finding 2): a hyphen in a city or id folds to a
+  // space on the text haystacks and on a text copy of the query; the offset
+  // spellings still read the query with its hyphen, where it is the sign.
+  const PORT_AU_PRINCE = fx(
+    "America/Port-au-Prince",
+    "Port-au-Prince",
+    "Eastern Time",
+    -300,
+    "GMT-5",
+  );
+  const BLANC_SABLON = fx(
+    "America/Blanc-Sablon",
+    "Blanc-Sablon",
+    "Atlantic Time",
+    -240,
+    "GMT-4",
+  );
+  const SHANGHAI = fx(
+    "Asia/Shanghai",
+    "Shanghai",
+    "China Standard Time",
+    480,
+    "GMT+8",
+    ["Beijing"],
+  );
+  const HYPHENS: readonly ZoneEntry[] = [
+    ...FIXTURE,
+    PORT_AU_PRINCE,
+    BLANC_SABLON,
+    SHANGHAI,
+  ];
+
+  it.each([
+    ["port au prince", "America/Port-au-Prince"],
+    ["PORT AU", "America/Port-au-Prince"],
+    ["port-au-prince", "America/Port-au-Prince"],
+    ["america port au prince", "America/Port-au-Prince"],
+    ["blanc sablon", "America/Blanc-Sablon"],
+  ])(
+    "a hyphenated city is found when typed with spaces or hyphens: %s finds exactly %s",
+    (query, zone) => {
+      expect(zonesOf(HYPHENS, query)).toEqual([zone]);
+    },
+  );
+
+  it("a hyphenated city typed with spaces is a city-start match with no alias", () => {
+    expect(searchZones(HYPHENS, "Port au Prince", null)).toEqual([
+      { entry: PORT_AU_PRINCE, alias: null },
+    ]);
+  });
+
+  it("a hyphen in the query stays the sign for offsets: -8 finds the UTC-8 zone and not the UTC+8 one", () => {
+    expect(sortedZonesOf(HYPHENS, "-8")).toEqual(["America/Los_Angeles"]);
+  });
+
+  it("a query of a hyphen alone finds exactly the zones west of UTC, by offset", () => {
+    expect(sortedZonesOf(HYPHENS, "-")).toEqual(
+      [
+        "America/Los_Angeles",
+        "America/Port-au-Prince",
+        "America/Blanc-Sablon",
+        "America/Argentina/Buenos_Aires",
+        "America/Sao_Paulo",
+      ].sort(),
+    );
   });
 
   it("'gmt' and 'utc' match every zone, as the design's rule implies", () => {
