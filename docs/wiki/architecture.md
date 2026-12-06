@@ -325,8 +325,10 @@ instant, and it exists only for v1 writers (CAL-117).
   the "your time" helper and how a series repeats. They differ only when the
   owner says so (a flight). New events take the device zone for both.
 - **A series repeats on the wall clock of `start_tz`**, which replaces
-  `recurrence.tz`. Readers take `start_tz` and fall back to `recurrence.tz`
-  for a row not yet migrated; writers stop writing `recurrence.tz` (CAL-120).
+  `recurrence.tz` for readers. Readers take `start_tz` and fall back to
+  `recurrence.tz` for a row not yet migrated (CAL-120). Writers keep writing
+  `recurrence.tz`, equal to `start_tz`, through v2: a cached v1 client and
+  `send-reminders` both reject a rule with no `tz` (owner, 2026-12-06).
 - **The grid stays in the device zone** (as Google Calendar does). A zone is
   "foreign" when its **offset at that instant** differs from the device's,
   never by comparing ids (`America/Los_Angeles` and `America/Vancouver` are
@@ -472,6 +474,11 @@ One expander, still `shared/recurrence.ts`, still shared with
   clears the rest; the pull does not write a row that has an op in the
   outbox. Once the op lands the row's `updated_at` is past the mark and the
   next pass replaces it with the server's row (CAL-119, owner decision 5).
+- **A repeating event whose two ends are in different zones keeps its length
+  on the start zone's clock.** The expander reads `start_tz` and never
+  `end_tz`. When only one of the two zones changes its clock, the end of each
+  occurrence in the weeks between is an hour off on the end zone's own clock.
+  A dated all-day series reads no zone at all (CAL-120).
 - **The home-zone constant is a guess about the past.** A timed v1 event
   saved while travelling gets the home zone, not the zone it was typed in. Its
   instant is right, so it shows and reminds at the right moment; only the
