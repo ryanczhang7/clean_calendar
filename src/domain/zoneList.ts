@@ -62,11 +62,13 @@ export function zoneCity(zone: string): string {
 }
 
 // Built from the number, never from Intl's shortOffset (which gives "GMT+0").
+// Whole minutes first, truncated toward zero; -0 is "GMT" too.
 export function formatOffset(minutes: number): string {
-  return minutes === 0 ? "GMT" : `GMT${offsetTail(minutes)}`;
+  const w = Math.trunc(minutes);
+  return w === 0 ? "GMT" : `GMT${offsetTail(w)}`;
 }
 
-// "-8", "+5:30": formatOffset without its "GMT".
+// "-8", "+5:30": formatOffset without its "GMT". Takes whole minutes.
 function offsetTail(minutes: number): string {
   const sign = minutes < 0 ? "-" : "+";
   const h = Math.floor(Math.abs(minutes) / 60);
@@ -138,6 +140,12 @@ function fold(s: string): string {
     .trim();
 }
 
+// The fold for the text haystacks (city, id, generic name, aliases) and the
+// query's copy for them: a hyphen is a space here, but the sign for offsets.
+function foldText(s: string): string {
+  return fold(s.replaceAll("-", " "));
+}
+
 function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -161,37 +169,48 @@ export function listZones(
 }
 
 function offsetSpellings(minutes: number): string[] {
-  const t = minutes === 0 ? "+0" : offsetTail(minutes);
-  const sign = minutes < 0 ? "-" : "+";
-  const abs = Math.abs(minutes);
+  const w = Math.trunc(minutes);
+  const t = w === 0 ? "+0" : offsetTail(w);
+  const sign = w < 0 ? "-" : "+";
+  const abs = Math.abs(w);
   const padded = `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
-  const spellings = [`gmt${t}`, `utc${t}`, padded];
-  if (minutes === 0) spellings.push("gmt", "utc");
+  const spellings = [
+    `gmt${t}`,
+    `utc${t}`,
+    padded,
+    `gmt${padded}`,
+    `utc${padded}`,
+  ];
+  if (w === 0) spellings.push("gmt", "utc");
   return spellings;
 }
 
 const NONE = 4; // worse than every rank
 
 function wordStart(hay: string, q: string): boolean {
-  return hay.startsWith(q) || hay.includes(` ${q}`) || hay.includes(`-${q}`);
+  return hay.startsWith(q) || hay.includes(` ${q}`);
 }
 
-// 2 at a word start, 3 anywhere else, NONE when absent.
+// 2 at a word start, 3 anywhere else, NONE when absent. An empty text query
+// matches no text haystack.
 function wordRank(hay: string, q: string): number {
-  if (!hay.includes(q)) return NONE;
+  if (q === "" || !hay.includes(q)) return NONE;
   return wordStart(hay, q) ? 2 : 3;
 }
 
+// q is the base fold (for the offset spellings), qt its text copy (for the
+// text haystacks).
 function match(
   entry: ZoneEntry,
   q: string,
+  qt: string,
 ): { rank: number; alias: string | null } {
-  const city = fold(entry.city);
-  let rank = city.startsWith(q) ? 1 : wordRank(city, q);
+  const city = foldText(entry.city);
+  let rank = qt !== "" && city.startsWith(qt) ? 1 : wordRank(city, qt);
   if (entry.genericName !== null)
-    rank = Math.min(rank, wordRank(fold(entry.genericName), q));
+    rank = Math.min(rank, wordRank(foldText(entry.genericName), qt));
   if (
-    fold(entry.zone).includes(q) ||
+    (qt !== "" && foldText(entry.zone).includes(qt)) ||
     offsetSpellings(entry.offsetMinutes).some((s) => s.includes(q))
   )
     rank = Math.min(rank, 3);
@@ -199,7 +218,7 @@ function match(
   let aliasRank = NONE;
   let alias: string | null = null;
   for (const a of entry.aliases) {
-    const r = wordRank(fold(a), q);
+    const r = wordRank(foldText(a), qt);
     if (r < aliasRank) {
       aliasRank = r;
       alias = a;
@@ -214,9 +233,10 @@ export function searchZones(
   deviceZone: string | null,
 ): ZoneMatch[] {
   const q = fold(query);
+  const qt = foldText(query);
   const found: { entry: ZoneEntry; alias: string | null; rank: number }[] = [];
   for (const entry of entries) {
-    const m = q === "" ? { rank: 1, alias: null } : match(entry, q);
+    const m = q === "" ? { rank: 1, alias: null } : match(entry, q, qt);
     if (m.rank < NONE) found.push({ entry, ...m });
   }
   const device = (e: ZoneEntry) => (e.zone === deviceZone ? 0 : 1);
