@@ -14,6 +14,9 @@ import fixture from "./tests/recurrence-fixtures.json";
 // 3-6. Every expected instant is hand-computed from London's published
 // offsets (story, ## Test plan). Nothing here reads the host zone: every zone
 // is recurrence.tz and every instant is written in UTC.
+// CAL-120 (bottom of the file): a series repeats on `startTz ?? recurrence.tz`,
+// and an all-day series with both dates is expanded by its dates alone. Its
+// zone-invariance cases are the only ones here that set the process zone.
 
 type Wire<T> = {
   [K in keyof T]: T[K] extends Date
@@ -68,6 +71,15 @@ describe("recurrence fixture (shared with the Deno suite, AC-7)", () => {
     for (const ac of ["AC-1", "AC-2", "AC-3", "AC-4", "AC-5", "AC-6"]) {
       expect(cases.some((c) => c.name.includes(ac))).toBe(true);
     }
+  });
+
+  // CAL-120 Contract, Block 6 (AC-5): the story's own cases, anchored on the
+  // start of the name so "AC-1" alone (a v1 case) does not satisfy it.
+  it("carries a case whose name starts with each of CAL-120 AC-1 to CAL-120 AC-4", () => {
+    const missing = ["AC-1", "AC-2", "AC-3", "AC-4"]
+      .map((ac) => `CAL-120 ${ac}`)
+      .filter((prefix) => !cases.some((c) => c.name.startsWith(prefix)));
+    expect(missing).toStrictEqual([]);
   });
 
   for (const c of cases) {
@@ -690,5 +702,452 @@ describe("errors and purity (Block 6)", () => {
     const got = expand(s, os, r);
     expect(got.length).toBeGreaterThan(0);
     expect({ s, os, r }).toStrictEqual(before);
+  });
+});
+
+// --- CAL-120: the series' own zone, and an all-day series by its dates -----
+//
+// Contract Blocks 2-4 (story docs/backlog/stories/CAL-120.md). Every expected
+// value below is written out from the Contract, not derived from the code.
+// An occurrence placed by dates is all-day, carries `startDate`/`endDate`,
+// and runs from UTC midnight of its start date to UTC midnight of the day
+// after its end date.
+
+/** Set the process zone for `fn`, then restore the zone NAME (never delete
+ *  TZ: deleting leaves the last zone cached - eventForm.test.ts's inZone). */
+function inZone<T>(tz: string, fn: () => T): T {
+  const before =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  process.env.TZ = tz;
+  try {
+    return fn();
+  } finally {
+    process.env.TZ = before;
+  }
+}
+
+function fixtureCase(name: string): FixtureCase {
+  const c = cases.find((x) => x.name === name);
+  if (c === undefined) throw new Error(`fixture case missing: ${name}`);
+  return c;
+}
+
+const F1 =
+  "CAL-120 AC-1 and AC-2: a weekly Monday 20:00 New York series (startTz) with recurrence.tz Tokyo keeps 20:00 New York across the end of US daylight time on 1 November 2026";
+const F4 =
+  "CAL-120 AC-3: a yearly all-day series dated 8 March 2026, stored at Havana's missing midnight, is 8 March in 2027 and 2028";
+const F5 =
+  "CAL-120 AC-3: the same dated series under instants and zones that name 7 March (Tokyo midnights read in Los Angeles) is still 8 March in 2027 and 2028";
+
+const runCase = (c: FixtureCase) =>
+  serialise(
+    expand(
+      parseSeries(c.series),
+      c.overrides.map(parseOverride),
+      parseRange(c.range),
+    ),
+  );
+
+describe("CAL-120: the expanding host's zone is never read (AC-1 device in Tokyo, AC-3 whatever zone)", () => {
+  it.each(["Asia/Tokyo", "America/Havana", "UTC"])(
+    "with the process zone set to %s, fixture cases F1, F4 and F5 give exactly the fixture's expected occurrences",
+    (zone) => {
+      const [device, got] = inZone(zone, () => [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        [F1, F4, F5].map((name) => runCase(fixtureCase(name))),
+      ]);
+      // The instrument first: the zone switch took effect.
+      expect(device).toBe(zone);
+      expect(got).toStrictEqual(
+        [F1, F4, F5].map((name) => fixtureCase(name).expected),
+      );
+    },
+  );
+});
+
+/** A dated weekly all-day series of Wednesday 4 November 2026, saved in Los
+ *  Angeles (its instants are LA midnights, 08:00Z). */
+const datedWeekly = (extra: Partial<Series> = {}): Series =>
+  series({
+    allDay: true,
+    startsAt: at("2026-11-04T08:00:00.000Z"),
+    endsAt: at("2026-11-05T08:00:00.000Z"),
+    startDate: "2026-11-04",
+    endDate: "2026-11-04",
+    startTz: "America/Los_Angeles",
+    recurrence: weekly(null, "America/Los_Angeles"),
+    ...extra,
+  });
+
+/** The 11 November occurrence of datedWeekly, as expand must give it. */
+const NOV_11 = {
+  seriesId: "s1",
+  occurrenceDate: "2026-11-11",
+  title: "Gym",
+  kindId: "k1",
+  startsAt: "2026-11-11T00:00:00.000Z",
+  endsAt: "2026-11-12T00:00:00.000Z",
+  allDay: true,
+  location: null,
+  notes: null,
+};
+const NOV_11_RANGE = () =>
+  range("2026-11-11T00:00:00.000Z", "2026-11-12T00:00:00.000Z");
+
+describe("CAL-120: a zone the runtime does not know (Blocks 2 and 3, PO decision 3)", () => {
+  it.each([
+    ["recurrence.tz", { startTz: null, recurrence: weekly(null, "Not/AZone") }],
+    [
+      "startTz and recurrence.tz",
+      { startTz: "Not/AZone", recurrence: weekly(null, "Not/AZone") },
+    ],
+  ] as const)(
+    "a dated all-day series whose %s is not a zone expands without throwing, by its dates (no zone is looked up)",
+    (_label, zones) => {
+      const got = expand(datedWeekly(zones), [], NOV_11_RANGE());
+      expect(serialise(got)).toStrictEqual([
+        { ...NOV_11, startDate: "2026-11-11", endDate: "2026-11-11" },
+      ]);
+    },
+  );
+
+  it("a timed series whose startTz is not a zone throws RangeError, even with a valid recurrence.tz: no fall back", () => {
+    const s = series({
+      startTz: "Not/AZone",
+      recurrence: weekly(null, LONDON),
+    });
+    expect(() =>
+      expand(
+        s,
+        [],
+        range("2026-10-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z"),
+      ),
+    ).toThrow(RangeError);
+  });
+});
+
+describe("CAL-120: which path a series takes (Block 2, first paragraph)", () => {
+  // Havana daily all-day row of 6 March 2026, stored at Havana midnights
+  // (05:00Z). With both dates it is placed at UTC midnights; with one date
+  // missing, or allDay false, it is exactly the row with no dates at all.
+  const havana = (extra: Partial<Series> = {}): Series =>
+    series({
+      allDay: true,
+      startsAt: at("2026-03-06T05:00:00.000Z"),
+      endsAt: at("2026-03-07T05:00:00.000Z"),
+      recurrence: {
+        freq: "daily",
+        until: "2026-03-10",
+        tz: "America/Havana",
+      },
+      ...extra,
+    });
+  const r = () => range("2026-03-01T00:00:00.000Z", "2026-04-01T00:00:00.000Z");
+
+  it.each([
+    ["endDate is null", { startDate: "2026-03-06", endDate: null }],
+    ["startDate is absent", { endDate: "2026-03-06" }],
+    [
+      "allDay is false",
+      { allDay: false, startDate: "2026-03-06", endDate: "2026-03-06" },
+    ],
+  ] as const)(
+    "a series where %s is read as v1 read it (instant for instant the row without dates); with both dates and allDay it is not",
+    (_label, partial) => {
+      const base = havana(
+        "allDay" in partial ? { allDay: partial.allDay } : {},
+      );
+      expect(serialise(expand(havana(partial), [], r()))).toStrictEqual(
+        serialise(expand(base, [], r())),
+      );
+      // Control: the same row with both dates and allDay true takes the
+      // dated path, so its 6 March occurrence starts at 00:00Z, not 05:00Z.
+      const both = havana({ startDate: "2026-03-06", endDate: "2026-03-06" });
+      expect(expand(both, [], r())[0]?.startsAt.toISOString()).toBe(
+        "2026-03-06T00:00:00.000Z",
+      );
+    },
+  );
+});
+
+describe("CAL-120: a dated all-day series is expanded by its dates (Block 2)", () => {
+  it("occurrence 0 is startDate at UTC midnight, not the row's own instants (Havana 05:00Z)", () => {
+    const s = series({
+      allDay: true,
+      startsAt: at("2026-03-06T05:00:00.000Z"),
+      endsAt: at("2026-03-07T05:00:00.000Z"),
+      startDate: "2026-03-06",
+      endDate: "2026-03-06",
+      startTz: "America/Havana",
+      recurrence: { freq: "daily", until: null, tz: "America/Havana" },
+    });
+    const got = expand(
+      s,
+      [],
+      range("2026-03-06T00:00:00.000Z", "2026-03-07T00:00:00.000Z"),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        seriesId: "s1",
+        occurrenceDate: "2026-03-06",
+        title: "Gym",
+        kindId: "k1",
+        startsAt: "2026-03-06T00:00:00.000Z",
+        endsAt: "2026-03-07T00:00:00.000Z",
+        allDay: true,
+        location: null,
+        notes: null,
+        startDate: "2026-03-06",
+        endDate: "2026-03-06",
+      },
+    ]);
+  });
+
+  it("a yearly series dated 29 February 2028 occurs on 29 February 2028 and 2032 only, over 2028 to 2033, though its instants read as 28 February in Los Angeles", () => {
+    const s = series({
+      allDay: true,
+      startsAt: at("2028-02-28T15:00:00.000Z"),
+      endsAt: at("2028-02-29T15:00:00.000Z"),
+      startDate: "2028-02-29",
+      endDate: "2028-02-29",
+      startTz: "America/Los_Angeles",
+      recurrence: { freq: "yearly", until: null, tz: "America/Los_Angeles" },
+    });
+    const got = expand(
+      s,
+      [],
+      range("2028-01-01T00:00:00.000Z", "2033-01-01T00:00:00.000Z"),
+    );
+    expect(
+      serialise(got).map((o) => [
+        o.occurrenceDate,
+        o.startDate,
+        o.endDate,
+        o.startsAt,
+        o.endsAt,
+      ]),
+    ).toStrictEqual([
+      [
+        "2028-02-29",
+        "2028-02-29",
+        "2028-02-29",
+        "2028-02-29T00:00:00.000Z",
+        "2028-03-01T00:00:00.000Z",
+      ],
+      [
+        "2032-02-29",
+        "2032-02-29",
+        "2032-02-29",
+        "2032-02-29T00:00:00.000Z",
+        "2032-03-01T00:00:00.000Z",
+      ],
+    ]);
+  });
+
+  it("a two-day yearly series dated 28 to 29 February 2028 is 28 February to 1 March in 2029: the span is a count of dates, never re-anchored on the end's month and day", () => {
+    const s = series({
+      allDay: true,
+      startsAt: at("2028-02-28T00:00:00.000Z"),
+      endsAt: at("2028-03-01T00:00:00.000Z"),
+      startDate: "2028-02-28",
+      endDate: "2028-02-29",
+      startTz: "UTC",
+      recurrence: { freq: "yearly", until: null, tz: "UTC" },
+    });
+    const got = expand(
+      s,
+      [],
+      range("2029-01-01T00:00:00.000Z", "2030-01-01T00:00:00.000Z"),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        seriesId: "s1",
+        occurrenceDate: "2029-02-28",
+        title: "Gym",
+        kindId: "k1",
+        startsAt: "2029-02-28T00:00:00.000Z",
+        endsAt: "2029-03-02T00:00:00.000Z",
+        allDay: true,
+        location: null,
+        notes: null,
+        startDate: "2029-02-28",
+        endDate: "2029-03-01",
+      },
+    ]);
+  });
+
+  it("until is inclusive on the occurrence's date: a daily series dated 4 November, until 6 November, gives 4, 5 and 6 November", () => {
+    const s = datedWeekly({
+      recurrence: {
+        freq: "daily",
+        until: "2026-11-06",
+        tz: "America/Los_Angeles",
+      },
+    });
+    const got = expand(
+      s,
+      [],
+      range("2026-11-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z"),
+    );
+    expect(
+      serialise(got).map((o) => [o.occurrenceDate, o.startDate, o.endDate]),
+    ).toStrictEqual([
+      ["2026-11-04", "2026-11-04", "2026-11-04"],
+      ["2026-11-05", "2026-11-05", "2026-11-05"],
+      ["2026-11-06", "2026-11-06", "2026-11-06"],
+    ]);
+  });
+
+  it("the range is half-open on the UTC midnights: over [5 Nov 00:00Z, 6 Nov 00:00Z) a daily dated series (stored at Tokyo midnights) gives 5 November alone", () => {
+    const s = series({
+      allDay: true,
+      startsAt: at("2026-11-03T15:00:00.000Z"),
+      endsAt: at("2026-11-04T15:00:00.000Z"),
+      startDate: "2026-11-04",
+      endDate: "2026-11-04",
+      startTz: "Asia/Tokyo",
+      recurrence: { freq: "daily", until: null, tz: "Asia/Tokyo" },
+    });
+    const got = expand(
+      s,
+      [],
+      range("2026-11-05T00:00:00.000Z", "2026-11-06T00:00:00.000Z"),
+    );
+    expect(
+      serialise(got).map((o) => [o.occurrenceDate, o.startsAt, o.endsAt]),
+    ).toStrictEqual([
+      ["2026-11-05", "2026-11-05T00:00:00.000Z", "2026-11-06T00:00:00.000Z"],
+    ]);
+  });
+});
+
+describe("CAL-120: overrides (Block 4)", () => {
+  it("rule 1: an override with dates places the occurrence by them (endDate null means one day) and keeps the original occurrenceDate", () => {
+    const got = expand(
+      datedWeekly(),
+      [override("2026-11-11", { startDate: "2026-11-12", endDate: null })],
+      NOV_11_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        ...NOV_11,
+        startsAt: "2026-11-12T00:00:00.000Z",
+        endsAt: "2026-11-13T00:00:00.000Z",
+        startDate: "2026-11-12",
+        endDate: "2026-11-12",
+      },
+    ]);
+  });
+
+  it("rule 1: an override's endDate is the inclusive last day (12 to 13 November ends at 14 November 00:00Z)", () => {
+    const got = expand(
+      datedWeekly(),
+      [
+        override("2026-11-11", {
+          startDate: "2026-11-12",
+          endDate: "2026-11-13",
+        }),
+      ],
+      NOV_11_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        ...NOV_11,
+        startsAt: "2026-11-12T00:00:00.000Z",
+        endsAt: "2026-11-14T00:00:00.000Z",
+        startDate: "2026-11-12",
+        endDate: "2026-11-13",
+      },
+    ]);
+  });
+
+  it("rule 1 on the timed path: a timed London occurrence made all day with dates is placed by them", () => {
+    const got = expand(
+      series({ recurrence: weekly() }),
+      [
+        override("2026-10-19", {
+          allDay: true,
+          startDate: "2026-10-20",
+          endDate: null,
+        }),
+      ],
+      range("2026-10-19T00:00:00.000Z", "2026-10-20T00:00:00.000Z"),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        seriesId: "s1",
+        occurrenceDate: "2026-10-19",
+        title: "Gym",
+        kindId: "k1",
+        startsAt: "2026-10-20T00:00:00.000Z",
+        endsAt: "2026-10-21T00:00:00.000Z",
+        allDay: true,
+        location: null,
+        notes: null,
+        startDate: "2026-10-20",
+        endDate: "2026-10-20",
+      },
+    ]);
+  });
+
+  it("rule 2: dates on an override whose resulting allDay is false are not read: a timed occurrence keeps its instants and has no date keys", () => {
+    const got = expand(
+      series({ recurrence: weekly() }),
+      [override("2026-10-19", { startDate: "2026-10-20", endDate: null })],
+      range("2026-10-19T00:00:00.000Z", "2026-10-20T00:00:00.000Z"),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        seriesId: "s1",
+        occurrenceDate: "2026-10-19",
+        title: "Gym",
+        kindId: "k1",
+        startsAt: "2026-10-19T08:00:00.000Z",
+        endsAt: "2026-10-19T09:00:00.000Z",
+        allDay: false,
+        location: null,
+        notes: null,
+      },
+    ]);
+  });
+
+  it("rule 2: an override that sets an instant and no dates gives an occurrence with that instant, the generated other one, and no date keys", () => {
+    const got = expand(
+      datedWeekly(),
+      [
+        override("2026-11-11", {
+          startsAt: at("2026-11-11T10:00:00.000Z"),
+        }),
+      ],
+      NOV_11_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([
+      { ...NOV_11, startsAt: "2026-11-11T10:00:00.000Z" },
+    ]);
+  });
+
+  it("rule 2: an override with allDay false gives the generated instants, allDay false and no date keys", () => {
+    const got = expand(
+      datedWeekly(),
+      [override("2026-11-11", { allDay: false })],
+      NOV_11_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([{ ...NOV_11, allDay: false }]);
+  });
+
+  it("rule 2: an override that sets only a title keeps the generated dates and both date keys", () => {
+    const got = expand(
+      datedWeekly(),
+      [override("2026-11-11", { title: "Moved" })],
+      NOV_11_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        ...NOV_11,
+        title: "Moved",
+        startDate: "2026-11-11",
+        endDate: "2026-11-11",
+      },
+    ]);
   });
 });
