@@ -1,5 +1,6 @@
 import Dexie, { type DexieOptions, type Table } from "dexie";
 import type { Event, EventOverride, Kind, Reminder } from "../data/rows";
+import { deviceZone, upgradeCacheToV2 } from "./cacheUpgrade";
 
 // The local cache (CAL-014 Contract, Block 1; architecture.md, "Where state
 // lives"): the UI renders only from this copy. Rows are the domain objects of
@@ -26,6 +27,10 @@ export type MetaRow = { key: string; value: string };
 
 export const DB_NAME = "clean-calendar";
 
+/** CAL-119 Block 5. `deviceZone` is asked once, when a v1 cache is upgraded;
+ *  it defaults to the runtime's zone, and a throw counts as null. */
+export type CalendarDbEnv = { deviceZone?: () => string | null };
+
 export class CalendarDb extends Dexie {
   kinds!: Table<Kind, string>;
   events!: Table<Event, string>;
@@ -38,7 +43,11 @@ export class CalendarDb extends Dexie {
   /** The high-water marks, `mark:<table>` → the greatest `updatedAt` seen. */
   meta!: Table<MetaRow, string>;
 
-  constructor(name: string = DB_NAME, options?: DexieOptions) {
+  constructor(
+    name: string = DB_NAME,
+    options?: DexieOptions,
+    env?: CalendarDbEnv,
+  ) {
     super(name, options);
     this.version(1).stores({
       kinds: "id, updatedAt",
@@ -48,6 +57,20 @@ export class CalendarDb extends Dexie {
       outbox: "++seq",
       meta: "key",
     });
+    // CAL-119 Block 5: version 2 indexes the all-day start date. A cache
+    // created fresh at version 2 runs no upgrade; a version 1 cache runs
+    // upgradeCacheToV2 in the version-change transaction.
+    this.version(2)
+      .stores({ events: "id, updatedAt, startsAt, endsAt, startDate" })
+      .upgrade((tx) => {
+        let zone: string | null;
+        try {
+          zone = (env?.deviceZone ?? deviceZone)();
+        } catch {
+          zone = null;
+        }
+        return upgradeCacheToV2(tx, zone);
+      });
   }
 }
 

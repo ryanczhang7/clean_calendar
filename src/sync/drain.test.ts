@@ -1669,3 +1669,58 @@ describe("fieldNames for reminders - voice.md's plain field name (CAL-026 AC-4, 
     );
   });
 });
+
+// CAL-119 Contract, Block 7: an outbox op the v2 upgrade gave dates carries
+// `startDate` / `endDate` in its patch. The conflict toast names them as the
+// start and end time they belong to, never as the raw key, and the names stay
+// de-duplicated. `startTz` / `endTz` are CAL-123's to name.
+describe("fieldNames reads an upgraded patch's dates as start and end time (CAL-119 Block 7)", () => {
+  it.each(["events", "event_overrides"] as const)(
+    'a %s patch naming startDate alone reads "start time", not "startDate"',
+    (table) => {
+      expect(fieldNames(table, { startDate: "2026-03-08" })).toStrictEqual([
+        "start time",
+      ]);
+    },
+  );
+
+  it.each(["events", "event_overrides"] as const)(
+    'a %s patch naming endDate alone reads "end time", not "endDate"',
+    (table) => {
+      expect(fieldNames(table, { endDate: "2026-03-08" })).toStrictEqual([
+        "end time",
+      ]);
+    },
+  );
+
+  it.each(["events", "event_overrides"] as const)(
+    "a %s patch moving an all-day event - instants and dates - names start time and end time once each",
+    (table) => {
+      expect(
+        fieldNames(table, {
+          startsAt: at(3, 8),
+          endsAt: at(3, 9),
+          startDate: "2026-03-08",
+          endDate: "2026-03-08",
+        }),
+      ).toStrictEqual(["start time", "end time"]);
+    },
+  );
+
+  it("the dates sort into voice.md's order with the other fields, whatever the key order", () => {
+    expect(
+      fieldNames("events", {
+        endDate: "2026-03-08",
+        title: "t",
+        startDate: "2026-03-08",
+        allDay: true,
+      }),
+    ).toStrictEqual(["title", "start time", "end time", "all day"]);
+  });
+
+  it("a zone key stays unmapped and reads as itself until CAL-123 names it", () => {
+    expect(fieldNames("events", { startTz: "Asia/Tokyo" })).toStrictEqual([
+      "startTz",
+    ]);
+  });
+});

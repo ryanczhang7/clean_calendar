@@ -27,6 +27,8 @@ import {
   fromEventPatch,
   fromKind,
   fromKindPatch,
+  fromNewEvent,
+  fromNewEventOverride,
   fromNewReminder,
   fromReminderPatch,
   toEvent,
@@ -376,5 +378,298 @@ describe("reminders rows map to camelCase domain objects (CAL-026 Block 2)", () 
   test("an empty or undefined reminders patch maps to an empty body", () => {
     expect(fromReminderPatch({})).toStrictEqual({});
     expect(fromReminderPatch({ minutesBefore: undefined })).toStrictEqual({});
+  });
+});
+
+// CAL-119 AC-1, Contract Blocks 2, 3 and 8. MECHANICAL: `undefined` is "not
+// mentioned" and produces no key; `null` and a string are carried as they
+// are. The four values in the FULL fixtures all differ, so a swapped pair
+// (start/end, date/zone) cannot round trip.
+const EVENT_DATE_ZONE_COLUMNS = [
+  "start_date",
+  "end_date",
+  "start_tz",
+  "end_tz",
+] as const;
+const DATE_ZONE_FIELDS = ["startDate", "endDate", "startTz", "endTz"] as const;
+
+/** A copy of `value` without the named keys: what a v1-shaped row looks like. */
+function without<T extends object>(value: T, keys: readonly string[]): T {
+  return Object.fromEntries(
+    Object.entries(value).filter(([key]) => !keys.includes(key)),
+  ) as T;
+}
+
+/** The keys among the four that `value` has at all, present-but-null included. */
+function dateZoneKeysOf(value: object, keys: readonly string[]): string[] {
+  return keys.filter((key) => Object.hasOwn(value, key));
+}
+
+describe("dates and zones map between a row and an Event (CAL-119 AC-1)", () => {
+  test("a full events row maps start_date, end_date, start_tz and end_tz to startDate, endDate, startTz and endTz", () => {
+    const event = toEvent(eventRowFull);
+    expect({
+      startDate: event.startDate,
+      endDate: event.endDate,
+      startTz: event.startTz,
+      endTz: event.endTz,
+    }).toStrictEqual({
+      startDate: "2026-10-20",
+      endDate: "2026-10-22",
+      startTz: "Europe/London",
+      endTz: "America/New_York",
+    });
+  });
+
+  test("fromEvent(toEvent(row)) gives back the four columns, each under its own name", () => {
+    const row = fromEvent(toEvent(eventRowFull));
+    expect({
+      start_date: row.start_date,
+      end_date: row.end_date,
+      start_tz: row.start_tz,
+      end_tz: row.end_tz,
+    }).toStrictEqual({
+      start_date: "2026-10-20",
+      end_date: "2026-10-22",
+      start_tz: "Europe/London",
+      end_tz: "America/New_York",
+    });
+  });
+
+  test("an events row whose four columns are null maps to four nulls, and back to four nulls", () => {
+    const event = toEvent(eventRowNulls);
+    expect(dateZoneKeysOf(event, DATE_ZONE_FIELDS)).toStrictEqual([
+      ...DATE_ZONE_FIELDS,
+    ]);
+    expect([
+      event.startDate,
+      event.endDate,
+      event.startTz,
+      event.endTz,
+    ]).toStrictEqual([null, null, null, null]);
+    const row = fromEvent(event);
+    expect([
+      row.start_date,
+      row.end_date,
+      row.start_tz,
+      row.end_tz,
+    ]).toStrictEqual([null, null, null, null]);
+  });
+
+  test("a v1-shaped events row (no date or zone columns) maps to an Event with no such keys at all", () => {
+    const v1Row = without(eventRowFull, EVENT_DATE_ZONE_COLUMNS);
+    const event = toEvent(v1Row);
+    expect(dateZoneKeysOf(event, DATE_ZONE_FIELDS)).toStrictEqual([]);
+    expect(event).toStrictEqual(without(eventFull, DATE_ZONE_FIELDS));
+  });
+
+  test("fromEvent writes an Event that has none of the four fields as four null columns: a full row", () => {
+    const row = fromEvent(without(eventFull, DATE_ZONE_FIELDS));
+    expect(dateZoneKeysOf(row, EVENT_DATE_ZONE_COLUMNS)).toStrictEqual([
+      ...EVENT_DATE_ZONE_COLUMNS,
+    ]);
+    expect([
+      row.start_date,
+      row.end_date,
+      row.start_tz,
+      row.end_tz,
+    ]).toStrictEqual([null, null, null, null]);
+  });
+
+  test("fromNewEvent of a v1-shaped event writes the same body as before, key for key, with no date or zone column", () => {
+    const body = fromNewEvent(without(eventFull, DATE_ZONE_FIELDS));
+    expect(Object.keys(body)).toStrictEqual([
+      "title",
+      "kind_id",
+      "starts_at",
+      "ends_at",
+      "all_day",
+      "location",
+      "notes",
+      "recurrence",
+      "origin",
+      "capture_job_id",
+    ]);
+  });
+
+  test("fromNewEvent writes each of the four columns it is given, and only those", () => {
+    const base = without(eventFull, DATE_ZONE_FIELDS);
+    expect(fromNewEvent({ ...base, startTz: "Asia/Tokyo" })).toMatchObject({
+      start_tz: "Asia/Tokyo",
+    });
+    expect(
+      dateZoneKeysOf(
+        fromNewEvent({ ...base, startTz: "Asia/Tokyo" }),
+        EVENT_DATE_ZONE_COLUMNS,
+      ),
+    ).toStrictEqual(["start_tz"]);
+    const all = fromNewEvent(
+      {
+        ...base,
+        startDate: "2026-10-20",
+        endDate: "2026-10-22",
+        startTz: "Europe/London",
+        endTz: null,
+      },
+      "client-chosen-id",
+    );
+    expect(all).toMatchObject({
+      id: "client-chosen-id",
+      start_date: "2026-10-20",
+      end_date: "2026-10-22",
+      start_tz: "Europe/London",
+      end_tz: null,
+    });
+  });
+
+  test("fromNewEvent leaves out a field that is present but undefined", () => {
+    const body = fromNewEvent({
+      ...without(eventFull, DATE_ZONE_FIELDS),
+      startDate: undefined,
+      endTz: undefined,
+    });
+    expect(dateZoneKeysOf(body, EVENT_DATE_ZONE_COLUMNS)).toStrictEqual([]);
+  });
+
+  test("an events patch maps the four fields to their columns, keeps an explicit null, and drops what it does not name", () => {
+    expect(
+      fromEventPatch({
+        startDate: "2026-03-08",
+        endDate: "2026-03-09",
+        startTz: "America/Chicago",
+        endTz: "Pacific/Auckland",
+      }),
+    ).toStrictEqual({
+      start_date: "2026-03-08",
+      end_date: "2026-03-09",
+      start_tz: "America/Chicago",
+      end_tz: "Pacific/Auckland",
+    });
+    expect(fromEventPatch({ startDate: null, endTz: undefined })).toStrictEqual(
+      { start_date: null },
+    );
+    expect(fromEventPatch({ title: "x" })).toStrictEqual({ title: "x" });
+  });
+});
+
+describe("dates and zones map between a row and an EventOverride (CAL-119 AC-1)", () => {
+  test("a full event_overrides row maps its four columns to startDate, endDate, startTz and endTz", () => {
+    const o = toEventOverride(overrideRowFull);
+    expect({
+      startDate: o.startDate,
+      endDate: o.endDate,
+      startTz: o.startTz,
+      endTz: o.endTz,
+    }).toStrictEqual({
+      startDate: "2026-10-27",
+      endDate: "2026-10-28",
+      startTz: "Europe/London",
+      endTz: "Asia/Tokyo",
+    });
+  });
+
+  test("fromEventOverride(toEventOverride(row)) gives back the four columns, each under its own name", () => {
+    const row = fromEventOverride(toEventOverride(overrideRowFull));
+    expect({
+      start_date: row.start_date,
+      end_date: row.end_date,
+      start_tz: row.start_tz,
+      end_tz: row.end_tz,
+    }).toStrictEqual({
+      start_date: "2026-10-27",
+      end_date: "2026-10-28",
+      start_tz: "Europe/London",
+      end_tz: "Asia/Tokyo",
+    });
+  });
+
+  test("an event_overrides row whose four columns are null maps to four nulls, and back to four nulls", () => {
+    const o = toEventOverride(overrideRowNulls);
+    expect(dateZoneKeysOf(o, DATE_ZONE_FIELDS)).toStrictEqual([
+      ...DATE_ZONE_FIELDS,
+    ]);
+    expect([o.startDate, o.endDate, o.startTz, o.endTz]).toStrictEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    const row = fromEventOverride(o);
+    expect([
+      row.start_date,
+      row.end_date,
+      row.start_tz,
+      row.end_tz,
+    ]).toStrictEqual([null, null, null, null]);
+  });
+
+  test("a v1-shaped event_overrides row maps to an EventOverride with no date or zone keys at all", () => {
+    const o = toEventOverride(
+      without(overrideRowFull, EVENT_DATE_ZONE_COLUMNS),
+    );
+    expect(dateZoneKeysOf(o, DATE_ZONE_FIELDS)).toStrictEqual([]);
+    expect(o).toStrictEqual(without(overrideFull, DATE_ZONE_FIELDS));
+  });
+
+  test("fromEventOverride writes an override that has none of the four fields as four null columns", () => {
+    const row = fromEventOverride(without(overrideFull, DATE_ZONE_FIELDS));
+    expect(dateZoneKeysOf(row, EVENT_DATE_ZONE_COLUMNS)).toStrictEqual([
+      ...EVENT_DATE_ZONE_COLUMNS,
+    ]);
+    expect([
+      row.start_date,
+      row.end_date,
+      row.start_tz,
+      row.end_tz,
+    ]).toStrictEqual([null, null, null, null]);
+  });
+
+  test("fromNewEventOverride of a v1-shaped override writes the same body as before, key for key", () => {
+    const body = fromNewEventOverride(without(overrideFull, DATE_ZONE_FIELDS));
+    expect(Object.keys(body)).toStrictEqual([
+      "event_id",
+      "occurrence_date",
+      "cancelled",
+      "title",
+      "kind_id",
+      "starts_at",
+      "ends_at",
+      "all_day",
+      "location",
+      "notes",
+    ]);
+  });
+
+  test("fromNewEventOverride writes each of the four columns it is given, null included, and only those", () => {
+    const base = without(overrideFull, DATE_ZONE_FIELDS);
+    const body = fromNewEventOverride({
+      ...base,
+      startDate: "2026-10-27",
+      endTz: null,
+    });
+    expect(dateZoneKeysOf(body, EVENT_DATE_ZONE_COLUMNS)).toStrictEqual([
+      "start_date",
+      "end_tz",
+    ]);
+    expect(body).toMatchObject({ start_date: "2026-10-27", end_tz: null });
+  });
+
+  test("an event_overrides patch maps the four fields to their columns and drops what it does not name", () => {
+    expect(
+      fromEventOverridePatch({
+        startDate: "2026-11-03",
+        endDate: "2026-11-04",
+        startTz: "Europe/London",
+        endTz: "Asia/Tokyo",
+      }),
+    ).toStrictEqual({
+      start_date: "2026-11-03",
+      end_date: "2026-11-04",
+      start_tz: "Europe/London",
+      end_tz: "Asia/Tokyo",
+    });
+    expect(
+      fromEventOverridePatch({ endDate: null, startTz: undefined }),
+    ).toStrictEqual({ end_date: null });
   });
 });

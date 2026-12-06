@@ -53,6 +53,14 @@ export type Event = {
   /** CAL-024 Block 3: set only on an expanded occurrence of a recurring
    *  series; never stored, never sent. Absent (no key) on a stored row. */
   occurrenceDate?: string;
+  /** CAL-119 Block 2. `YYYY-MM-DD`, all-day rows only; the INCLUSIVE last
+   *  day for `endDate`. Zones are IANA ids. `null` is "none" as the server
+   *  or the cache upgrade stored it; an absent key is a row built by code that
+   *  does not know dates yet - a reader treats it as null. */
+  startDate?: string | null;
+  endDate?: string | null;
+  startTz?: string | null;
+  endTz?: string | null;
 };
 
 export type EventOverride = {
@@ -70,6 +78,14 @@ export type EventOverride = {
   notes: string | null;
   createdAt: string;
   updatedAt: string;
+  /** CAL-119 Block 2. `YYYY-MM-DD`, all-day rows only; the INCLUSIVE last
+   *  day for `endDate`. Zones are IANA ids. `null` is "none" as the server
+   *  or the cache upgrade stored it; an absent key is a row built by code that
+   *  does not know dates yet - a reader treats it as null. */
+  startDate?: string | null;
+  endDate?: string | null;
+  startTz?: string | null;
+  endTz?: string | null;
 };
 
 /** CAL-026 Block 2. A row with `occurrenceDate` null is the event's template;
@@ -111,8 +127,15 @@ export type ReminderPatch = Partial<Pick<NewReminder, "minutesBefore">>;
 
 type Bookkeeping = "id" | "created_at" | "updated_at" | "deleted_at";
 export type KindInsert = Omit<KindRow, Bookkeeping>;
-export type EventInsert = Omit<EventRow, Bookkeeping>;
-export type EventOverrideInsert = Omit<EventOverrideRow, Bookkeeping>;
+// CAL-119 Block 2: the v1 columns required, the four new columns optional.
+type DateZoneCols = "start_date" | "end_date" | "start_tz" | "end_tz";
+export type EventInsert = Omit<EventRow, Bookkeeping | DateZoneCols> &
+  Partial<Pick<EventRow, DateZoneCols>>;
+export type EventOverrideInsert = Omit<
+  EventOverrideRow,
+  Bookkeeping | DateZoneCols
+> &
+  Partial<Pick<EventOverrideRow, DateZoneCols>>;
 export type ReminderInsert = Omit<ReminderRow, Bookkeeping>;
 
 // --- helpers -----------------------------------------------------------------
@@ -137,6 +160,40 @@ function put<R, K extends keyof R>(
   value: R[K] | undefined,
 ): void {
   if (value !== undefined) out[key] = value;
+}
+
+// CAL-119 Block 3: dates and zones are strings on both sides. One rule for
+// every mapper: `undefined` (a v1-shaped row or object) makes no key; `null`
+// and a string are carried as they are.
+type DateZone = Pick<Event, "startDate" | "endDate" | "startTz" | "endTz">;
+type DateZoneColumns = Partial<Pick<EventRow, DateZoneCols>>;
+
+function toDateZone(row: DateZoneColumns): DateZone {
+  const out: DateZone = {};
+  put(out, "startDate", row.start_date);
+  put(out, "endDate", row.end_date);
+  put(out, "startTz", row.start_tz);
+  put(out, "endTz", row.end_tz);
+  return out;
+}
+
+function fromDateZone(value: DateZone): DateZoneColumns {
+  const out: DateZoneColumns = {};
+  put(out, "start_date", value.startDate);
+  put(out, "end_date", value.endDate);
+  put(out, "start_tz", value.startTz);
+  put(out, "end_tz", value.endTz);
+  return out;
+}
+
+/** A full row writes an absent field as `null`. */
+function fromDateZoneFull(value: DateZone): Required<DateZoneColumns> {
+  return {
+    start_date: value.startDate ?? null,
+    end_date: value.endDate ?? null,
+    start_tz: value.startTz ?? null,
+    end_tz: value.endTz ?? null,
+  };
 }
 
 // `recurrence` is a jsonb column, typed `Json`. Validated structurally; a
@@ -222,6 +279,7 @@ export function toEvent(row: EventRow): Event {
     deletedAt: row.deleted_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...toDateZone(row),
   };
 }
 
@@ -241,6 +299,7 @@ export function fromNewEvent(
     recurrence: event.recurrence,
     origin: event.origin,
     capture_job_id: event.captureJobId,
+    ...fromDateZone(event),
   };
   return id === undefined ? row : { id, ...row };
 }
@@ -249,6 +308,7 @@ export function fromEvent(event: Event): EventRow {
   return {
     id: event.id,
     ...fromNewEvent(event),
+    ...fromDateZoneFull(event),
     deleted_at: event.deletedAt,
     created_at: event.createdAt,
     updated_at: event.updatedAt,
@@ -267,6 +327,7 @@ export function fromEventPatch(patch: EventPatch): Partial<EventRow> {
   put(out, "recurrence", patch.recurrence);
   put(out, "origin", patch.origin);
   put(out, "capture_job_id", patch.captureJobId);
+  Object.assign(out, fromDateZone(patch));
   return out;
 }
 
@@ -287,6 +348,7 @@ export function toEventOverride(row: EventOverrideRow): EventOverride {
     notes: row.notes,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...toDateZone(row),
   };
 }
 
@@ -302,6 +364,7 @@ export function fromNewEventOverride(o: NewEventOverride): EventOverrideInsert {
     all_day: o.allDay,
     location: o.location,
     notes: o.notes,
+    ...fromDateZone(o),
   };
 }
 
@@ -309,6 +372,7 @@ export function fromEventOverride(o: EventOverride): EventOverrideRow {
   return {
     id: o.id,
     ...fromNewEventOverride(o),
+    ...fromDateZoneFull(o),
     created_at: o.createdAt,
     updated_at: o.updatedAt,
   };
@@ -328,6 +392,7 @@ export function fromEventOverridePatch(
   put(out, "all_day", patch.allDay);
   put(out, "location", patch.location);
   put(out, "notes", patch.notes);
+  Object.assign(out, fromDateZone(patch));
   return out;
 }
 
