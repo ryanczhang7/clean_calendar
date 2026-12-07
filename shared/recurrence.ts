@@ -164,8 +164,12 @@ function build(
     location: o?.location ?? series.location,
     notes: o?.notes ?? series.notes,
   };
+  // R-6: a start-only override of an all-day series not yet dated (Block 3)
+  // skips rule 1 and is read by its instants under rule 2.
+  const undatedStartOnly =
+    series.allDay && dates === null && o?.endDate == null;
   // Rule 1: an all-day result with override dates is placed by them.
-  if (allDay && typeof o?.startDate === "string") {
+  if (allDay && typeof o?.startDate === "string" && !undatedStartOnly) {
     const startDate = o.startDate;
     // R-4: with no override end, a dated series keeps its generated last date.
     let last = dates?.[1] ?? startDate;
