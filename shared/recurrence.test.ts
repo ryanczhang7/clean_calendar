@@ -1151,3 +1151,99 @@ describe("CAL-120: overrides (Block 4)", () => {
     ]);
   });
 });
+
+/** F6's series: three-day weekly all-day, dated 30 October to 1 November
+ *  2026, saved in New York (its instants are New York midnights). */
+const threeDayWeekly = (): Series =>
+  series({
+    title: "T",
+    allDay: true,
+    startsAt: at("2026-10-30T04:00:00.000Z"),
+    endsAt: at("2026-11-02T05:00:00.000Z"),
+    startDate: "2026-10-30",
+    endDate: "2026-11-01",
+    startTz: "America/New_York",
+    recurrence: weekly(null, "America/New_York"),
+  });
+
+/** The 6 November occurrence of threeDayWeekly, as expand gives it with no
+ *  override (F6's second row): 6 to 8 November. */
+const NOV_6 = {
+  seriesId: "s1",
+  occurrenceDate: "2026-11-06",
+  title: "T",
+  kindId: "k1",
+  startsAt: "2026-11-06T00:00:00.000Z",
+  endsAt: "2026-11-09T00:00:00.000Z",
+  allDay: true,
+  location: null,
+  notes: null,
+  startDate: "2026-11-06",
+  endDate: "2026-11-08",
+};
+const NOV_6_RANGE = () =>
+  range("2026-11-06T00:00:00.000Z", "2026-11-13T00:00:00.000Z");
+
+/** A start-only override of the 6 November occurrence, as the server trigger
+ *  (and the outbox, Block 10) leaves it: startsAt at Chicago's local midnight
+ *  of `date` (CST, UTC-6, after 1 November), startDate `date`, no end. */
+const startOnly = (date: string) =>
+  override("2026-11-06", {
+    startsAt: at(`${date}T06:00:00.000Z`),
+    endsAt: null,
+    startDate: date,
+    endDate: null,
+  });
+
+describe("CAL-120 R-4: a start-only override of a dated multi-day occurrence keeps its generated last date (Block 4 rule 1, amended)", () => {
+  it("the 6 November occurrence of the three-day series dated 30 October to 1 November, moved to start 7 November (startsAt Chicago midnight, endsAt null, startDate 2026-11-07, endDate null), is 7 to 8 November, not 7 November alone", () => {
+    const got = expand(
+      threeDayWeekly(),
+      [startOnly("2026-11-07")],
+      NOV_6_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        ...NOV_6,
+        startsAt: "2026-11-07T00:00:00.000Z",
+        endsAt: "2026-11-09T00:00:00.000Z",
+        startDate: "2026-11-07",
+        endDate: "2026-11-08",
+      },
+    ]);
+  });
+
+  it("moved earlier, to start 5 November with endDate null, the same occurrence is 5 to 8 November: the end stays the generated last date, it does not travel with the start", () => {
+    const got = expand(
+      threeDayWeekly(),
+      [startOnly("2026-11-05")],
+      NOV_6_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        ...NOV_6,
+        startsAt: "2026-11-05T00:00:00.000Z",
+        endsAt: "2026-11-09T00:00:00.000Z",
+        startDate: "2026-11-05",
+        endDate: "2026-11-08",
+      },
+    ]);
+  });
+
+  it("moved past its generated last date, to start 10 November with endDate null, it is 10 November alone: the end is never before the start", () => {
+    const got = expand(
+      threeDayWeekly(),
+      [startOnly("2026-11-10")],
+      NOV_6_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        ...NOV_6,
+        startsAt: "2026-11-10T00:00:00.000Z",
+        endsAt: "2026-11-11T00:00:00.000Z",
+        startDate: "2026-11-10",
+        endDate: "2026-11-10",
+      },
+    ]);
+  });
+});

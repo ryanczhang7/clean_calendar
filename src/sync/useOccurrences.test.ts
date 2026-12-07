@@ -1084,3 +1084,64 @@ describe("CAL-120 R-3: a timed series' occurrence made all-day with dates is pla
     });
   });
 });
+
+// --- CAL-120 R-5 (return to RED from GATES, diff review round 2) -----------
+
+describe("CAL-120 R-5: a start-only override of a dated occurrence ends at the device's midnight after its generated last date", () => {
+  it("F6's three-day series (30 Oct to 1 Nov, saved in New York) on a Tokyo device, its 6 Nov occurrence overridden start-only (startsAt Chicago midnight 7 Nov, cached without dates): on the cells of 7 and 8 Nov only, ending at Tokyo's local midnight of 9 Nov", () => {
+    inZone(TOKYO, () => {
+      const series = allDaySeries("weekly", "2026-10-30", "2026-11-01", {
+        startsAt: "2026-10-30T04:00:00.000Z",
+        endsAt: "2026-11-02T05:00:00.000Z",
+        tz: NEW_YORK,
+      });
+      // Local midnight 7 Nov in Chicago (CST, UTC-6): 15:00 on 7 Nov in
+      // Tokyo. Cached before any pull brings the trigger's dates: none.
+      const startsAt = new Date("2026-11-07T06:00:00.000Z");
+      const moved = override(1, "2026-11-06", {
+        eventId: series.id,
+        startsAt,
+        endsAt: null,
+        startDate: null,
+        endDate: null,
+      });
+      // Control: expand's own end for that occurrence is the UTC-midnight
+      // placeholder of 9 Nov, 09:00 on 9 Nov in Tokyo - by it the chip also
+      // covers 9 Nov.
+      const byPlaceholder = placement(
+        [
+          {
+            ...series,
+            startsAt,
+            endsAt: new Date("2026-11-09T00:00:00.000Z"),
+            occurrenceDate: "2026-11-06",
+          },
+        ],
+        2026,
+        11,
+      );
+      expect(cellsOf(byPlaceholder, "2026-11-06")).toStrictEqual([
+        "2026-11-07",
+        "2026-11-08",
+        "2026-11-09",
+      ]);
+
+      const events = occurrencesIn([series], [moved], novStart(), novEnd());
+      const cells = placement(events, 2026, 11);
+      expect(cellsOf(cells, "2026-11-06")).toStrictEqual([
+        "2026-11-07",
+        "2026-11-08",
+      ]);
+      const e = events.find((x) => x.occurrenceDate === "2026-11-06");
+      expect(e?.startsAt.getTime()).toBe(startsAt.getTime());
+      expect(e?.endsAt.getTime()).toBe(new Date(2026, 10, 9).getTime());
+      expect([e?.startDate, e?.endDate]).toStrictEqual([null, null]);
+      // The other occurrences are untouched: three cells each.
+      expect(cellsOf(cells, "2026-11-13")).toStrictEqual([
+        "2026-11-13",
+        "2026-11-14",
+        "2026-11-15",
+      ]);
+    });
+  });
+});

@@ -1671,6 +1671,61 @@
           "endDate": "2026-11-22"
         }
       ]
+    },
+    {
+      "name": "CAL-120 AC-4 (R-4): the 6 November occurrence of the three-day weekly series dated 30 October to 1 November, moved by a start-only override dated 7 November (endDate null), is 7 to 8 November: it keeps its generated last date, not one day",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "location": null,
+        "notes": null,
+        "startsAt": "2026-10-30T04:00:00.000Z",
+        "endsAt": "2026-11-02T05:00:00.000Z",
+        "allDay": true,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "tz": "America/New_York"
+        },
+        "startDate": "2026-10-30",
+        "endDate": "2026-11-01",
+        "startTz": "America/New_York"
+      },
+      "overrides": [
+        {
+          "occurrenceDate": "2026-11-06",
+          "cancelled": false,
+          "title": null,
+          "kindId": null,
+          "startsAt": "2026-11-07T06:00:00.000Z",
+          "endsAt": null,
+          "allDay": null,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-11-07",
+          "endDate": null
+        }
+      ],
+      "range": {
+        "start": "2026-11-06T00:00:00.000Z",
+        "end": "2026-11-13T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-06",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-07T00:00:00.000Z",
+          "endsAt": "2026-11-09T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-11-07",
+          "endDate": "2026-11-08"
+        }
+      ]
     }
   ]
 }
