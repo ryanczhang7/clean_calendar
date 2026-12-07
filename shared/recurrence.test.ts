@@ -1247,3 +1247,51 @@ describe("CAL-120 R-4: a start-only override of a dated multi-day occurrence kee
     ]);
   });
 });
+
+/** threeDayWeekly as a cached row before a pull: no startDate/endDate keys
+ *  (enqueueInsert writes none), so it takes Block 3 on New York's clock. */
+const undatedThreeDayWeekly = (): Series => {
+  const { startDate: _s, endDate: _e, ...rest } = threeDayWeekly();
+  return rest;
+};
+
+/** Its 6 November occurrence read by its instants (Block 3, whole-day
+ *  reading): New York midnight 6 November (EST, 05:00Z) to New York midnight
+ *  9 November (05:00Z), the row's 30 Oct 00:00 to 2 Nov 00:00 on that clock.
+ *  No date keys. Measured on expand with no override, 2026-12-07 (R-6):
+ *  rule 2 keeps this generated end when an override sets only startsAt. */
+const NOV_6_UNDATED = {
+  seriesId: "s1",
+  occurrenceDate: "2026-11-06",
+  title: "T",
+  kindId: "k1",
+  startsAt: "2026-11-06T05:00:00.000Z",
+  endsAt: "2026-11-09T05:00:00.000Z",
+  allDay: true,
+  location: null,
+  notes: null,
+};
+
+describe("CAL-120 R-6: a start-only override of a not-yet-dated all-day series is read by its instants (Block 4 rule 1, amended)", () => {
+  it("the 6 November occurrence of the three-day series cached without dates, moved to start 7 November (startsAt Chicago midnight, endsAt null, startDate 2026-11-07, endDate null), keeps its generated end (9 November 05:00Z) and has no date keys, not 7 November alone", () => {
+    const got = expand(
+      undatedThreeDayWeekly(),
+      [startOnly("2026-11-07")],
+      NOV_6_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([
+      { ...NOV_6_UNDATED, startsAt: "2026-11-07T06:00:00.000Z" },
+    ]);
+  });
+
+  it("the same, with the series' date keys present as null rather than absent (null and absent mean none, Block 1): read by its instants, no date keys", () => {
+    const got = expand(
+      { ...threeDayWeekly(), startDate: null, endDate: null },
+      [startOnly("2026-11-07")],
+      NOV_6_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([
+      { ...NOV_6_UNDATED, startsAt: "2026-11-07T06:00:00.000Z" },
+    ]);
+  });
+});
