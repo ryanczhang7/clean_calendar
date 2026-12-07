@@ -1294,4 +1294,28 @@ describe("CAL-120 R-6: a start-only override of a not-yet-dated all-day series i
       { ...NOV_6_UNDATED, startsAt: "2026-11-07T06:00:00.000Z" },
     ]);
   });
+
+  it("R-7: the same not-yet-dated series, its 6 November occurrence given both override dates (startDate 2026-11-07, endDate 2026-11-09, instants at Chicago midnight), is placed by those dates under rule 1: 7 to 9 November at UTC midnights with both date keys, not read by its instants", () => {
+    const got = expand(
+      undatedThreeDayWeekly(),
+      [
+        override("2026-11-06", {
+          startsAt: at("2026-11-07T06:00:00.000Z"),
+          endsAt: at("2026-11-10T06:00:00.000Z"),
+          startDate: "2026-11-07",
+          endDate: "2026-11-09",
+        }),
+      ],
+      NOV_6_RANGE(),
+    );
+    expect(serialise(got)).toStrictEqual([
+      {
+        ...NOV_6_UNDATED,
+        startsAt: "2026-11-07T00:00:00.000Z",
+        endsAt: "2026-11-10T00:00:00.000Z",
+        startDate: "2026-11-07",
+        endDate: "2026-11-09",
+      },
+    ]);
+  });
 });
