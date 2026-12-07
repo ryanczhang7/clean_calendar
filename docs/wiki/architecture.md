@@ -310,6 +310,11 @@ that is not a name in the database's `pg_timezone_names`. The backfill leaves
 `updated_at` alone, so an edit waiting in a phone's outbox is not turned into
 a conflict. This is the one place the server derives a date from an
 instant, and it exists only for v1 writers (CAL-117).
+One v2 writer relies on it too, by an owner decision of 2026-12-07 (CAL-121,
+question 3): an edit to an all-day series or to one of its occurrences writes
+instants only, and the outbox and this trigger derive its dates. That is
+right for device offsets from UTC-10:59 to UTC+13:00 and is not judged
+beyond them; no story makes those edits name their dates yet.
 
 ### Time zones (EPIC-10)
 
