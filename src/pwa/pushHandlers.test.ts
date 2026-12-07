@@ -274,3 +274,313 @@ describe("openReminder focuses an open window or opens a new one", () => {
     expect(fake.timeline).toEqual([`openWindow ${URL_}`, "openWindow settled"]);
   });
 });
+
+// ================================================================ CAL-125
+//
+// CAL-125 Contract Block 6 (AC-5, AC-6): the device reads the payload's
+// `startTz` and `startDate`. Every body string and URL below is read out of
+// Block 6's table, never derived (oracle partition: AC-5 settled, AC-6
+// mechanical). Two rows were added beside the table for a device EAST of UTC,
+// because CI runs in UTC where many wrong readings coincide; their strings
+// follow the table's wording and were measured with Node's Intl (24.19.0).
+//
+// ReminderPayload gains two OPTIONAL keys in GREEN. Until then a fresh literal
+// carrying them would be an excess-property error, so the fixtures are typed
+// as V2 - the payload with both keys optional - which is assignable to
+// ReminderPayload before and after.
+
+type V2 = ReminderPayload & { startTz?: string; startDate?: string };
+
+const LA = "America/Los_Angeles";
+const TOKYO = "Asia/Tokyo";
+
+/** The design's own example: 10:05Z is 03:05 in Los Angeles, 19:05 in Tokyo. */
+const TIMED: V2 = {
+  eventId: "evt-1",
+  title: "Flight",
+  startsAt: "2026-10-13T10:05:00Z",
+  allDay: false,
+  location: null,
+};
+
+// Restored to the zone NAME in force before, never by deleting TZ, as
+// src/domain/eventForm.test.ts's inZone does.
+async function inZone<T>(tz: string, fn: () => Promise<T>): Promise<T> {
+  const before =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  process.env.TZ = tz;
+  try {
+    return await fn();
+  } finally {
+    process.env.TZ = before;
+  }
+}
+
+describe("parseReminderPayload keeps a usable startTz and startDate and drops anything else, never rejecting (CAL-125 AC-5, AC-6, Block 6)", () => {
+  // MECHANICAL: key presence and absence. toStrictEqual, so a key kept as
+  // `undefined` is a failure too ("no startTz or startDate key unless it was
+  // kept"). Every case carries one GOOD key beside the bad one, so a parser
+  // that keeps nothing (v1) fails each case, not only the keep cases.
+  const V1 = { ...PAYLOAD };
+
+  test("a v2 payload with a startTz and a startDate keeps both", () => {
+    expect(
+      parseReminderPayload({
+        ...V1,
+        startTz: TOKYO,
+        startDate: "2026-12-10",
+      }),
+    ).toStrictEqual({ ...V1, startTz: TOKYO, startDate: "2026-12-10" });
+  });
+
+  test("a startTz alone is kept, and the result has no startDate key", () => {
+    const parsed = parseReminderPayload({ ...V1, startTz: TOKYO });
+    expect(parsed).toStrictEqual({ ...V1, startTz: TOKYO });
+    expect(parsed !== null && "startDate" in parsed).toBe(false);
+  });
+
+  test("the zone is kept verbatim, even one this device does not know (reminderBody judges it, not the parser)", () => {
+    expect(
+      parseReminderPayload({ ...V1, startTz: "Mars/Olympus" }),
+    ).toStrictEqual({ ...V1, startTz: "Mars/Olympus" });
+  });
+
+  test.each<[string, unknown]>([
+    ["null", null],
+    ["a number", 20261210],
+    ["an empty string", ""],
+    ['"10 Dec"', "10 Dec"],
+    ["a date with a time", "2026-12-10T00:00:00Z"],
+    ["a one-digit month", "2026-1-10"],
+  ])(
+    "a startDate that is %s is dropped; the startTz beside it is kept and the payload still shows",
+    (_label, startDate) => {
+      const parsed = parseReminderPayload({ ...V1, startTz: TOKYO, startDate });
+      expect(parsed).toStrictEqual({ ...V1, startTz: TOKYO });
+      expect(parsed !== null && "startDate" in parsed).toBe(false);
+    },
+  );
+
+  test.each<[string, unknown]>([
+    ["null", null],
+    ["a number", 9],
+    ["an empty string", ""],
+    ["an object", { id: TOKYO }],
+  ])(
+    "a startTz that is %s is dropped; the startDate beside it is kept and the payload still shows",
+    (_label, startTz) => {
+      const parsed = parseReminderPayload({
+        ...V1,
+        startTz,
+        startDate: "2026-12-10",
+      });
+      expect(parsed).toStrictEqual({ ...V1, startDate: "2026-12-10" });
+      expect(parsed !== null && "startTz" in parsed).toBe(false);
+    },
+  );
+
+  test("both keys unusable: the payload is the five v1 fields, not rejected (PASSES ON ARRIVAL - see the handoff's probe)", () => {
+    const parsed = parseReminderPayload({ ...V1, startTz: 5, startDate: "" });
+    expect(parsed).toStrictEqual(V1);
+  });
+});
+
+describe("reminderBody restates a foreign zone's time with its city (CAL-125 AC-5, Block 6's table)", () => {
+  // SETTLED: the strings are Block 6's table, row for row. Rows marked
+  // "v1 reading" are bodies v1 also gives, so they cannot tell the readings
+  // apart on their own: they are the controls that pin WHEN the restatement
+  // must NOT appear.
+  test.each<[string, V2, string, string]>([
+    [
+      "Tokyo event, Los Angeles device (the design's own example)",
+      { ...TIMED, startTz: TOKYO },
+      LA,
+      "03:05 (19:05 Tokyo time)",
+    ],
+    [
+      "the same, with a location after the restatement",
+      { ...TIMED, startTz: TOKYO, location: "Ginza" },
+      LA,
+      "03:05 (19:05 Tokyo time) · Ginza",
+    ],
+    [
+      "New York event, Los Angeles device: the city has a space",
+      {
+        ...TIMED,
+        startsAt: "2026-10-13T14:05:00Z",
+        startTz: "America/New_York",
+      },
+      LA,
+      "07:05 (10:05 New York time)",
+    ],
+    [
+      "New York event, Tokyo device (EAST of UTC; beside the table)",
+      {
+        ...TIMED,
+        startsAt: "2026-10-13T14:05:00Z",
+        startTz: "America/New_York",
+      },
+      TOKYO,
+      "23:05 (10:05 New York time)",
+    ],
+    [
+      "Los Angeles event, Tokyo device (EAST of UTC; beside the table)",
+      { ...TIMED, startTz: LA },
+      TOKYO,
+      "19:05 (03:05 Los Angeles time)",
+    ],
+  ])("%s", (_label, p, device, body) => {
+    expect(reminderBody(p, device)).toBe(body);
+  });
+
+  test("a three-segment id is labelled by its LAST segment, underscores as spaces", () => {
+    // Block 6 pins only the end of this body; the rest is the rows above.
+    const p: V2 = { ...TIMED, startTz: "America/Argentina/Buenos_Aires" };
+    const body = reminderBody(p, LA);
+    expect(body, `the body was "${body}"`).toMatch(/ Buenos Aires time\)$/);
+  });
+
+  test.each<[string, V2, string, string]>([
+    [
+      "Lisbon event, London device: two ids, one clock - offsets are compared, never ids (v1 reading)",
+      { ...TIMED, startsAt: "2026-12-10T10:05:00Z", startTz: "Europe/Lisbon" },
+      "Europe/London",
+      "10:05",
+    ],
+    [
+      "event and device in the same zone, with a location (v1 reading)",
+      { ...TIMED, startTz: LA, location: "Ginza" },
+      LA,
+      "03:05 · Ginza",
+    ],
+    [
+      "Tokyo event, Tokyo device: east of UTC, not foreign (v1 reading)",
+      { ...TIMED, startTz: TOKYO },
+      TOKYO,
+      "19:05",
+    ],
+    [
+      "a zone this device does not know is no zone (v1 reading)",
+      { ...TIMED, startTz: "Mars/Olympus" },
+      LA,
+      "03:05",
+    ],
+    ["a v1 payload with no startTz (v1 reading)", { ...TIMED }, LA, "03:05"],
+    [
+      "an all-day payload is 'All day' whatever the zones (v1 reading)",
+      { ...TIMED, allDay: true, startTz: TOKYO, startDate: "2026-10-13" },
+      LA,
+      "All day",
+    ],
+  ])("not foreign: %s", (_label, p, device, body) => {
+    expect(reminderBody(p, device)).toBe(body);
+  });
+});
+
+describe("reminderUrl opens an all-day payload on its startDate, on a device in any zone (CAL-125 AC-6, Block 6)", () => {
+  // MECHANICAL: the URL, exactly. The v1 reading (startsAt's day in the
+  // device's zone) opens /day/2026-12-09 in Los Angeles and Pago Pago - those
+  // two rows discriminate. Tokyo and Kiritimati are east of UTC, where the v1
+  // reading of THIS payload also gives 2026-12-10: they cannot tell the two
+  // readings apart, and are here so that no zone is assumed.
+  const ALL_DAY: V2 = {
+    eventId: "evt-1",
+    title: "Holiday",
+    startsAt: "2026-12-10T00:00:00.000Z",
+    allDay: true,
+    location: null,
+    startDate: "2026-12-10",
+  };
+
+  test.each([LA, TOKYO, "Pacific/Kiritimati", "Pacific/Pago_Pago"])(
+    "on a device in %s it opens /day/2026-12-10?event=evt-1",
+    (device) => {
+      expect(reminderUrl(ALL_DAY, device)).toBe("/day/2026-12-10?event=evt-1");
+    },
+  );
+
+  test("neither startsAt nor any zone is read for the day: a startsAt two days later still opens startDate, east of UTC too", () => {
+    const p: V2 = { ...ALL_DAY, startsAt: "2026-12-12T00:00:00.000Z" };
+    expect(reminderUrl(p, TOKYO)).toBe("/day/2026-12-10?event=evt-1");
+    expect(reminderUrl(p, LA)).toBe("/day/2026-12-10?event=evt-1");
+  });
+
+  test("the eventId is still URL-encoded on the startDate path", () => {
+    expect(reminderUrl({ ...ALL_DAY, eventId: "a b&c/d?e" }, LA)).toBe(
+      "/day/2026-12-10?event=a%20b%26c%2Fd%3Fe",
+    );
+  });
+
+  test.each<[string, V2, string]>([
+    [
+      "an all-day payload without a startDate (v1 reading)",
+      { ...ALL_DAY, startDate: undefined },
+      "/day/2026-12-09?event=evt-1",
+    ],
+    [
+      "a TIMED payload that carries a startDate: the device's day of startsAt (v1 reading)",
+      { ...ALL_DAY, allDay: false },
+      "/day/2026-12-09?event=evt-1",
+    ],
+  ])("as v1 in Los Angeles: %s", (_label, p, url) => {
+    const { startDate, ...rest } = p;
+    const payload: V2 = startDate === undefined ? rest : p;
+    expect(reminderUrl(payload, LA)).toBe(url);
+  });
+});
+
+describe("showReminder uses the event's zone and date with the device's own zone (CAL-125 AC-5, AC-6)", () => {
+  // The process zone IS the device zone here: showReminder passes no zone.
+  // One device west of UTC and one east, each checked first.
+  const TOKYO_PUSH = {
+    eventId: "evt-1",
+    title: "Flight",
+    startsAt: "2026-10-13T10:05:00Z",
+    allDay: false,
+    location: null,
+    startTz: TOKYO,
+  };
+  const ALL_DAY_PUSH = {
+    eventId: "evt-2",
+    title: "Holiday",
+    startsAt: "2026-12-10T00:00:00.000Z",
+    allDay: true,
+    location: null,
+    startTz: TOKYO,
+    startDate: "2026-12-10",
+  };
+
+  test.each<[string, string, string]>([
+    [LA, "03:05 (19:05 Tokyo time)", "/day/2026-10-13?event=evt-1"],
+    [TOKYO, "19:05", "/day/2026-10-13?event=evt-1"],
+  ])("a timed Tokyo push on a device in %s", async (device, body, url) => {
+    const { target, showNotification } = fakeTarget();
+    const seen = await inZone(device, async () => {
+      await showReminder(target, { ...TOKYO_PUSH });
+      return Intl.DateTimeFormat().resolvedOptions().timeZone;
+    });
+    expect(seen).toBe(device);
+    expect(showNotification).toHaveBeenCalledWith("Flight", {
+      body,
+      data: { url },
+      tag: "evt-1",
+    });
+  });
+
+  test.each([LA, TOKYO])(
+    "an all-day push for 10 December on a device in %s opens 10 December",
+    async (device) => {
+      const { target, showNotification } = fakeTarget();
+      const seen = await inZone(device, async () => {
+        await showReminder(target, { ...ALL_DAY_PUSH });
+        return Intl.DateTimeFormat().resolvedOptions().timeZone;
+      });
+      expect(seen).toBe(device);
+      expect(showNotification).toHaveBeenCalledWith("Holiday", {
+        body: "All day",
+        data: { url: "/day/2026-12-10?event=evt-2" },
+        tag: "evt-2",
+      });
+    },
+  );
+});

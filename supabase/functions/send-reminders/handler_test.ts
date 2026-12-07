@@ -1,16 +1,19 @@
 import { assert, assertEquals } from "@std/assert";
 import { expand, type Occurrence } from "../../../shared/recurrence.ts";
 import {
+  allDayFireAt,
   dueOccurrences,
   dueReminders,
   fireAt,
   handleSendReminders,
   isDue,
   isServiceRole,
+  occurrenceFireAt,
   payloadFor,
   payloadForOccurrence,
   type PushOutcome,
   type PushPayload,
+  reminderFireAt,
   type ReminderRow,
   type SendDeps,
   SERIES_QUERY,
@@ -47,13 +50,13 @@ const NOW = new Date("2026-11-03T09:00:00.000Z");
 const MIN = 60_000;
 
 const CANDIDATES = `GET ${SUPABASE_URL}/rest/v1/reminders` +
-  "?select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location)" +
+  "?select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location,start_date,start_tz)" +
   "&deleted_at=is.null&occurrence_date=is.null&event.deleted_at=is.null&event.recurrence=is.null";
 /** CAL-029 Block 4 step 1: the series read, verbatim. */
 const SERIES_QUERY_TEXT =
-  "select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence," +
+  "select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence,start_date,end_date,start_tz," +
   "reminders(id,minutes_before,sent_at,occurrence_date,deleted_at)," +
-  "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes)" +
+  "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes,start_date,end_date,start_tz)" +
   "&deleted_at=is.null&recurrence=not.is.null";
 const SERIES = `GET ${SUPABASE_URL}/rest/v1/events?${SERIES_QUERY_TEXT}`;
 /** CAL-029 Block 4 step 2: the materialisation POST. */
@@ -643,7 +646,7 @@ Deno.test("AC-2: the candidates are one read whose query filters out soft-delete
   assertEquals(
     call.url,
     `${SUPABASE_URL}/rest/v1/reminders` +
-      "?select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location)" +
+      "?select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location,start_date,start_tz)" +
       "&deleted_at=is.null&occurrence_date=is.null&event.deleted_at=is.null&event.recurrence=is.null",
   );
 });
@@ -741,6 +744,7 @@ Deno.test("AC-3: payloadFor is the five fields, startsAt as stored, an empty loc
     startsAt: "2026-11-03T09:15:00+00:00",
     allDay: false,
     location: "12 High Street",
+    startTz: null,
   });
   assertEquals(
     payloadFor({ ...base, event: { ...base.event, location: "" } }),
@@ -750,6 +754,7 @@ Deno.test("AC-3: payloadFor is the five fields, startsAt as stored, an empty loc
       startsAt: "2026-11-03T09:15:00+00:00",
       allDay: false,
       location: null,
+      startTz: null,
     },
   );
   assertEquals(
@@ -785,6 +790,7 @@ Deno.test("AC-3: one due reminder, two subscriptions - two pushes in order with 
     startsAt: "2026-11-03T09:10:00+00:00",
     allDay: false,
     location: null,
+    startTz: null,
   };
   assertEquals(w.pushes, [
     { sub: subs[0]!, payload: expected },
@@ -1394,9 +1400,9 @@ Deno.test("CAL-029 AC-5: the series read is one GET whose query drops soft-delet
   assertEquals(
     call.url,
     `${SUPABASE_URL}/rest/v1/events` +
-      "?select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence," +
+      "?select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence,start_date,end_date,start_tz," +
       "reminders(id,minutes_before,sent_at,occurrence_date,deleted_at)," +
-      "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes)" +
+      "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes,start_date,end_date,start_tz)" +
       "&deleted_at=is.null&recurrence=not.is.null",
   );
   assertEquals(
@@ -1600,6 +1606,7 @@ Deno.test("CAL-029 AC-3: payloadForOccurrence is the series id and the occurrenc
     startsAt: "2026-11-03T10:00:00.000Z",
     allDay: false,
     location: "Pool",
+    startTz: null,
   });
   assertEquals(
     payloadForOccurrence(candidate("m-1", 30, null, { ...o, location: "" }))
@@ -1636,6 +1643,7 @@ Deno.test("CAL-029 AC-3: a due materialised row pushes the occurrence's start an
     startsAt: "2026-11-03T09:10:00.000Z",
     allDay: false,
     location: "Leisure centre",
+    startTz: "UTC",
   };
   assertEquals(w.pushes, [
     { sub: subs[0]!, payload: expected },
@@ -1768,6 +1776,7 @@ Deno.test("CAL-029 AC-2: an occurrence moved to 10:00 fires at 09:30, not at the
     startsAt: "2026-11-02T10:00:00.000Z",
     allDay: false,
     location: null,
+    startTz: "UTC",
   }]);
   assertEquals(patches(late), [patchKey("m-mon")]);
 });
@@ -1897,4 +1906,682 @@ Deno.test("CAL-029 AC-5: a soft-deleted template fires nothing and materialises 
     { event_id: "s-due", occurrence_date: "2026-11-04", minutes_before: 30 },
   ]);
   assertEquals(w2.pushes.map((p) => p.payload.eventId), ["s-due"]);
+});
+
+// ================================================================ CAL-125
+//
+// CAL-125 Contract Blocks 0, 1, 4 and 5: an all-day reminder with a start date
+// and a usable zone is DATED - it fires, and its payload links, by that date
+// on that zone's wall clock; every other reminder is v1's, by its instant.
+//
+// SETTLED (AC-1, AC-2): every instant is read out of Block 1's tables, never
+// derived. Each has its v1 reading beside it, in the assertion message; where
+// the two readings coincide the test says so, because that row cannot fail on
+// the v1 reading. MECHANICAL (AC-3, AC-4): key presence and absence, `null`
+// against absent, exactly.
+
+const TOKYO = "Asia/Tokyo";
+const CHICAGO = "America/Chicago";
+
+/** A non-repeating all-day reminder row carrying the new columns. */
+function allDayRow(
+  id: string,
+  startsAt: string,
+  startDate: string | null,
+  startTz: string | null,
+  minutesBefore = -540,
+  sentAt: string | null = null,
+): ReminderRow {
+  return row(id, startsAt, minutesBefore, sentAt, {
+    all_day: true,
+    start_date: startDate,
+    start_tz: startTz,
+  });
+}
+
+/** One run of the handler with `rows` as the candidates read, at `now`. */
+async function runAt(rows: ReminderRow[], now: string) {
+  const w = world({ reminders: rows, now: new Date(now) });
+  const { status, body } = await run(w);
+  assertEquals(status, 200, `the run at ${now} did not answer 200`);
+  return { w, body };
+}
+
+/** `instant` as a calendar date on the wall clock of `zone`. */
+function dateIn(instant: string, zone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(instant));
+}
+
+// ---------------------------------------------------------------- Block 1: allDayFireAt
+
+Deno.test("CAL-125 Block 1: allDayFireAt counts minutes_before back from 00:00 on start_date, on the WALL CLOCK of the zone (Block 1's measured table)", () => {
+  // [startDate, zone, minutesBefore, fires at, the v1 reading of a CAL-121
+  // row (starts_at UTC midnight) or "" where the table gives none]
+  const table: [string, string, number, string, string][] = [
+    [
+      "2026-12-10",
+      TOKYO,
+      -540,
+      "2026-12-10T00:00:00.000Z",
+      "2026-12-10T09:00:00.000Z",
+    ],
+    [
+      "2026-12-10",
+      CHICAGO,
+      -540,
+      "2026-12-10T15:00:00.000Z",
+      "2026-12-10T09:00:00.000Z (03:00 in Chicago)",
+    ],
+    [
+      "2026-12-10",
+      CHICAGO,
+      1440,
+      "2026-12-09T06:00:00.000Z",
+      "2026-12-09T00:00:00.000Z",
+    ],
+    ["2027-03-13", CHICAGO, -540, "2027-03-13T15:00:00.000Z", ""],
+    ["2027-03-14", CHICAGO, -540, "2027-03-14T14:00:00.000Z", ""],
+    ["2027-03-15", CHICAGO, -540, "2027-03-15T14:00:00.000Z", ""],
+    ["2026-11-01", CHICAGO, -540, "2026-11-01T15:00:00.000Z", ""],
+    ["2027-03-14", CHICAGO, -150, "2027-03-14T08:30:00.000Z", ""],
+  ];
+  const wrong: string[] = [];
+  for (const [date, zone, before, expected, v1] of table) {
+    const got = allDayFireAt(date, zone, before).toISOString();
+    if (got !== expected) {
+      wrong.push(
+        `${date} ${zone} ${before}: ${got}, expected ${expected}` +
+          (v1 === "" ? "" : ` (the v1 reading is ${v1})`),
+      );
+    }
+  }
+  assertEquals(wrong, [], wrong.join("\n"));
+});
+
+Deno.test("CAL-125 Block 1: 'At time' on an all-day event is 09:00 on the clock on both clock-change days, not nine elapsed hours after midnight", () => {
+  // v1 fired nine elapsed hours after local midnight: 10:00 CDT (15:00Z) on
+  // 14 March 2027 and 08:00 CST (14:00Z) on 1 November 2026.
+  assertEquals(
+    allDayFireAt("2027-03-14", CHICAGO, -540).toISOString(),
+    "2027-03-14T14:00:00.000Z",
+    "spring forward: 09:00 CDT, not v1's 15:00Z (10:00 CDT)",
+  );
+  assertEquals(
+    allDayFireAt("2026-11-01", CHICAGO, -540).toISOString(),
+    "2026-11-01T15:00:00.000Z",
+    "fall back: 09:00 CST, not v1's 14:00Z (08:00 CST)",
+  );
+});
+
+// ---------------------------------------------------------------- AC-1: reminderFireAt
+
+/** AC-1's rows: all day, start_date 2026-12-10, start_tz Tokyo, -540. */
+const AC1_A = allDayRow(
+  "ac1-a",
+  "2026-12-10T00:00:00+00:00",
+  "2026-12-10",
+  TOKYO,
+);
+const AC1_B = allDayRow(
+  "ac1-b",
+  "2026-12-09T15:00:00+00:00",
+  "2026-12-10",
+  TOKYO,
+);
+const AC1_C = allDayRow(
+  "ac1-c",
+  "2026-12-10T06:00:00+00:00",
+  "2026-12-10",
+  TOKYO,
+);
+
+Deno.test("CAL-125 AC-1: rows A (CAL-121 shape) and C (v1 saved in Chicago, zone since set to Tokyo) fire at 2026-12-10T00:00:00.000Z", () => {
+  assertEquals(
+    reminderFireAt(AC1_A).toISOString(),
+    "2026-12-10T00:00:00.000Z",
+    "row A: the v1 reading fires at 09:00Z",
+  );
+  assertEquals(
+    reminderFireAt(AC1_C).toISOString(),
+    "2026-12-10T00:00:00.000Z",
+    "row C: the v1 reading fires at 15:00Z",
+  );
+});
+
+Deno.test("CAL-125 AC-1: row B (v1 saved in Tokyo) fires at 2026-12-10T00:00:00.000Z - this row CANNOT fail on the v1 reading", () => {
+  // Row B CANNOT fail on the v1 reading: Tokyo's midnight plus 540 minutes is
+  // the same 00:00Z. It is here so that both stored shapes are pinned.
+  assertEquals(
+    reminderFireAt(AC1_B).toISOString(),
+    "2026-12-10T00:00:00.000Z",
+    "row B (the v1 reading coincides)",
+  );
+});
+
+Deno.test("CAL-125 AC-1: dueReminders decides with reminderFireAt - at 00:00Z rows A, B and C are due; at 09:00Z (v1's moment for A) and 15:00Z (v1's for C) none is", () => {
+  const rows = [AC1_A, AC1_B, AC1_C];
+  assertEquals(
+    dueReminders(rows, new Date("2026-12-10T00:00:00.000Z")).map((r) => r.id),
+    ["ac1-a", "ac1-b", "ac1-c"],
+  );
+  assertEquals(
+    dueReminders(rows, new Date("2026-12-10T09:00:00.000Z")).map((r) => r.id),
+    [],
+    "v1 fires row A here",
+  );
+  assertEquals(
+    dueReminders(rows, new Date("2026-12-10T15:00:00.000Z")).map((r) => r.id),
+    [],
+    "v1 fires row C here",
+  );
+});
+
+// ---------------------------------------------------------------- AC-1: the runs
+
+/** What row A pushes: midnight of 10 December IN `zone` (PO decision 2). */
+function datedPayload(
+  r: ReminderRow,
+  startsAt: string,
+  startTz: string,
+  startDate: string,
+): PushPayload {
+  return {
+    eventId: r.event.id,
+    title: r.event.title,
+    startsAt,
+    allDay: true,
+    location: null,
+    startTz,
+    startDate,
+  };
+}
+
+Deno.test("CAL-125 AC-1: row A in Tokyo is pushed in the run at 00:00Z and in no other - 23:59Z, 00:01Z after sending, and v1's 09:00Z with sent_at null or set", async () => {
+  const before = await runAt([AC1_A], "2026-12-09T23:59:00Z");
+  assertEquals(before.body.due, 0, "pushed at 23:59Z, a minute early");
+  assertEquals(before.w.pushes.length, 0);
+
+  const at = await runAt([AC1_A], "2026-12-10T00:00:00Z");
+  assertEquals(at.body, {
+    due: 1,
+    sent: 1,
+    pruned: 0,
+    failed: 0,
+    materialised: 0,
+  }, "not pushed at 00:00Z = 09:00 Tokyo; the v1 reading fires at 09:00Z");
+  assertEquals(at.w.pushes.map((p) => p.payload), [
+    datedPayload(AC1_A, "2026-12-09T15:00:00.000Z", TOKYO, "2026-12-10"),
+  ]);
+  assertEquals(patches(at.w), [patchKey("ac1-a")]);
+  assertEquals(JSON.parse(at.w.only(patchKey("ac1-a")).body), {
+    sent_at: "2026-12-10T00:00:00.000Z",
+  });
+
+  const sent = "2026-12-10T00:00:00.000Z";
+  const after = await runAt(
+    [{ ...AC1_A, sent_at: sent }],
+    "2026-12-10T00:01:00Z",
+  );
+  assertEquals(after.body.due, 0, "pushed again at 00:01Z after sending");
+
+  for (const sentAt of [null, sent]) {
+    const v1 = await runAt(
+      [{ ...AC1_A, sent_at: sentAt }],
+      "2026-12-10T09:00:00Z",
+    );
+    assertEquals(
+      v1.body.due,
+      0,
+      `pushed at 09:00Z (v1's moment) with sent_at ${sentAt}`,
+    );
+    assertEquals(v1.w.pushes.length, 0);
+  }
+});
+
+Deno.test("CAL-125 AC-1: row A with start_tz Chicago is pushed in the run at 15:00Z (09:00 CST) and in no other", async () => {
+  const a = allDayRow(
+    "ac1-a-chi",
+    "2026-12-10T00:00:00+00:00",
+    "2026-12-10",
+    CHICAGO,
+  );
+  const before = await runAt([a], "2026-12-10T14:59:00Z");
+  assertEquals(before.body.due, 0, "pushed at 14:59Z, a minute early");
+
+  const at = await runAt([a], "2026-12-10T15:00:00Z");
+  assertEquals(at.body.due, 1, "not pushed at 15:00Z = 09:00 in Chicago");
+  // PO decision 2: midnight of 10 December in Chicago, 06:00Z - a v1 worker
+  // in Chicago reads that as 10 December; the stored 00:00Z would open the 9th.
+  assertEquals(at.w.pushes.map((p) => p.payload), [
+    datedPayload(a, "2026-12-10T06:00:00.000Z", CHICAGO, "2026-12-10"),
+  ]);
+  assertEquals(patches(at.w), [patchKey("ac1-a-chi")]);
+
+  const after = await runAt(
+    [{ ...a, sent_at: "2026-12-10T15:00:00.000Z" }],
+    "2026-12-10T15:01:00Z",
+  );
+  assertEquals(after.body.due, 0, "pushed again at 15:01Z after sending");
+
+  // 09:00Z is the v1 reading (UTC midnight + 540 min): 03:00 in Chicago.
+  for (const sentAt of [null, "2026-12-09T15:00:00.000Z"]) {
+    const v1 = await runAt([{ ...a, sent_at: sentAt }], "2026-12-10T09:00:00Z");
+    assertEquals(
+      v1.body.due,
+      0,
+      `pushed at 09:00Z = 03:00 in Chicago (v1's moment) with sent_at ${sentAt}`,
+    );
+  }
+});
+
+Deno.test("CAL-125 AC-1: row C is pushed at 00:00Z and not at 15:00Z, its v1 moment", async () => {
+  for (const r of [AC1_C]) {
+    const at = await runAt([r], "2026-12-10T00:00:00Z");
+    assertEquals(at.body.due, 1, `${r.id} not pushed at 00:00Z`);
+    assertEquals(
+      at.w.pushes.map((p) => p.payload),
+      [
+        datedPayload(r, "2026-12-09T15:00:00.000Z", TOKYO, "2026-12-10"),
+      ],
+      `${r.id}: startsAt is midnight of start_date in Tokyo, not the stored instant`,
+    );
+  }
+  const v1 = await runAt([AC1_C], "2026-12-10T15:00:00Z");
+  assertEquals(v1.body.due, 0, "row C pushed at 15:00Z, its v1 moment");
+});
+
+Deno.test("CAL-125 AC-1: row B is pushed at 00:00Z with the dated payload - B's v1 moment IS 00:00Z, so this run CANNOT fail on the v1 reading of the fire time", async () => {
+  const at = await runAt([AC1_B], "2026-12-10T00:00:00Z");
+  assertEquals(at.body.due, 1, "ac1-b not pushed at 00:00Z");
+  assertEquals(at.w.pushes.map((p) => p.payload), [
+    datedPayload(AC1_B, "2026-12-09T15:00:00.000Z", TOKYO, "2026-12-10"),
+  ]);
+  assertEquals(patches(at.w), [patchKey("ac1-b")]);
+});
+
+// ---------------------------------------------------------------- AC-4: payloadFor
+
+Deno.test("CAL-125 AC-4: a dated payload's startsAt is midnight of startDate in startTz, so a v1 worker in that zone opens the right day", () => {
+  const cases: [ReminderRow, string][] = [
+    [AC1_A, "2026-12-09T15:00:00.000Z"],
+    [AC1_B, "2026-12-09T15:00:00.000Z"],
+    [AC1_C, "2026-12-09T15:00:00.000Z"],
+    [
+      { ...AC1_A, event: { ...AC1_A.event, start_tz: CHICAGO } },
+      "2026-12-10T06:00:00.000Z",
+    ],
+  ];
+  for (const [r, startsAt] of cases) {
+    const p = payloadFor(r);
+    assertEquals(p.startsAt, startsAt, `${r.id} in ${r.event.start_tz}`);
+    assertEquals("startDate" in p, true, `${r.id}: no startDate key`);
+    assertEquals(p.startDate, "2026-12-10");
+    assertEquals(p.startTz, r.event.start_tz);
+    assertEquals(
+      dateIn(p.startsAt, p.startTz!),
+      p.startDate,
+      `${r.id}: startsAt read in startTz is not startDate`,
+    );
+  }
+});
+
+Deno.test("CAL-125 AC-4: payloadFor carries startTz ALWAYS (null when no usable zone) and startDate ONLY on a dated reminder (Block 4's table)", () => {
+  const T = "2026-11-03T09:15:00+00:00";
+  const v1 = (r: ReminderRow) => ({
+    eventId: r.event.id,
+    title: r.event.title,
+    startsAt: r.event.starts_at,
+    allDay: r.event.all_day,
+    location: null,
+  });
+  const cases: [string, ReminderRow, string | null][] = [
+    ["timed, no zone", row("p-1", T, 15), null],
+    ["timed, start_tz null", row("p-2", T, 15, null, { start_tz: null }), null],
+    [
+      "timed, Los Angeles",
+      row("p-3", T, 15, null, { start_tz: "America/Los_Angeles" }),
+      "America/Los_Angeles",
+    ],
+    [
+      "timed, a zone isZone refuses",
+      row("p-4", T, 15, null, { start_tz: "Mars/Olympus" }),
+      null,
+    ],
+    [
+      "timed, with a start_date as well",
+      row("p-5", T, 15, null, { start_date: "2026-11-03", start_tz: TOKYO }),
+      TOKYO,
+    ],
+    [
+      "all day, date and zone null",
+      allDayRow("p-6", "2026-11-03T00:00:00+00:00", null, null),
+      null,
+    ],
+    [
+      "all day, date but no zone",
+      allDayRow("p-7", "2026-11-03T00:00:00+00:00", "2026-11-03", null),
+      null,
+    ],
+    [
+      "all day, zone but no date",
+      allDayRow("p-8", "2026-11-03T00:00:00+00:00", null, TOKYO),
+      TOKYO,
+    ],
+    [
+      "all day, date and a zone isZone refuses",
+      allDayRow(
+        "p-9",
+        "2026-11-03T00:00:00+00:00",
+        "2026-11-03",
+        "Mars/Olympus",
+      ),
+      null,
+    ],
+  ];
+  for (const [label, r, startTz] of cases) {
+    const p = payloadFor(r);
+    assertEquals(
+      p,
+      { ...v1(r), startTz },
+      `${label}: not v1's keys plus startTz ${startTz}`,
+    );
+    assertEquals("startTz" in p, true, `${label}: startTz is absent, not null`);
+    assertEquals("startDate" in p, false, `${label}: carries a startDate key`);
+  }
+});
+
+Deno.test("CAL-125 AC-4 (the epic's done-when, PO decision 5): a Los Angeles flight at 10:05 Pacific, 30 minutes before, is pushed at 16:35Z and not 16:34Z, by its instant", async () => {
+  const flight = row("flight", "2026-10-13T17:05:00+00:00", 30, null, {
+    id: "evt-flight",
+    title: "Flight",
+    start_tz: "America/Los_Angeles",
+  });
+  const early = await runAt([flight], "2026-10-13T16:34:00Z");
+  assertEquals(early.body.due, 0, "pushed at 16:34Z");
+  const at = await runAt([flight], "2026-10-13T16:35:00Z");
+  assertEquals(at.body.due, 1, "not pushed at 16:35Z");
+  const p = at.w.pushes[0]!.payload;
+  assertEquals(p, {
+    eventId: "evt-flight",
+    title: "Flight",
+    startsAt: "2026-10-13T17:05:00+00:00",
+    allDay: false,
+    location: null,
+    startTz: "America/Los_Angeles",
+  });
+  assertEquals("startDate" in p, false);
+});
+
+// ---------------------------------------------------------------- AC-3: rows with nulls
+
+Deno.test("CAL-125 AC-3: an all-day row with null date and zone, with only one of them, or with a zone isZone refuses, fires exactly as v1 (starts_at + 540 min)", () => {
+  const S = "2026-11-03T00:00:00+00:00";
+  const cases: ReminderRow[] = [
+    allDayRow("n-1", S, null, null),
+    allDayRow("n-2", S, "2026-11-03", null),
+    allDayRow("n-3", S, null, TOKYO),
+    allDayRow("n-4", S, "2026-11-03", "Mars/Olympus"),
+    // the v1 shape with no new key at all
+    row("n-5", S, -540, null, { all_day: true }),
+  ];
+  for (const r of cases) {
+    assertEquals(
+      reminderFireAt(r).toISOString(),
+      "2026-11-03T09:00:00.000Z",
+      `${r.id} (${r.event.start_date}, ${r.event.start_tz}) did not fire as v1`,
+    );
+  }
+  assertEquals(
+    dueReminders(cases, NOW).map((r) => r.id),
+    ["n-1", "n-2", "n-3", "n-4", "n-5"],
+  );
+});
+
+Deno.test("CAL-125 AC-3: a run with a dated row, a null row and a row whose zone isZone refuses answers 200 and pushes all three", async () => {
+  const nullRow = allDayRow("n-null", "2026-12-09T15:00:00+00:00", null, null);
+  const mars = allDayRow(
+    "n-mars",
+    "2026-12-09T15:00:00+00:00",
+    "2026-12-10",
+    "Mars/Olympus",
+  );
+  const { w, body } = await runAt(
+    [nullRow, AC1_A, mars],
+    "2026-12-10T00:00:00Z",
+  );
+  assertEquals(body, {
+    due: 3,
+    sent: 3,
+    pruned: 0,
+    failed: 0,
+    materialised: 0,
+  });
+  assertEquals(patches(w), [
+    patchKey("n-null"),
+    patchKey("ac1-a"),
+    patchKey("n-mars"),
+  ]);
+  const [pNull, pA, pMars] = w.pushes.map((p) => p.payload);
+  assertEquals(pNull, {
+    eventId: "evt-n-null",
+    title: "Title n-null",
+    startsAt: "2026-12-09T15:00:00+00:00",
+    allDay: true,
+    location: null,
+    startTz: null,
+  });
+  assertEquals("startDate" in pNull!, false);
+  assertEquals(pA!.startDate, "2026-12-10");
+  assertEquals(pMars, {
+    ...pNull!,
+    eventId: "evt-n-mars",
+    title: "Title n-mars",
+  });
+  assertEquals("startDate" in pMars!, false);
+});
+
+// ---------------------------------------------------------------- AC-2 / AC-4: occurrences
+
+function withZone(
+  c: OccurrenceReminder,
+  startTz: string | null,
+): OccurrenceReminder {
+  return { ...c, startTz };
+}
+
+Deno.test("CAL-125 Block 1: occurrenceFireAt is allDayFireAt for a dated occurrence and fireAt for every other", () => {
+  const dated = occurrence({
+    allDay: true,
+    occurrenceDate: "2027-03-14",
+    startDate: "2027-03-14",
+    endDate: "2027-03-14",
+    startsAt: new Date("2027-03-14T00:00:00Z"),
+    endsAt: new Date("2027-03-15T00:00:00Z"),
+  });
+  const c = candidate("m-14", -540, null, dated);
+  assertEquals(
+    occurrenceFireAt(withZone(c, CHICAGO)).toISOString(),
+    "2027-03-14T14:00:00.000Z",
+    "a dated occurrence: 09:00 CDT; the v1 reading (instant + 540) is 09:00Z",
+  );
+  assertEquals(
+    occurrenceFireAt(withZone(c, null)).toISOString(),
+    "2027-03-14T09:00:00.000Z",
+    "no zone: not dated, fires by the instant",
+  );
+  assertEquals(
+    occurrenceFireAt(c).toISOString(),
+    "2027-03-14T09:00:00.000Z",
+    "no startTz key (a v1 candidate): fires by the instant",
+  );
+  const { startDate: _s, endDate: _e, ...undated } = dated;
+  assertEquals(
+    occurrenceFireAt(withZone(candidate("m-u", -540, null, undated), CHICAGO))
+      .toISOString(),
+    "2027-03-14T09:00:00.000Z",
+    "all day without a startDate: not dated",
+  );
+  const timed = occurrence({ startsAt: new Date("2027-03-14T14:00:00Z") });
+  assertEquals(
+    occurrenceFireAt(withZone(candidate("m-t", 30, null, timed), CHICAGO))
+      .toISOString(),
+    "2027-03-14T13:30:00.000Z",
+    "timed: by its instant, whatever the zone",
+  );
+  assertEquals(
+    dueOccurrences(
+      [withZone(c, CHICAGO)],
+      new Date("2027-03-14T14:00:00.000Z"),
+    ).map((x) => x.id),
+    ["m-14"],
+  );
+  assertEquals(
+    dueOccurrences(
+      [withZone(c, CHICAGO)],
+      new Date("2027-03-14T09:00:00.000Z"),
+    ).map((x) => x.id),
+    [],
+    "fired at the v1 reading's 09:00Z",
+  );
+});
+
+Deno.test("CAL-125 AC-4: payloadForOccurrence carries startTz always and startDate only on a dated occurrence (Block 4's table)", () => {
+  const timed = candidate("m-t", 30, null, occurrence());
+  assertEquals(payloadForOccurrence(withZone(timed, "Europe/London")), {
+    eventId: "s-1",
+    title: "Gym",
+    startsAt: "2026-11-03T09:10:00.000Z",
+    allDay: false,
+    location: null,
+    startTz: "Europe/London",
+  }, "a timed occurrence");
+
+  const datedOcc = occurrence({
+    allDay: true,
+    occurrenceDate: "2027-03-14",
+    startDate: "2027-03-14",
+    endDate: "2027-03-14",
+    startsAt: new Date("2027-03-14T00:00:00Z"),
+    endsAt: new Date("2027-03-15T00:00:00Z"),
+  });
+  const dated = payloadForOccurrence(
+    withZone(candidate("m-d", -540, null, datedOcc), CHICAGO),
+  );
+  assertEquals(dated, {
+    eventId: "s-1",
+    title: "Gym",
+    startsAt: "2027-03-14T06:00:00.000Z",
+    allDay: true,
+    location: null,
+    startTz: CHICAGO,
+    startDate: "2027-03-14",
+  }, "a dated occurrence: startsAt is midnight of 14 March in Chicago (CST)");
+  assertEquals(dateIn(dated.startsAt, CHICAGO), "2027-03-14");
+
+  const notDated: [string, OccurrenceReminder, string | null][] = [
+    [
+      "dated occurrence, startTz null",
+      withZone(candidate("m-1", -540, null, datedOcc), null),
+      null,
+    ],
+    [
+      "dated occurrence, no startTz key",
+      candidate("m-2", -540, null, datedOcc),
+      null,
+    ],
+  ];
+  const { startDate: _s, endDate: _e, ...undatedOcc } = datedOcc;
+  notDated.push([
+    "all day without a startDate",
+    withZone(candidate("m-3", -540, null, undatedOcc), CHICAGO),
+    CHICAGO,
+  ]);
+  for (const [label, c, startTz] of notDated) {
+    const p = payloadForOccurrence(c);
+    assertEquals(p, {
+      eventId: "s-1",
+      title: "Gym",
+      startsAt: "2027-03-14T00:00:00.000Z",
+      allDay: true,
+      location: null,
+      startTz,
+    }, label);
+    assertEquals("startDate" in p, false, `${label}: carries startDate`);
+  }
+});
+
+// ---------------------------------------------------------------- AC-2 at the handler
+
+/** Block 1's all-day series: daily 13-15 March 2027, Chicago, template -540. */
+function allDaySeries(startsAt: string, endsAt: string): SeriesRow {
+  return seriesRow({
+    id: "s-allday",
+    title: "Conference",
+    starts_at: startsAt,
+    ends_at: endsAt,
+    all_day: true,
+    start_date: "2027-03-13",
+    end_date: "2027-03-13",
+    start_tz: CHICAGO,
+    recurrence: { freq: "daily", until: "2027-03-15", tz: CHICAGO },
+    reminders: [
+      tmpl("t-allday", -540),
+      mat("m-13", "2027-03-13", -540),
+      mat("m-14", "2027-03-14", -540),
+      mat("m-15", "2027-03-15", -540),
+    ],
+  });
+}
+const ALLDAY_CAL121 = allDaySeries(
+  "2027-03-13T00:00:00+00:00",
+  "2027-03-14T00:00:00+00:00",
+);
+const ALLDAY_V1 = allDaySeries(
+  "2027-03-13T06:00:00+00:00",
+  "2027-03-14T06:00:00+00:00",
+);
+
+Deno.test("CAL-125 AC-2: across the spring-forward in Chicago, both stored shapes of the all-day series push the 14 March reminder at 14:00Z (09:00 CDT) with startDate and startTz", async () => {
+  for (
+    const [shape, series] of [["CAL-121", ALLDAY_CAL121], [
+      "v1",
+      ALLDAY_V1,
+    ]] as const
+  ) {
+    const w = world({
+      series: [series],
+      now: new Date("2027-03-14T14:00:00Z"),
+    });
+    const { status, body } = await run(w);
+    assertEquals(status, 200, shape);
+    assertEquals(body, {
+      due: 1,
+      sent: 1,
+      pruned: 0,
+      failed: 0,
+      materialised: 0,
+    }, `${shape}: not pushed at 09:00 CDT`);
+    assertEquals(w.pushes.map((p) => p.payload), [{
+      eventId: "s-allday",
+      title: "Conference",
+      startsAt: "2027-03-14T06:00:00.000Z",
+      allDay: true,
+      location: null,
+      startTz: CHICAGO,
+      startDate: "2027-03-14",
+    }], shape);
+    assertEquals(patches(w), [patchKey("m-14")], shape);
+  }
+  // The v1 shape's v1 reading pushes 14 March at 15:00Z (10:00 CDT).
+  const w = world({
+    series: [ALLDAY_V1],
+    now: new Date("2027-03-14T15:00:00Z"),
+  });
+  const { body } = await run(w);
+  assertEquals(body.due, 0, "the v1 shape pushed at 15:00Z = 10:00 CDT");
 });
