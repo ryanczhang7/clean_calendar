@@ -167,7 +167,10 @@ function build(
   // Rule 1: an all-day result with override dates is placed by them.
   if (allDay && typeof o?.startDate === "string") {
     const startDate = o.startDate;
-    const endDate = o.endDate ?? startDate;
+    // R-4: with no override end, a dated series keeps its generated last date.
+    let last = dates?.[1] ?? startDate;
+    if (last < startDate) last = startDate; // R-4 clamp: never before o.startDate
+    const endDate = o.endDate ?? last;
     return {
       ...base,
       startsAt: new Date(dateMs(startDate)),
