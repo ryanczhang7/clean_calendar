@@ -24,11 +24,25 @@ on:
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
+# A new push to a pull request cancels that pull request's run still in flight
+# (HARNESS-125): only the newest tree's verdict is read. The group is per pull
+# request, so two pull requests never cancel each other. On `schedule` and
+# `workflow_dispatch` the group is the branch, and a second run must not cancel
+# the first, so cancelling is for pull requests only.
+concurrency:
+  group: gates-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   gates:
     runs-on: ubuntu-latest
     steps:
+      # fetch-depth: 0 because `selftest.sh --ci` below asks selftest-needed.sh
+      # about origin/<base>: a shallow checkout has no merge base with it, and
+      # then answers `run`, so every pull request would run every suite.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       # The harness itself needs nothing but bash. Add the toolchain your
       # project.conf gate commands actually invoke - the bootstrap story should
@@ -100,8 +114,27 @@ jobs:
       # right home, since it is already `on: pull_request` and already required.
       # Nothing downstream cares which file it is in: doctor.sh accepts any
       # workflow, and ci-local.sh globs *.yml.
+      #
+      # THE TWO TREE GUARDS RUN INSIDE THIS STEP (HARNESS-073), not as steps of
+      # their own. `check-sigpipe.sh` and `check-grep-count.sh` are static scans
+      # of the checkout, and the `sigpipe` and `grep-count` suites run each one
+      # over this checkout and assert zero findings - so a finding fails this
+      # step, and the failing suite prints the guard's `<path>:<line>:` lines.
+      #
+      # FOUR SUITES AT A TIME (HARNESS-125), largest first: 4 is the vCPU count
+      # of `ubuntu-latest`. A step-level `env:`, not part of `run:`, because
+      # ci-local.sh replays `run:` lines only.
+      #
+      # `--ci` (HARNESS-126). On a pull request whose diff changes no harness
+      # path it SKIPS the upstream suites, which read only harness paths, and
+      # still runs the two tree guards and every `project-*.test.sh` suite. On
+      # `schedule`, `workflow_dispatch`, a `run` answer or any doubt it runs
+      # every suite; the weekly `schedule:` above is what catches a wrong skip.
+      # It needs the base branch fetched: the `fetch-depth: 0` above.
       - name: Harness self-test
-        run: bash scripts/selftest.sh
+        env:
+          SELFTEST_JOBS: 4
+        run: bash scripts/selftest.sh --ci
 
       # NOT ON EVERY PULL REQUEST, and the reason is what this step is FOR.
       #
@@ -134,31 +167,6 @@ jobs:
       - name: Harness self-test, with colour forced
         if: github.event_name != 'pull_request'
         run: FORCE_COLOR=1 CLICOLOR_FORCE=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.ui GIT_CONFIG_VALUE_0=always bash scripts/selftest.sh
-
-      # The SIGPIPE guard. Five instances of one defect shipped in this
-      # repository before it existed, and a hand sweep that fixed four of them
-      # left NINE more standing, across five files - including the
-      # blocked-pattern check in gates.sh, which stops blocking when the pattern
-      # lands early in a large log. A sweep looks for the shape it has already
-      # seen; a guard looks for the class.
-      #
-      # IT BELONGS IN CI RATHER THAN THE SELF-TEST because the defect is a race
-      # on the pipe buffer: the same file passes on a Windows checkout and fails
-      # on ubuntu-latest, so the run that matters is the one on the runner. Two
-      # of the original five were found exactly that way and never locally.
-      # Needs nothing but bash and git, so it sits in this job for the same
-      # reason the self-test does.
-      - name: Refuse pipefail SIGPIPE matchers
-        run: bash scripts/check-sigpipe.sh
-
-      # The sibling guard: `grep -c` prints 0 AND exits 1 on no-match, so a
-      # fallback that PRINTS appends a second value and the caller gets "0\n0",
-      # which equals neither the count nor zero. `|| true` is correct and is not
-      # flagged. Same family as the step above - both produce a matcher that
-      # reports the opposite of the truth while every process in it exits
-      # cleanly - and here for the same reason: bash and git only.
-      - name: Refuse a printing grep -c fallback
-        run: bash scripts/check-grep-count.sh
 
       - name: Show configured gates
         run: bash scripts/gates.sh --list
