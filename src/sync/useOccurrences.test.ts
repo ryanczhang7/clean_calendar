@@ -3,12 +3,13 @@ import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import { eventsOnDay } from "../calendar/MonthView";
 import type { Event, EventOverride } from "../data/rows";
 import { dayKey, monthGrid } from "../domain/monthGrid";
-import { at, ev, override } from "../test/cache-fixtures";
+import { at, ev, freshDb, override } from "../test/cache-fixtures";
 import {
   type EventsSnapshot,
   type EventsStore,
   eventsStore,
 } from "./eventsStore";
+import { enqueueUpdate } from "./outbox";
 import {
   type OverridesSnapshot,
   type OverridesStore,
@@ -916,5 +917,170 @@ describe("CAL-120 Block 5: overrides of a dated series", () => {
         occurrenceDate: "2026-11-11",
       },
     ]);
+  });
+});
+
+// --- CAL-120 R-1, R-2, R-3 (return to RED from GATES, diff review round 1) --
+
+const CHICAGO = "America/Chicago";
+
+/** Saved in Chicago: 4 Nov 00:00 to 5 Nov 00:00 CST. */
+const SAVED_CHICAGO = {
+  startsAt: "2026-11-04T06:00:00.000Z",
+  endsAt: "2026-11-05T06:00:00.000Z",
+  tz: CHICAGO,
+};
+
+/** The cells of `cells` holding the occurrence of `date`. */
+const cellsOf = (cells: Record<string, string[]>, date: string) =>
+  Object.keys(cells).filter((k) => cells[k]?.includes(date));
+
+describe("CAL-120 R-1: a dated series moved by a local update shows on its new day", () => {
+  it("a weekly all-day series dated 4 Nov, moved to 5 Nov by an instants-only enqueueUpdate on a Chicago device, is on the cells of 5, 12, 19, 26 Nov and 3 Dec - and not 4 Nov", async () => {
+    const db = freshDb();
+    try {
+      const series = allDaySeries(
+        "weekly",
+        "2026-11-04",
+        "2026-11-04",
+        SAVED_CHICAGO,
+      );
+      await db.events.put(series);
+      // What "All events" sends for a move to Thursday 5 Nov: the instants.
+      await enqueueUpdate(db, "events", series.id, {
+        startsAt: new Date("2026-11-05T06:00:00.000Z"),
+        endsAt: new Date("2026-11-06T06:00:00.000Z"),
+      });
+      const cached = await db.events.get(series.id);
+      expect(cached).toBeDefined();
+      inZone(CHICAGO, () => {
+        const events = occurrencesIn(
+          cached ? [cached] : [],
+          [],
+          novStart(),
+          novEnd(),
+        );
+        const moved = [
+          "2026-11-05",
+          "2026-11-12",
+          "2026-11-19",
+          "2026-11-26",
+          "2026-12-03",
+        ];
+        expect(events.map((e) => e.occurrenceDate)).toStrictEqual(moved);
+        const cells = placement(events, 2026, 11);
+        expect(cells["2026-11-04"]).toStrictEqual([]);
+        expect(cells).toStrictEqual(
+          expectedPlacement(
+            2026,
+            11,
+            Object.fromEntries(moved.map((d) => [d, [d]])),
+          ),
+        );
+      });
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("CAL-120 R-2: an end-only override of a dated occurrence starts on its own date west of UTC", () => {
+  it.each([CHICAGO, LA])(
+    "on a %s device, the 11 Nov occurrence whose override sets only endsAt (local midnight 14 Nov) is on the cells of 11, 12 and 13 Nov and not 10 Nov, from the device's local midnight of 11 Nov",
+    (device) => {
+      inZone(device, () => {
+        const series = allDaySeries(
+          "weekly",
+          "2026-11-04",
+          "2026-11-04",
+          SAVED_CHICAGO,
+        );
+        // As the form writes it (patchOf sends the changed end only), and as
+        // the server's trigger completes it: endDate from endsAt, no start.
+        const extended = override(1, "2026-11-11", {
+          eventId: series.id,
+          endsAt: new Date(2026, 10, 14),
+          startDate: null,
+          endDate: "2026-11-13",
+        });
+        const events = occurrencesIn(
+          [series],
+          [extended],
+          novStart(),
+          novEnd(),
+        );
+        const cells = placement(events, 2026, 11);
+        expect(cellsOf(cells, "2026-11-11")).toStrictEqual([
+          "2026-11-11",
+          "2026-11-12",
+          "2026-11-13",
+        ]);
+        const e = events.find((x) => x.occurrenceDate === "2026-11-11");
+        expect(e?.startsAt.getTime()).toBe(new Date(2026, 10, 11).getTime());
+        expect(e?.endsAt.getTime()).toBe(new Date(2026, 10, 14).getTime());
+        // The other occurrences are untouched: one cell each.
+        for (const d of ["2026-11-04", "2026-11-18", "2026-11-25"]) {
+          expect(cellsOf(cells, d)).toStrictEqual([d]);
+        }
+      });
+    },
+  );
+});
+
+describe("CAL-120 R-3: a timed series' occurrence made all-day with dates is placed by those dates", () => {
+  it("a timed weekly series saved in Los Angeles, its 12 Nov occurrence overridden all-day dated 2026-11-12 (instants at Los Angeles midnights), on a Tokyo device: exactly one cell, 12 Nov, and the Event carries startDate/endDate 2026-11-12", () => {
+    inZone(TOKYO, () => {
+      // Thursday 5 Nov 2026, 09:00 to 10:00 in Los Angeles (PST).
+      const series = ev(
+        1,
+        new Date("2026-11-05T17:00:00.000Z"),
+        new Date("2026-11-05T18:00:00.000Z"),
+        {
+          title: "Standup",
+          recurrence: { freq: "weekly", until: null, tz: LA },
+          startDate: null,
+          endDate: null,
+          startTz: LA,
+          endTz: LA,
+        },
+      );
+      const allDay = override(1, "2026-11-12", {
+        eventId: series.id,
+        allDay: true,
+        startsAt: new Date("2026-11-12T08:00:00.000Z"),
+        endsAt: new Date("2026-11-13T08:00:00.000Z"),
+        startDate: "2026-11-12",
+        endDate: "2026-11-12",
+        startTz: LA,
+        endTz: LA,
+      });
+      // Control: by its instants the override is 17:00 12 Nov to 17:00 13 Nov
+      // in Tokyo - two cells.
+      const byInstants = placement(
+        [
+          {
+            ...series,
+            startsAt: allDay.startsAt as Date,
+            endsAt: allDay.endsAt as Date,
+            allDay: true,
+          },
+        ],
+        2026,
+        11,
+      );
+      expect(
+        Object.keys(byInstants).filter((k) => byInstants[k]?.length),
+      ).toStrictEqual(["2026-11-12", "2026-11-13"]);
+
+      const events = occurrencesIn([series], [allDay], novStart(), novEnd());
+      const cells = placement(events, 2026, 11);
+      expect(cellsOf(cells, "2026-11-12")).toStrictEqual(["2026-11-12"]);
+      const e = events.find((x) => x.occurrenceDate === "2026-11-12");
+      expect([e?.startDate, e?.endDate]).toStrictEqual([
+        "2026-11-12",
+        "2026-11-12",
+      ]);
+      expect(e?.allDay).toBe(true);
+    });
   });
 });
