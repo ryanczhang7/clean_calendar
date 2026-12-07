@@ -62,6 +62,13 @@ function localMidnight(date: string, days = 0): Date {
   return new Date(y, m - 1, d + days);
 }
 
+/** Block 2's `n`: the days from `startDate` to `endDate`, inclusive. */
+function spanDays(startDate: string, endDate: string): number {
+  return (
+    Math.round((Date.parse(endDate) - Date.parse(startDate)) / 86_400_000) + 1
+  );
+}
+
 /** Pure: `[start, end)`, half-open, as eventsInRange. Inputs are not touched. */
 export function occurrencesIn(
   events: readonly Event[],
@@ -107,7 +114,19 @@ export function occurrencesIn(
         occurrence.startDate = o.startDate;
         occurrence.endDate = o.endDate;
       } else if (dated) {
-        // Moved by instants (Block 4, rule 2): not the series' dates.
+        // Moved by instants (Block 4, rule 2): not the series' dates. A side
+        // the override leaves null is expand's UTC-midnight placeholder, not
+        // a placement: it becomes the device's midnight of the generated day.
+        const set = own.find((x) => x.occurrenceDate === o.occurrenceDate);
+        if (set?.startsAt == null) {
+          occurrence.startsAt = localMidnight(o.occurrenceDate);
+        }
+        if (set?.endsAt == null) {
+          occurrence.endsAt = localMidnight(
+            o.occurrenceDate,
+            spanDays(event.startDate as string, event.endDate as string),
+          );
+        }
         occurrence.startDate = null;
         occurrence.endDate = null;
       }

@@ -59,7 +59,8 @@ function upsert(
   patch: EventOverridePatch,
 ): Promise<EventOverride | null> {
   const named = given(patch);
-  return db.transaction("rw", db.overrides, db.outbox, async () => {
+  // db.events: enqueueUpdate reads the parent's allDay (CAL-120 Block 10).
+  return db.transaction("rw", db.overrides, db.outbox, db.events, async () => {
     // (eventId, occurrenceDate) is the key the database holds unique.
     const existing = await db.overrides
       .where("eventId")
