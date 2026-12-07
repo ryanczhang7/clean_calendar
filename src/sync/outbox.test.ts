@@ -45,6 +45,7 @@ import {
   queuedCount,
   retryOp,
 } from "./outbox";
+import { createOutboxOverrideActions } from "./overrideActions";
 
 vi.mock(
   "../lib/supabase",
@@ -711,5 +712,244 @@ describe("the outbox on reminders (CAL-026 AC-1 to AC-4, Block 5)", () => {
     ]);
     expect(await db.outbox.count()).toBe(0);
     expect(await db.reminders.get(CACHED_REMINDER.id)).toStrictEqual(mine);
+  });
+});
+
+// --- CAL-120 R-1: the cached copy's dates follow its instants --------------
+//
+// Contract Block 10 (amended in RED, R-1). An instants-only local update - a
+// patch naming startsAt, endsAt or allDay and no date - rewrites the cached
+// row's startDate/endDate as migration 0006's triggers would on the server
+// (the day rule of cacheUpgrade.ts's allDayDates: the UTC date of the
+// instant + 13 h; the end is the day before that of endsAt, never before
+// startDate; an override's nulled instant clears its date). What is QUEUED is
+// the patch as given, exactly as before. Every expected date below is worked
+// out from that rule by hand, not read from code; the Tokyo instants are
+// chosen so a plain UTC-date reading gives the OLD dates (15:00Z on 4 Nov is
+// Tokyo's 5 Nov).
+
+const CHICAGO = "America/Chicago";
+const TOKYO = "Asia/Tokyo";
+const iso = (s: string) => new Date(s);
+
+/** A weekly all-day series dated 4 Nov 2026, saved in `tz` at those instants. */
+function datedSeries(startsAt: string, endsAt: string, tz: string): Event {
+  return ev(1, iso(startsAt), iso(endsAt), {
+    title: "Bins",
+    allDay: true,
+    recurrence: { freq: "weekly", until: null, tz },
+    startDate: "2026-11-04",
+    endDate: "2026-11-04",
+    startTz: tz,
+    endTz: tz,
+    updatedAt: T1,
+  });
+}
+
+/** Saved in Chicago: 4 Nov 00:00 to 5 Nov 00:00 CST. */
+const BINS_CHICAGO = datedSeries(
+  "2026-11-04T06:00:00.000Z",
+  "2026-11-05T06:00:00.000Z",
+  CHICAGO,
+);
+/** Saved in Tokyo: 4 Nov 00:00 to 5 Nov 00:00 JST. */
+const BINS_TOKYO = datedSeries(
+  "2026-11-03T15:00:00.000Z",
+  "2026-11-04T15:00:00.000Z",
+  TOKYO,
+);
+
+/** The 11 Nov occurrence of BINS_CHICAGO, already moved to 12 Nov and synced
+ *  (so the server's trigger gave it dates and zones). Its own allDay is null:
+ *  it is all-day because its series is. */
+const MOVED_TO_12: EventOverride = override(1, "2026-11-11", {
+  eventId: BINS_CHICAGO.id,
+  startsAt: iso("2026-11-12T06:00:00.000Z"),
+  endsAt: iso("2026-11-13T06:00:00.000Z"),
+  startDate: "2026-11-12",
+  endDate: "2026-11-12",
+  startTz: CHICAGO,
+  endTz: CHICAGO,
+  updatedAt: T1,
+});
+
+describe("CAL-120 R-1: an instants-only update keeps the cached event's dates in step with its instants (Block 10)", () => {
+  it("moving a dated all-day series from Tokyo's 4 Nov to 5 Nov: the cached row and the returned row are dated 2026-11-05, and the queued patch is the instants alone", async () => {
+    await db.events.put(BINS_TOKYO);
+    const patch = {
+      startsAt: iso("2026-11-04T15:00:00.000Z"),
+      endsAt: iso("2026-11-05T15:00:00.000Z"),
+    };
+    const want: Event = {
+      ...BINS_TOKYO,
+      ...patch,
+      startDate: "2026-11-05",
+      endDate: "2026-11-05",
+    };
+    const returned = await enqueueUpdate(db, "events", BINS_TOKYO.id, patch);
+    expect(await opsWithoutSeq(db)).toStrictEqual([
+      {
+        op: "update",
+        table: "events",
+        id: BINS_TOKYO.id,
+        patch,
+        baseUpdatedAt: T1,
+        clientTs: NOW_TS,
+        status: "queued",
+      },
+    ]);
+    const row = await db.events.get(BINS_TOKYO.id);
+    expect([row?.startDate, row?.endDate]).toStrictEqual([
+      "2026-11-05",
+      "2026-11-05",
+    ]);
+    expect(row).toStrictEqual(want);
+    expect(returned).toStrictEqual(want);
+  });
+
+  it("an end-only patch that stretches a Chicago-saved series to three days: startDate stays 2026-11-04, endDate becomes 2026-11-06", async () => {
+    await db.events.put(BINS_CHICAGO);
+    const patch = { endsAt: iso("2026-11-07T06:00:00.000Z") };
+    await enqueueUpdate(db, "events", BINS_CHICAGO.id, patch);
+    const row = await db.events.get(BINS_CHICAGO.id);
+    expect([row?.startDate, row?.endDate]).toStrictEqual([
+      "2026-11-04",
+      "2026-11-06",
+    ]);
+    expect(row).toStrictEqual({
+      ...BINS_CHICAGO,
+      ...patch,
+      endDate: "2026-11-06",
+    });
+    expect((await ops(db))[0]?.patch).toStrictEqual(patch);
+  });
+
+  it("a timed row made all-day by {allDay, startsAt, endsAt}: its null dates become 2026-11-04 and 2026-11-04", async () => {
+    const timed = ev(
+      2,
+      iso("2026-11-04T15:00:00.000Z"),
+      iso("2026-11-04T16:00:00.000Z"),
+      {
+        startDate: null,
+        endDate: null,
+        startTz: CHICAGO,
+        endTz: CHICAGO,
+        updatedAt: T1,
+      },
+    );
+    await db.events.put(timed);
+    const patch = {
+      allDay: true,
+      startsAt: iso("2026-11-04T06:00:00.000Z"),
+      endsAt: iso("2026-11-05T06:00:00.000Z"),
+    };
+    await enqueueUpdate(db, "events", timed.id, patch);
+    const row = await db.events.get(timed.id);
+    expect([row?.startDate, row?.endDate]).toStrictEqual([
+      "2026-11-04",
+      "2026-11-04",
+    ]);
+    expect(row).toStrictEqual({
+      ...timed,
+      ...patch,
+      startDate: "2026-11-04",
+      endDate: "2026-11-04",
+    });
+    expect((await ops(db))[0]?.patch).toStrictEqual(patch);
+  });
+});
+
+describe("CAL-120 R-1: an instants-only update keeps the cached override's dates in step with its instants (Block 10)", () => {
+  it("moving an already-moved occurrence again, 12 to 13 Nov (override allDay null, its series all-day): the cached override is dated 2026-11-13, and the queued patch is the instants alone", async () => {
+    await db.events.put(BINS_CHICAGO);
+    await db.overrides.put(MOVED_TO_12);
+    const patch = {
+      startsAt: iso("2026-11-13T06:00:00.000Z"),
+      endsAt: iso("2026-11-14T06:00:00.000Z"),
+    };
+    const returned = await enqueueUpdate(
+      db,
+      "event_overrides",
+      MOVED_TO_12.id,
+      patch,
+    );
+    expect(await opsWithoutSeq(db)).toStrictEqual([
+      {
+        op: "update",
+        table: "event_overrides",
+        id: MOVED_TO_12.id,
+        patch,
+        baseUpdatedAt: T1,
+        clientTs: NOW_TS,
+        status: "queued",
+      },
+    ]);
+    const want: EventOverride = {
+      ...MOVED_TO_12,
+      ...patch,
+      startDate: "2026-11-13",
+      endDate: "2026-11-13",
+    };
+    const row = await db.overrides.get(MOVED_TO_12.id);
+    expect([row?.startDate, row?.endDate]).toStrictEqual([
+      "2026-11-13",
+      "2026-11-13",
+    ]);
+    expect(row).toStrictEqual(want);
+    expect(returned).toStrictEqual(want);
+  });
+
+  it("the Undo that nulls both instants clears both dates: the cached override's startDate and endDate are null", async () => {
+    await db.events.put(BINS_CHICAGO);
+    await db.overrides.put(MOVED_TO_12);
+    const patch = { startsAt: null, endsAt: null };
+    await enqueueUpdate(db, "event_overrides", MOVED_TO_12.id, patch);
+    const row = await db.overrides.get(MOVED_TO_12.id);
+    expect([row?.startDate, row?.endDate]).toStrictEqual([null, null]);
+    expect((await ops(db))[0]?.patch).toStrictEqual(patch);
+  });
+
+  it("an end-only patch on an override with no instants (local midnight 14 Nov, Chicago): endDate becomes 2026-11-13 and startDate stays null", async () => {
+    const titled = override(2, "2026-11-11", {
+      eventId: BINS_CHICAGO.id,
+      title: "Bins (late)",
+      startDate: null,
+      endDate: null,
+      startTz: null,
+      endTz: null,
+      updatedAt: T1,
+    });
+    await db.events.put(BINS_CHICAGO);
+    await db.overrides.put(titled);
+    const patch = { endsAt: iso("2026-11-14T06:00:00.000Z") };
+    await enqueueUpdate(db, "event_overrides", titled.id, patch);
+    const row = await db.overrides.get(titled.id);
+    expect([row?.startDate, row?.endDate]).toStrictEqual([null, "2026-11-13"]);
+    expect((await ops(db))[0]?.patch).toStrictEqual(patch);
+  });
+
+  it("through setOverride, the action a month-view move of one occurrence uses (an update inside its own transaction): the cached override is dated 2026-11-13", async () => {
+    await db.events.put(BINS_CHICAGO);
+    await db.overrides.put(MOVED_TO_12);
+    const actions = createOutboxOverrideActions(
+      db,
+      { run: vi.fn() },
+      () => false,
+    );
+    await actions.setOverride(BINS_CHICAGO.id, "2026-11-11", {
+      startsAt: iso("2026-11-13T06:00:00.000Z"),
+      endsAt: iso("2026-11-14T06:00:00.000Z"),
+    });
+    const row = await db.overrides.get(MOVED_TO_12.id);
+    expect([row?.startDate, row?.endDate]).toStrictEqual([
+      "2026-11-13",
+      "2026-11-13",
+    ]);
+    expect((await ops(db)).map((o) => o.patch)).toStrictEqual([
+      {
+        startsAt: iso("2026-11-13T06:00:00.000Z"),
+        endsAt: iso("2026-11-14T06:00:00.000Z"),
+      },
+    ]);
   });
 });

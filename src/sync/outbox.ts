@@ -18,6 +18,7 @@ import type {
   Reminder,
   ReminderPatch,
 } from "../data/rows";
+import { dayOf } from "./cacheUpgrade";
 import type { CalendarDb, OutboxOp } from "./db";
 // Types only: drain.ts imports this module at run time, never the reverse.
 import type { Drain } from "./drain";
@@ -166,14 +167,15 @@ function rewrite(
   id: string,
   op: OutboxOp["op"],
   patch: unknown,
-  change: (row: Row, ts: string) => Row,
+  change: (row: Row, ts: string) => Row | Promise<Row>,
+  read: Table[] = [],
 ): Promise<Row | null> {
   const rows = cacheTable(db, table);
   const ts = nowTs();
-  return db.transaction("rw", rows, db.outbox, async () => {
+  return db.transaction("rw", [rows, db.outbox, ...read], async () => {
     const current = await rows.get(id);
     if (current === undefined) return null;
-    const next = change(current, ts);
+    const next = await change(current, ts);
     await rows.put(next);
     await db.outbox.add(queued(op, table, id, patch, current.updatedAt, ts));
     return next;
@@ -213,14 +215,115 @@ export function enqueueUpdate(
   const named = defined(patch);
   // `updatedAt` is not touched: the patch carries domain fields only.
   // The overloads pair each table with its own patch type.
-  return rewrite(
-    db,
-    table,
-    id,
-    "update",
-    named,
-    (row) => ({ ...row, ...named }) as Row,
+  const merge = (row: Row) => ({ ...row, ...named }) as Row;
+  if (!movesInstantsOnly(named)) {
+    return rewrite(db, table, id, "update", named, merge);
+  }
+  // CAL-120 Block 10: only the cached copy gains dates; `named` is queued as is.
+  if (table === "events") {
+    return rewrite(db, table, id, "update", named, (row) =>
+      eventDated(row as Event, merge(row) as Event),
+    );
+  }
+  if (table === "event_overrides") {
+    return rewrite(
+      db,
+      table,
+      id,
+      "update",
+      named,
+      async (row) => {
+        const next = merge(row) as EventOverride;
+        const parent = await db.events.get(next.eventId);
+        return overrideDated(row as EventOverride, next, parent);
+      },
+      [db.events],
+    );
+  }
+  return rewrite(db, table, id, "update", named, merge);
+}
+
+// --- CAL-120 Block 10: migration 0006's update triggers, on the cache -------
+
+const DAY_MS = 86_400_000;
+
+/** Names an instant or `allDay`, and no date: a v1 writer's patch. */
+function movesInstantsOnly(patch: object): boolean {
+  const has = (key: string) => key in patch;
+  return (
+    (has("startsAt") || has("endsAt") || has("allDay")) &&
+    !has("startDate") &&
+    !has("endDate")
   );
+}
+
+/** The inclusive last day of an exclusive end, never before `floor`. */
+function endDay(endsAt: Date, floor: string | null): string {
+  const day = new Date(Date.parse(`${dayOf(endsAt)}T00:00:00Z`) - DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+  return floor !== null && day < floor ? floor : day;
+}
+
+function sameInstant(a: Date | null, b: Date | null): boolean {
+  return a === null || b === null ? a === b : a.getTime() === b.getTime();
+}
+
+type Dated = { startDate?: string | null; endDate?: string | null };
+
+/** `next` with the two dates; a key whose value does not change is left as it was. */
+function withDates<R extends Dated>(
+  next: R,
+  startDate: string | null,
+  endDate: string | null,
+): R {
+  const out = { ...next };
+  if ((next.startDate ?? null) !== startDate) out.startDate = startDate;
+  if ((next.endDate ?? null) !== endDate) out.endDate = endDate;
+  return out;
+}
+
+function eventDated(row: Event, next: Event): Event {
+  if (!next.allDay) return next;
+  const rederive =
+    !row.allDay ||
+    !sameInstant(row.startsAt, next.startsAt) ||
+    !sameInstant(row.endsAt, next.endsAt);
+  const startDate =
+    next.startDate == null || rederive ? dayOf(next.startsAt) : next.startDate;
+  const endDate =
+    next.endDate == null || rederive
+      ? endDay(next.endsAt, startDate)
+      : next.endDate;
+  return withDates(next, startDate, endDate);
+}
+
+function overrideDated(
+  row: EventOverride,
+  next: EventOverride,
+  parent: Event | undefined,
+): EventOverride {
+  const parentAllDay = parent?.allDay ?? false;
+  // Step 0: a nulled instant clears its date.
+  let startDate =
+    row.startsAt !== null && next.startsAt === null
+      ? null
+      : (next.startDate ?? null);
+  let endDate =
+    row.endsAt !== null && next.endsAt === null ? null : (next.endDate ?? null);
+  if (next.allDay ?? parentAllDay) {
+    const rederive =
+      !(row.allDay ?? parentAllDay) ||
+      !sameInstant(row.startsAt, next.startsAt) ||
+      !sameInstant(row.endsAt, next.endsAt);
+    if (next.startsAt !== null && (startDate === null || rederive)) {
+      startDate = dayOf(next.startsAt);
+    }
+    if (next.endsAt !== null && (endDate === null || rederive)) {
+      endDate = endDay(next.endsAt, startDate);
+    }
+  }
+  return withDates(next, startDate, endDate);
 }
 
 export function enqueueDelete(

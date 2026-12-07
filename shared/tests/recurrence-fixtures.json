@@ -1271,6 +1271,461 @@
           "notes": null
         }
       ]
+    },
+    {
+      "name": "CAL-120 AC-1 and AC-2: a weekly Monday 20:00 New York series (startTz) with recurrence.tz Tokyo keeps 20:00 New York across the end of US daylight time on 1 November 2026",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "location": null,
+        "notes": null,
+        "startsAt": "2026-10-20T00:00:00.000Z",
+        "endsAt": "2026-10-20T01:00:00.000Z",
+        "allDay": false,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "tz": "Asia/Tokyo"
+        },
+        "startTz": "America/New_York"
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-19T00:00:00.000Z",
+        "end": "2026-11-11T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-19",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-20T00:00:00.000Z",
+          "endsAt": "2026-10-20T01:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-26",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-27T00:00:00.000Z",
+          "endsAt": "2026-10-27T01:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-02",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-03T01:00:00.000Z",
+          "endsAt": "2026-11-03T02:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-09",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-10T01:00:00.000Z",
+          "endsAt": "2026-11-10T02:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-120 AC-2: the same row with startTz Tokyo and recurrence.tz New York repeats on Tokyo's clock, Tuesday 09:00, at 00:00Z every week",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "location": null,
+        "notes": null,
+        "startsAt": "2026-10-20T00:00:00.000Z",
+        "endsAt": "2026-10-20T01:00:00.000Z",
+        "allDay": false,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "tz": "America/New_York"
+        },
+        "startTz": "Asia/Tokyo"
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-19T00:00:00.000Z",
+        "end": "2026-11-11T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-20",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-20T00:00:00.000Z",
+          "endsAt": "2026-10-20T01:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-27",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-27T00:00:00.000Z",
+          "endsAt": "2026-10-27T01:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-03",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-03T00:00:00.000Z",
+          "endsAt": "2026-11-03T01:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-10",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-10T00:00:00.000Z",
+          "endsAt": "2026-11-10T01:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-120 AC-2: startTz null is v1: the weekly 09:00 London series is 08:00Z in BST and 09:00Z in GMT across 25 October 2026, as without the field",
+      "series": {
+        "id": "s1",
+        "title": "Gym",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "tz": "Europe/London"
+        },
+        "startTz": null,
+        "startDate": null,
+        "endDate": null
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-12T00:00:00.000Z",
+        "end": "2026-11-03T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "Gym",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T08:00:00.000Z",
+          "endsAt": "2026-10-12T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-19",
+          "title": "Gym",
+          "kindId": "k1",
+          "startsAt": "2026-10-19T08:00:00.000Z",
+          "endsAt": "2026-10-19T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-26",
+          "title": "Gym",
+          "kindId": "k1",
+          "startsAt": "2026-10-26T09:00:00.000Z",
+          "endsAt": "2026-10-26T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-02",
+          "title": "Gym",
+          "kindId": "k1",
+          "startsAt": "2026-11-02T09:00:00.000Z",
+          "endsAt": "2026-11-02T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-120 AC-3: a yearly all-day series dated 8 March 2026, stored at Havana's missing midnight, is 8 March in 2027 and 2028",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "location": null,
+        "notes": null,
+        "startsAt": "2026-03-08T05:00:00.000Z",
+        "endsAt": "2026-03-09T04:00:00.000Z",
+        "allDay": true,
+        "recurrence": {
+          "freq": "yearly",
+          "until": null,
+          "tz": "America/Havana"
+        },
+        "startDate": "2026-03-08",
+        "endDate": "2026-03-08",
+        "startTz": "America/Havana"
+      },
+      "overrides": [],
+      "range": {
+        "start": "2027-01-01T00:00:00.000Z",
+        "end": "2029-01-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2027-03-08",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2027-03-08T00:00:00.000Z",
+          "endsAt": "2027-03-09T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2027-03-08",
+          "endDate": "2027-03-08"
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2028-03-08",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2028-03-08T00:00:00.000Z",
+          "endsAt": "2028-03-09T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2028-03-08",
+          "endDate": "2028-03-08"
+        }
+      ]
+    },
+    {
+      "name": "CAL-120 AC-3: the same dated series under instants and zones that name 7 March (Tokyo midnights read in Los Angeles) is still 8 March in 2027 and 2028",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "location": null,
+        "notes": null,
+        "startsAt": "2026-03-07T15:00:00.000Z",
+        "endsAt": "2026-03-08T15:00:00.000Z",
+        "allDay": true,
+        "recurrence": {
+          "freq": "yearly",
+          "until": null,
+          "tz": "America/Los_Angeles"
+        },
+        "startDate": "2026-03-08",
+        "endDate": "2026-03-08",
+        "startTz": "America/Los_Angeles"
+      },
+      "overrides": [],
+      "range": {
+        "start": "2027-01-01T00:00:00.000Z",
+        "end": "2029-01-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2027-03-08",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2027-03-08T00:00:00.000Z",
+          "endsAt": "2027-03-09T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2027-03-08",
+          "endDate": "2027-03-08"
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2028-03-08",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2028-03-08T00:00:00.000Z",
+          "endsAt": "2028-03-09T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2028-03-08",
+          "endDate": "2028-03-08"
+        }
+      ]
+    },
+    {
+      "name": "CAL-120 AC-4: a three-day weekly all-day series dated 30 October to 1 November 2026 covers three dates every week, across a month end and New York's clock change",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "location": null,
+        "notes": null,
+        "startsAt": "2026-10-30T04:00:00.000Z",
+        "endsAt": "2026-11-02T05:00:00.000Z",
+        "allDay": true,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "tz": "America/New_York"
+        },
+        "startDate": "2026-10-30",
+        "endDate": "2026-11-01",
+        "startTz": "America/New_York"
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-30T00:00:00.000Z",
+        "end": "2026-11-21T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-30",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-30T00:00:00.000Z",
+          "endsAt": "2026-11-02T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-10-30",
+          "endDate": "2026-11-01"
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-06",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-06T00:00:00.000Z",
+          "endsAt": "2026-11-09T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-11-06",
+          "endDate": "2026-11-08"
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-13",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-13T00:00:00.000Z",
+          "endsAt": "2026-11-16T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-11-13",
+          "endDate": "2026-11-15"
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-20",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-20T00:00:00.000Z",
+          "endsAt": "2026-11-23T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-11-20",
+          "endDate": "2026-11-22"
+        }
+      ]
+    },
+    {
+      "name": "CAL-120 AC-4 (R-4): the 6 November occurrence of the three-day weekly series dated 30 October to 1 November, moved by a start-only override dated 7 November (endDate null), is 7 to 8 November: it keeps its generated last date, not one day",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "location": null,
+        "notes": null,
+        "startsAt": "2026-10-30T04:00:00.000Z",
+        "endsAt": "2026-11-02T05:00:00.000Z",
+        "allDay": true,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "tz": "America/New_York"
+        },
+        "startDate": "2026-10-30",
+        "endDate": "2026-11-01",
+        "startTz": "America/New_York"
+      },
+      "overrides": [
+        {
+          "occurrenceDate": "2026-11-06",
+          "cancelled": false,
+          "title": null,
+          "kindId": null,
+          "startsAt": "2026-11-07T06:00:00.000Z",
+          "endsAt": null,
+          "allDay": null,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-11-07",
+          "endDate": null
+        }
+      ],
+      "range": {
+        "start": "2026-11-06T00:00:00.000Z",
+        "end": "2026-11-13T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-06",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-07T00:00:00.000Z",
+          "endsAt": "2026-11-09T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-11-07",
+          "endDate": "2026-11-08"
+        }
+      ]
     }
   ]
 }

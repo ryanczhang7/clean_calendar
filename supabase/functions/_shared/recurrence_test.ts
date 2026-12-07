@@ -7,8 +7,9 @@ import {
 } from "../../../shared/recurrence.ts";
 
 // CAL-023 AC-7: the same fixture the Vitest suite runs, under Deno. One
-// Deno.test per case; every instant is UTC and every zone is recurrence.tz,
-// so nothing depends on the host zone.
+// Deno.test per case; every instant is UTC, and every zone is the series' own
+// (CAL-120: startTz, else recurrence.tz; a dated all-day series reads no zone
+// at all), so nothing depends on the host zone.
 
 type WireOccurrence = Omit<Occurrence, "startsAt" | "endsAt"> & {
   startsAt: string;
@@ -50,6 +51,15 @@ Deno.test("recurrence fixture carries a case for every one of AC-1 to AC-6", () 
   const missing = ["AC-1", "AC-2", "AC-3", "AC-4", "AC-5", "AC-6"].filter(
     (ac) => !fixture.cases.some((c) => c.name.includes(ac)),
   );
+  assertEquals(missing, []);
+});
+
+// CAL-120 Contract, Block 6 (AC-5): the story's own cases, anchored on the
+// start of the name so "AC-1" alone (a v1 case) does not satisfy it.
+Deno.test("recurrence fixture carries a case whose name starts with each of CAL-120 AC-1 to CAL-120 AC-4", () => {
+  const missing = ["AC-1", "AC-2", "AC-3", "AC-4"]
+    .map((ac) => `CAL-120 ${ac}`)
+    .filter((prefix) => !fixture.cases.some((c) => c.name.startsWith(prefix)));
   assertEquals(missing, []);
 });
 
