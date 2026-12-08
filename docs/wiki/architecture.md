@@ -348,6 +348,14 @@ beyond them; no story makes those edits name their dates yet.
   `start_tz` (the zone of the device that saved it, which is what v1 did in
   effect). The push payload gains `startTz`, `startDate` and `from`, so the
   device can write "10:05 Tokyo time" and a flight's route (CAL-125, CAL-141).
+  Pinned while planning CAL-125 (2026-12-07; its Contract has the detail):
+  every all-day reminder, not only "At time", is counted back from 00:00 on
+  `start_date` on the **wall clock** of `start_tz`, so 09:00 stays 09:00 on a
+  day the clock changes, and no stored instant of an all-day row is read. A
+  row with no date, or no zone the runtime knows, is reminded by its instant
+  as v1 did. An all-day payload's `startsAt` is midnight of `start_date` in
+  `start_tz`, not the stored instant, so a service worker still cached from
+  v1 opens the right day once the form stores UTC midnights (CAL-121).
 - **Capture** returns local wall times as the message writes them plus
   `startTz`/`endTz`: an IANA id when the message states a zone or names a
   place that fixes one (an airport, a city), else null, and the client then

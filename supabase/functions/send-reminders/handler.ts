@@ -14,7 +14,9 @@ import {
   type OccurrenceReminder,
   plan,
   type SeriesRow,
+  zoneOf,
 } from "./materialise.ts";
+import { wallToInstant } from "../../../shared/zone.ts";
 
 export type Subscription = {
   id: string;
@@ -28,6 +30,10 @@ export type PushPayload = {
   startsAt: string;
   allDay: boolean;
   location: string | null;
+  /** Block 0's zone. ALWAYS present; null when the row names no usable zone. */
+  startTz: string | null;
+  /** `YYYY-MM-DD`. Present ONLY on a dated reminder; otherwise the key is absent. */
+  startDate?: string;
 };
 export type PushOutcome =
   | { status: "sent" }
@@ -43,6 +49,8 @@ export type ReminderRow = {
     starts_at: string;
     all_day: boolean;
     location: string | null;
+    start_date?: string | null;
+    start_tz?: string | null;
   };
 };
 export type SendDeps = {
@@ -94,55 +102,128 @@ export function isDue(fireAt: Date, sentAt: string | null, now: Date): boolean {
     (sentAt === null || Date.parse(sentAt) < fire - WINDOW_MS);
 }
 
+/** CAL-125 Block 1: `minutesBefore` minutes before 00:00 on `startDate`,
+ *  counted on the WALL CLOCK of `zone`, as an instant. */
+export function allDayFireAt(
+  startDate: string,
+  zone: string,
+  minutesBefore: number,
+): Date {
+  const [y, m, d] = startDate.split("-").map(Number) as [
+    number,
+    number,
+    number,
+  ];
+  const wall = new Date(Date.UTC(y, m - 1, d) - minutesBefore * 60_000);
+  return wallToInstant({
+    year: wall.getUTCFullYear(),
+    month: wall.getUTCMonth() + 1,
+    day: wall.getUTCDate(),
+    hour: wall.getUTCHours(),
+    minute: wall.getUTCMinutes(),
+    second: wall.getUTCSeconds(),
+    ms: wall.getUTCMilliseconds(),
+  }, zone);
+}
+
+/** Block 0: the date and zone of a dated reminder, or null (v1's path). */
+function datedOf(
+  allDay: boolean,
+  startDate: string | null | undefined,
+  zone: string | null | undefined,
+): { date: string; zone: string } | null {
+  return allDay && typeof startDate === "string" && typeof zone === "string"
+    ? { date: startDate, zone }
+    : null;
+}
+
+const rowDated = (row: ReminderRow) =>
+  datedOf(row.event.all_day, row.event.start_date, zoneOf(row.event.start_tz));
+
+const occurrenceDated = (c: OccurrenceReminder) =>
+  datedOf(c.occurrence.allDay, c.occurrence.startDate, c.startTz);
+
+/** Block 0's rule for one non-repeating reminder row. */
+export function reminderFireAt(row: ReminderRow): Date {
+  const dated = rowDated(row);
+  return dated === null
+    ? fireAt(row.event.starts_at, row.minutes_before)
+    : allDayFireAt(dated.date, dated.zone, row.minutes_before);
+}
+
+/** Block 0's rule for one materialised occurrence reminder. */
+export function occurrenceFireAt(c: OccurrenceReminder): Date {
+  const dated = occurrenceDated(c);
+  return dated === null
+    ? fireAt(c.occurrence.startsAt.toISOString(), c.minutes_before)
+    : allDayFireAt(dated.date, dated.zone, c.minutes_before);
+}
+
 export function dueReminders(rows: ReminderRow[], now: Date): ReminderRow[] {
-  return rows.filter((r) =>
-    isDue(fireAt(r.event.starts_at, r.minutes_before), r.sent_at, now)
-  );
+  return rows.filter((r) => isDue(reminderFireAt(r), r.sent_at, now));
+}
+
+/** Block 4: a dated payload's `startsAt` is the midnight of its date in its
+ *  zone, so a v1 worker reads the right day; its `startDate` is present. */
+function withDates(
+  base: Omit<PushPayload, "startTz" | "startDate">,
+  startTz: string | null,
+  dated: { date: string; zone: string } | null,
+): PushPayload {
+  if (dated === null) return { ...base, startTz };
+  return {
+    ...base,
+    startsAt: allDayFireAt(dated.date, dated.zone, 0).toISOString(),
+    startTz: dated.zone,
+    startDate: dated.date,
+  };
 }
 
 export function payloadFor(row: ReminderRow): PushPayload {
-  return {
-    eventId: row.event.id,
-    title: row.event.title,
-    startsAt: row.event.starts_at,
-    allDay: row.event.all_day,
-    location: row.event.location === "" ? null : row.event.location,
-  };
+  return withDates(
+    {
+      eventId: row.event.id,
+      title: row.event.title,
+      startsAt: row.event.starts_at,
+      allDay: row.event.all_day,
+      location: row.event.location === "" ? null : row.event.location,
+    },
+    zoneOf(row.event.start_tz),
+    rowDated(row),
+  );
 }
 
 export function dueOccurrences(
   candidates: readonly OccurrenceReminder[],
   now: Date,
 ): OccurrenceReminder[] {
-  return candidates.filter((c) =>
-    isDue(
-      fireAt(c.occurrence.startsAt.toISOString(), c.minutes_before),
-      c.sent_at,
-      now,
-    )
-  );
+  return candidates.filter((c) => isDue(occurrenceFireAt(c), c.sent_at, now));
 }
 
 /** AC-3: the occurrence's start (overrides applied) and the series id. */
 export function payloadForOccurrence(c: OccurrenceReminder): PushPayload {
-  return {
-    eventId: c.occurrence.seriesId,
-    title: c.occurrence.title,
-    startsAt: c.occurrence.startsAt.toISOString(),
-    allDay: c.occurrence.allDay,
-    location: c.occurrence.location === "" ? null : c.occurrence.location,
-  };
+  return withDates(
+    {
+      eventId: c.occurrence.seriesId,
+      title: c.occurrence.title,
+      startsAt: c.occurrence.startsAt.toISOString(),
+      allDay: c.occurrence.allDay,
+      location: c.occurrence.location === "" ? null : c.occurrence.location,
+    },
+    c.startTz ?? null,
+    occurrenceDated(c),
+  );
 }
 
 /** CAL-029 Block 4 step 1, the query string from `select=`: GET `${base}/events?${SERIES_QUERY}`. */
 export const SERIES_QUERY =
-  "select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence," +
+  "select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence,start_date,end_date,start_tz," +
   "reminders(id,minutes_before,sent_at,occurrence_date,deleted_at)," +
-  "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes)" +
+  "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes,start_date,end_date,start_tz)" +
   "&deleted_at=is.null&recurrence=not.is.null";
 
 const CANDIDATES_QUERY =
-  "select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location)" +
+  "select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location,start_date,start_tz)" +
   "&deleted_at=is.null&occurrence_date=is.null&event.deleted_at=is.null&event.recurrence=is.null";
 
 /** GET a JSON array, or null on a non-2xx, a throw or a non-array body. */

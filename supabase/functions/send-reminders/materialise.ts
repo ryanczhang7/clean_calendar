@@ -10,6 +10,7 @@ import {
   type Recurrence,
   type Series,
 } from "../../../shared/recurrence.ts";
+import { isZone } from "../../../shared/zone.ts";
 
 /** AC-1: "the next 48 hours". */
 export const LOOKAHEAD_MS = 48 * 3_600_000;
@@ -35,6 +36,9 @@ export type OverrideRow = {
   all_day: boolean | null;
   location: string | null;
   notes: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  start_tz?: string | null;
 };
 /** One row of the series read (Block 4), PostgREST shape. */
 export type SeriesRow = {
@@ -50,6 +54,9 @@ export type SeriesRow = {
   recurrence: unknown;
   reminders: SeriesReminderRow[];
   event_overrides: OverrideRow[];
+  start_date?: string | null;
+  end_date?: string | null;
+  start_tz?: string | null;
 };
 export type NewReminder = {
   event_id: string;
@@ -62,6 +69,8 @@ export type OccurrenceReminder = {
   minutes_before: number;
   sent_at: string | null;
   occurrence: Occurrence;
+  /** Block 0's zone of this occurrence. `plan` always sets it. */
+  startTz?: string | null;
 };
 export type Plan = {
   inserts: NewReminder[];
@@ -96,7 +105,20 @@ export function toSeries(row: SeriesRow, recurrence: Recurrence): Series {
       until: recurrence.until,
       tz: recurrence.tz,
     },
+    startDate: row.start_date ?? null,
+    endDate: row.end_date ?? null,
+    // Verbatim: expand refuses an unknown id, and plan reports it (CAL-125 Block 2).
+    startTz: row.start_tz ?? null,
   };
+}
+
+/** CAL-125 Block 0: the first non-null candidate if `isZone` accepts it, else
+ *  null. Never falls through past a non-null unknown zone. */
+export function zoneOf(
+  ...candidates: readonly (string | null | undefined)[]
+): string | null {
+  const first = candidates.find((c) => c !== null && c !== undefined);
+  return isZone(first) ? first : null;
 }
 
 /** null = keep the series value. */
@@ -111,6 +133,8 @@ export function toOverride(row: OverrideRow): Override {
     allDay: row.all_day,
     location: row.location,
     notes: row.notes,
+    startDate: row.start_date ?? null,
+    endDate: row.end_date ?? null,
   };
 }
 
@@ -169,6 +193,10 @@ export function plan(rows: readonly SeriesRow[], now: Date): Plan {
         });
       }
     }
+    const overrideTz = new Map<string, string | null | undefined>();
+    for (const o of row.event_overrides) {
+      overrideTz.set(o.occurrence_date, o.start_tz);
+    }
     for (const r of row.reminders) {
       if (r.occurrence_date === null || r.deleted_at !== null) continue;
       const occurrence = byDate.get(r.occurrence_date);
@@ -178,6 +206,9 @@ export function plan(rows: readonly SeriesRow[], now: Date): Plan {
         minutes_before: r.minutes_before,
         sent_at: r.sent_at,
         occurrence,
+        startTz: zoneOf(
+          overrideTz.get(r.occurrence_date) ?? row.start_tz ?? recurrence.tz,
+        ),
       });
     }
   }
