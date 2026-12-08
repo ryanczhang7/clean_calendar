@@ -24,8 +24,10 @@ type Movable = Pick<
 
 const DAY_MS = 86_400_000;
 
-/** `YYYY-MM-DD` (+ `days`) as UTC-midnight epoch ms: calendar arithmetic. */
-const utcDay = (date: string, days = 0): number => {
+/** `YYYY-MM-DD` (+ `days`) as UTC-midnight epoch ms: calendar arithmetic.
+ *  The one copy; `utcMidnight` in eventForm.ts guards it with a strict
+ *  pattern. A malformed string → NaN parts, so NaN or a lenient read. */
+export const utcDay = (date: string, days = 0): number => {
   const [y, m, d] = date.split("-").map(Number) as [number, number, number];
   return Date.UTC(y, m - 1, d + days);
 };

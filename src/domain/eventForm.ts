@@ -13,6 +13,7 @@ import type {
   NewEvent,
   Recurrence,
 } from "../data/rows";
+import { utcDay } from "./moveEvent";
 
 // The event sheet's form model (CAL-012, Contract Block 1). Pure, apart from
 // the two localStorage helpers at the end. Form dates are `yyyy-MM-dd` and
@@ -114,13 +115,11 @@ const zoneOrNull = (zone: string | null | undefined): string | null =>
   isZone(zone) ? zone : null;
 
 /** UTC midnight of a `yyyy-MM-dd` (+ `days`): an all-day event's stored
- *  instant (CAL-121 Block 0). Invalid input → an invalid Date. */
+ *  instant (CAL-121 Block 0). Anything but exactly `yyyy-MM-dd` → an invalid
+ *  Date; the arithmetic is `utcDay`'s. */
 function utcMidnight(date: string, days = 0): Date {
-  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-  if (d === null) return new Date(Number.NaN);
-  return new Date(
-    Date.UTC(Number(d[1]), Number(d[2]) - 1, Number(d[3]) + days),
-  );
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return new Date(Number.NaN);
+  return new Date(utcDay(date, days));
 }
 
 /** `yyyy-MM-dd` `HH:mm` as wall time in `zone`, or on the device's clock when
