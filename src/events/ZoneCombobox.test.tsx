@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type JSX, type KeyboardEvent, useState } from "react";
 import { describe, expect, it, type Mock, vi } from "vitest";
@@ -553,5 +553,217 @@ describe("ZoneCombobox (AC-1): locked", () => {
     await user.keyboard("{Escape}");
     expect(unprevented("Escape")).toBe(1);
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+// Return 1 to RED (diff review round 1; ## Regressions R-1 to R-6).
+
+describe("ZoneCombobox (AC-1): typing right after a choice or an Escape (R-1)", () => {
+  it("after Enter chooses, typing 'seo' searches for 'seo' and makes Seoul active, not appending to the label", async () => {
+    const { user, input, onChange } = setup({ zoneIds: SMALL });
+    await user.tab();
+    await user.keyboard("tok{Enter}");
+    expect(onChange).toHaveBeenCalledWith(TOKYO);
+    expect(input).toHaveFocus();
+    // No Tab, no clear(): the next keys go straight into the field.
+    await user.keyboard("seo");
+    expect(input).toHaveValue("seo");
+    expect(activeText(input)).toBe(ROW.seoul);
+  });
+
+  it("after Escape closes the list, typing 'seo' searches for 'seo' and makes Seoul active, not appending to the label", async () => {
+    const { user, input, onChange } = setup({ zoneIds: SMALL });
+    await user.tab();
+    await user.keyboard("tok{Escape}");
+    expect(input).toHaveValue("Los Angeles · GMT-8");
+    expect(input).toHaveFocus();
+    await user.keyboard("seo");
+    expect(input).toHaveValue("seo");
+    expect(activeText(input)).toBe(ROW.seoul);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("ZoneCombobox (AC-1): the active option is scrolled into view (R-2)", () => {
+  it("scrolls each option that becomes active, by arrow keys and by typing, with block 'nearest'", async () => {
+    // jsdom has no scrollIntoView: define a spy for this test, then put the
+    // prototype back exactly as it was (absent), so the other tests run
+    // without one - the component must tolerate its absence.
+    const had = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "scrollIntoView",
+    );
+    const spy = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: spy,
+    });
+    try {
+      const { user, input } = setup({ zoneIds: SMALL });
+      /** The element of the last call, and its arguments. */
+      const last = () => ({
+        on: spy.mock.contexts[spy.mock.contexts.length - 1] ?? null,
+        args: spy.mock.calls[spy.mock.calls.length - 1] ?? null,
+      });
+      await user.tab();
+
+      await user.keyboard("{ArrowUp}");
+      expect(activeText(input)).toBe(ROW.tokyo);
+      expect(last().on, "ArrowUp to the last option scrolls it").toBe(
+        active(input),
+      );
+      expect(last().args).toEqual([{ block: "nearest" }]);
+
+      await user.keyboard("{ArrowDown}");
+      expect(activeText(input)).toBe(ROW.chicago);
+      expect(last().on, "ArrowDown (wrapping) scrolls the first").toBe(
+        active(input),
+      );
+      expect(last().args).toEqual([{ block: "nearest" }]);
+
+      await user.keyboard("{ArrowDown}");
+      expect(activeText(input)).toBe(ROW.la);
+      expect(last().on, "ArrowDown scrolls the next").toBe(active(input));
+
+      await user.keyboard("seo");
+      expect(activeText(input)).toBe(ROW.seoul);
+      expect(last().on, "typing scrolls the first match").toBe(active(input));
+      expect(last().args).toEqual([{ block: "nearest" }]);
+    } finally {
+      if (had === undefined)
+        delete (Element.prototype as { scrollIntoView?: unknown })
+          .scrollIntoView;
+      else Object.defineProperty(Element.prototype, "scrollIntoView", had);
+    }
+  });
+});
+
+describe("ZoneCombobox (AC-1): a click on the focused field reopens the list (R-3)", () => {
+  it("after a click chooses an option, a click on the field opens the default rows with no active option; a locked field clicked stays closed", async () => {
+    const { user, input, onChange } = setup({ zoneIds: SMALL });
+    await user.click(input);
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    await user.click(option(ROW.seoul));
+    expect(onChange).toHaveBeenCalledWith(SEOUL);
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    expect(input).toHaveFocus();
+
+    // Focus never left, so no focus event: only the click can open it.
+    await user.click(input);
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    expect(
+      optionTexts(
+        within(listbox()).getByRole("group", { name: "Your time zone" }),
+      ),
+    ).toEqual([ROW.chicago]);
+    expect(optionTexts()).toEqual([
+      ROW.chicago,
+      ROW.la,
+      ROW.london,
+      ROW.utc,
+      ROW.seoul,
+      ROW.tokyo,
+    ]);
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    // The contrast: a locked field, clicked twice, never opens.
+    cleanup();
+    const locked = setup({ zoneIds: SMALL, locked: true });
+    await locked.user.click(locked.input);
+    await locked.user.click(locked.input);
+    expect(locked.input).toHaveFocus();
+    expect(locked.input).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+});
+
+describe("ZoneCombobox (AC-1): the no-match status sits beside the listbox (R-4)", () => {
+  it("with no match, the status is not inside the listbox, and the listbox is still there with no option", async () => {
+    const { user, input } = setup({ zoneIds: SMALL });
+    await user.tab();
+    await user.keyboard("zzzz");
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(
+      "No time zone matches “zzzz”. Try a city or an offset like GMT+9.",
+      { normalizeWhitespace: false },
+    );
+    const box = listbox();
+    expect(within(box).queryAllByRole("option")).toHaveLength(0);
+    expect(
+      box.contains(status),
+      "a listbox may own only options and groups, never a status",
+    ).toBe(false);
+    expect(input.getAttribute("aria-controls")).toBe(box.id);
+  });
+});
+
+describe("ZoneCombobox (AC-1): the list flips above when under 200px is free below (R-5)", () => {
+  it("marks the open list data-placement='above' at 199px free below the input, and not at 200px or more", async () => {
+    const had = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      writable: true,
+      value: 800,
+    });
+    try {
+      const { user, input } = setup({ zoneIds: SMALL });
+      const at = (bottom: number) =>
+        vi
+          .spyOn(input, "getBoundingClientRect")
+          .mockReturnValue(
+            DOMRect.fromRect({ x: 0, y: bottom - 40, width: 320, height: 40 }),
+          );
+      /** The popup carrying the mark: the listbox or an ancestor of it that
+       *  is not the field (it does not contain the input). Null when none. */
+      const above = () => {
+        const marked = listbox().closest('[data-placement="above"]');
+        return marked !== null && !marked.contains(input) ? marked : null;
+      };
+
+      at(601); // 199px free below
+      await user.tab();
+      expect(input).toHaveAttribute("aria-expanded", "true");
+      expect(above(), "199px free below: the list opens above").not.toBeNull();
+      await user.tab();
+
+      at(600); // exactly 200px free: not "under 200px"
+      await user.tab({ shift: true });
+      expect(input).toHaveAttribute("aria-expanded", "true");
+      expect(above(), "200px free below: the list opens below").toBeNull();
+      await user.tab();
+
+      at(300); // 500px free
+      await user.tab({ shift: true });
+      expect(above(), "500px free below: the list opens below").toBeNull();
+    } finally {
+      if (had === undefined)
+        delete (window as { innerHeight?: number }).innerHeight;
+      else Object.defineProperty(window, "innerHeight", had);
+    }
+  });
+});
+
+describe("ZoneCombobox (AC-1): a UTC device with the other UTC spelling chosen (R-6)", () => {
+  it("device UTC, value Etc/UTC: exactly one row is selected, and choosing it with the keyboard gives Etc/UTC", async () => {
+    const { user, input, onChange } = setup({
+      zoneIds: [TOKYO],
+      device: "UTC",
+      value: "Etc/UTC",
+    });
+    await user.tab();
+    const options = within(listbox()).getAllByRole("option");
+    const selected = options.filter(
+      (o) => o.getAttribute("aria-selected") === "true",
+    );
+    expect(selected, "exactly one selected option").toHaveLength(1);
+    const index = options.indexOf(selected[0] as HTMLElement);
+    for (let i = 0; i <= index; i += 1) await user.keyboard("{ArrowDown}");
+    expect(active(input)).toBe(selected[0]);
+    await user.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("Etc/UTC");
   });
 });
