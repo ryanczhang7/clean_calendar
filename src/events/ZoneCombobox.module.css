@@ -1,0 +1,109 @@
+/* time-zones.md, "Zone combobox": an input and its popup list. */
+.field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+}
+
+.input {
+  min-height: var(--size-touch);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-md);
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.input[aria-disabled="true"] {
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+}
+
+.list {
+  position: absolute;
+  z-index: calc(var(--z-panel) + 1);
+  top: 100%;
+  inset-inline: 0;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1) 0;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-2);
+  list-style: none;
+}
+
+.group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.heading {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+}
+
+.option,
+.cap {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.option {
+  cursor: pointer;
+}
+
+.option[data-active="true"] {
+  background: var(--color-selection);
+}
+
+/* The check glyph carries no text: CSS content is not textContent. */
+.option[aria-selected="true"]::after {
+  content: "✓" / "";
+  margin-inline-start: auto;
+  padding-inline-start: var(--space-2);
+}
+
+.cap {
+  color: var(--color-text-muted);
+}
+
+/* Phone rows are 48px (the target floor); desktop and tablet 40px. */
+@media (min-width: 600px) {
+  .option,
+  .cap {
+    min-height: 40px;
+  }
+}
