@@ -216,8 +216,11 @@ A route is "{from} → {to}" with the arrow U+2192 and a space each side.
 - Checkbox: "Same time zone for start and end"
 - Row helper: "{HH:mm} your time" / "{HH:mm} {EEE d MMM} your time"
 - Length: "Lasts {h} h {m} min" ("Lasts 45 min", "Lasts 2 h", "Lasts 1 day 3 h")
-- List groups: "Your time zone", "Recent", "All time zones"
-- Too many results: "Keep typing to narrow the list."
+- List groups: "Your time zone", "Recent" (deferred 2026-12-08, with the
+  phone picker sheet), "All time zones"
+- Too many results: "Keep typing to narrow the list."; with nothing typed
+  (2026-12-08): "Type a city or an offset to see more time zones."
+- A repeating event (2026-12-08): "A repeating event keeps its time zone."
 - No match: "No time zone matches “{query}”. Try a city or an offset like
   GMT+9."
 - Unknown stored zone: "This device doesn't know this time zone. Pick

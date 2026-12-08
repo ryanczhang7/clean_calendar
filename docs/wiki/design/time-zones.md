@@ -7,6 +7,34 @@ start and one for its end; a new event takes the device's zone for both; the
 calendar grid shows everything in the **device's** zone. Tokens from
 `tokens.md`, primitives from `components.md`, copy repeated in `voice.md`._
 
+_Amended 2026-12-08 by the Lead Designer: four owner decisions for CAL-123,
+listed under "Decisions, 2026-12-08" and written into the sections they
+change. Each changed passage carries "(2026-12-08)"._
+
+## Decisions, 2026-12-08 (owner, for CAL-123)
+
+1. **A repeating event's zone is locked in the form.** When the form edits an
+   event that repeats, the zone controls are shown and cannot be changed, with
+   one sentence: "A repeating event keeps its time zone." Why: neither "This
+   event only" nor "All events" can save a changed zone correctly yet
+   (CAL-123, `## Notes`, PO decision 1). A new event that is given a repeat
+   rule in the form is not locked until it has been saved. See "Locked".
+   This replaces "nothing else disables" in the states table.
+2. **The phone zone picker sheet is deferred, not dropped.** It goes to a
+   follow-up story. Until that ships, a phone gets the same popup list as
+   desktop. See "Layout".
+3. **The "Recent" group is deferred with it**, to the same follow-up story.
+   Until then the default list has two groups. See "Default list".
+4. **The list is capped at 50 options in every state, the empty query
+   included.** The full list cannot be scrolled; a zone outside the first 50
+   is reached by typing. See "The cap".
+
+Also decided, with no change to the design: the listbox markup below
+(`<ul role="listbox">`, `<li role="option">`) may carry the three lint
+suppressions `KindPicker.tsx` already carries for the same pattern. The
+pattern is the one this page and `accessibility.md` specify; the suppressions
+silence a lint rule about element choice and do not loosen any rule here.
+
 ## Principles
 
 1. **The grid never changes zone.** Month, week, day, the day list and every
@@ -79,6 +107,44 @@ is read: "departs 10:05" stays 10:05 when the zone is corrected). The
 instants, so a cross-zone flight keeps its real length when its start is
 moved.
 
+### Locked (a repeating event) (2026-12-08)
+
+Applies when the form is editing an event that repeats. The group is rendered
+as usual (collapsed or expanded by the rules above, the row helpers
+unchanged); what changes is that no zone can be changed.
+
+- **The disclosure button** is not affected by the lock. It toggles as
+  usual, and is `aria-disabled` only by the existing rule (a zone that
+  differs from the device's).
+- **Each zone combobox:** the input is `aria-disabled="true"` and `readOnly`,
+  and stays in the Tab order. It shows the zone's short label. Focus does not
+  select the text and does not open the list; `aria-expanded` stays
+  `"false"`; `↓`/`↑`, typing and a click do nothing; `Enter` does nothing and
+  still must not submit the sheet; `Escape` is the sheet's.
+- **The checkbox** keeps its checked or unchecked look, is
+  `aria-disabled="true"`, stays in the Tab order, and `Space` or a click
+  leaves it as it was. So the End time zone field is shown exactly when the
+  two zones already differ, and it is locked too.
+- **The sentence:** "A repeating event keeps its time zone." A `<p>`, the
+  last element of the region, after the last control; 14px
+  `--color-text-muted`, `--space-2` above it. Each combobox and the checkbox
+  name it in `aria-describedby`, after any other helper they already name. It
+  is not a live region, and it is not rendered while the group is collapsed.
+- **Appearance:** the input takes the Input primitive's disabled background,
+  `--color-surface-sunken`, with the 1px `--color-border-strong` border kept
+  and **the text at `--color-text`, not muted**: the zone is a fact the owner
+  still has to read, as with the locked weekday in `repeat-rules.md`. No
+  hover change; the cursor is the default arrow; the focus ring is the
+  standard one. The checkbox's label is `--color-text-muted`; the box is not
+  dimmed. Nothing in the group uses the Button primitive's 40% opacity.
+- **What assistive tech hears** on focus, in this order: the name ("Start
+  time zone"), the role (combobox), the value ("Los Angeles · GMT-8"), the
+  unavailable and read-only states, then the description "A repeating event
+  keeps its time zone." The checkbox: its name, checked or not, unavailable,
+  the same description.
+- Colour is not the only carrier: the lock is `aria-disabled` plus the
+  sentence.
+
 ### Row helpers ("your time")
 
 Under the Starts row, and under the Ends row, a 14px `--color-text-muted`
@@ -105,7 +171,7 @@ appears alone ("Lasts 5 h 35 min") if only the start zone is foreign.
 | default | collapsed or expanded as above |
 | hover / active | button and inputs per primitives |
 | focus-visible | standard ring on the button, the comboboxes, the checkbox |
-| disabled | the collapse button as above; nothing else disables |
+| disabled | the collapse button as above; and, for a repeating event, both zone comboboxes and the checkbox ("Locked", 2026-12-08). Nothing else disables |
 | loading | none — the zone list is built synchronously from the browser |
 | empty | cannot be empty: a zone always has a value; clearing the combobox text and leaving restores the previous zone |
 | error | unknown stored zone, as above; a typed query with no match shows the list's empty row and on blur restores the previous zone (never an error) |
@@ -128,14 +194,37 @@ The visible `<label>` is above the input ("Start time zone").
   "gmt-8" / "utc-8" / "-8" / "-08:00", or one of its **aliases**. Results are
   ordered: city starts with the query; then any word of city/alias/generic
   name starts with it; then other substring matches; ties by UTC offset
-  ascending then city A–Z. At most 50 rows are rendered; a 51st row (not an
-  option, `role="presentation"`) reads "Keep typing to narrow the list."
+  ascending then city A–Z. The list is capped ("The cap", below).
 - **Default list** (empty query): "Your time zone" group — the device zone;
-  "Recent" group — up to 3 zones last chosen on this device, most recent
-  first (`localStorage`, not synced), excluding the device zone; then "All
-  time zones" — every zone from `Intl.supportedValuesOf('timeZone')` by offset
-  then city. Groups are `role="group"` with `aria-label`; the group headings
-  are 12px/500 muted and not options.
+  then "All time zones" — every other zone from
+  `Intl.supportedValuesOf('timeZone')` by offset then city, up to the cap.
+  Groups are `role="group"` with `aria-label`; the group headings are
+  12px/500 muted and not options.
+  **Deferred (2026-12-08), to the follow-up story that builds the phone
+  picker sheet:** a "Recent" group between the two — up to 3 zones last
+  chosen on this device, most recent first (`localStorage`, not synced),
+  excluding the device zone. It is still the design; it does not ship first.
+- **The cap (2026-12-08).** At most **50 options** are rendered, in the
+  default list as well as in a filtered one. Group headings and the rows
+  below do not count. In the default list the 50 are the device zone and the
+  first 49 of "All time zones". When more zones exist than are rendered, one
+  more row follows the last option: a direct child of the listbox,
+  `role="presentation"`, not an option, never the active option (`↓`/`↑`
+  skip it and wrap over the rendered options only), 14px
+  `--color-text-muted`, the option row's height, no hover state. Its text:
+  - with a query: "Keep typing to narrow the list."
+  - with an empty query: "Type a city or an offset to see more time zones."
+    (nothing has been typed yet, and this row is the only sign that the rest
+    of the list exists).
+
+  The whole list cannot be scrolled; that is accepted. Two consequences,
+  also accepted until the follow-up story: the row is not announced (a
+  screen-reader user meets the end of the list by the wrap), and on focus the
+  chosen zone's own row, with its check glyph, may not be among the 50 — the
+  input still shows the chosen zone, and typing finds its row.
+- **Nothing is active on focus (2026-12-08).** The list opens with no active
+  option (`aria-activedescendant` absent) until an arrow key or typing, so
+  tabbing in and pressing `Enter` cannot change the zone.
 - **Option row:** the option label on one line, 14px, truncated with an
   ellipsis from the middle part (generic name) first; the selected zone has
   `aria-selected="true"` and a check glyph. Row height 40px desktop, 48px
@@ -159,7 +248,7 @@ Keyboard (in the input):
 
 | Key | Action |
 |---|---|
-| `↓` / `↑` | open the list if closed; move the active option (wraps); group headings are skipped |
+| `↓` / `↑` | open the list if closed; move the active option (wraps); group headings and the cap row are skipped; with no active option, `↓` goes to the first option and `↑` to the last rendered |
 | `Home` / `End` | caret to start/end of the text (not the list) |
 | `Enter` | choose the active option, close the list, keep focus in the input; with the list closed, does nothing (and must not submit the sheet) |
 | `Escape` | list open: close it and restore the previous zone's label, **and stop there** (the sheet's own Escape must not also fire, as with the kind picker); list closed: the sheet's Escape |
@@ -172,13 +261,22 @@ restores.
 **Layout.** Desktop and tablet: the listbox is a popup under the input, the
 input's width, max-height 240px, `--shadow-2`, `--z-panel` + 1 inside the
 panel (it must not be clipped by the panel's scroll container: it flips above
-the input when there is less than 200px below). **Phone:** activating the
-field opens a **zone picker sheet** — a bottom sheet at `100dvh` stacked on
-the event sheet, title "Time zone" (`<h2>`), a Close button, the combobox
-input focused with the list always expanded and filling the remaining height.
-Choosing an option, Close, Escape or the system Back closes it and returns
-focus to the field in the form. It is a `dialog` with `aria-modal="true"` and
-a focus trap.
+the input when there is less than 200px below).
+
+**Phone, what ships first (2026-12-08):** the same popup as desktop, with the
+same width, 240px max-height, flip rule and keyboard behaviour. Option rows
+stay 48px tall on a phone (five rows show), so the target floor in
+`accessibility.md` holds. No second modal, no focus trap.
+
+**Phone, deferred (2026-12-08) to a follow-up story, with the "Recent"
+group:** activating the field opens a **zone picker sheet** — a bottom sheet
+at `100dvh` stacked on the event sheet, title "Time zone" (`<h2>`), a Close
+button, the combobox input focused with the list always expanded and filling
+the remaining height. Choosing an option, Close, Escape or the system Back
+closes it and returns focus to the field in the form. It is a `dialog` with
+`aria-modal="true"` and a focus trap. This is still the design for a phone:
+with the on-screen keyboard up the popup has little room, and the sheet is
+what fixes that.
 
 ## What the calendar shows when a zone is foreign
 
@@ -250,6 +348,19 @@ field, else first low one, else Title); a zone is never the first focus.
   "san fr" surfaces the alias row; "gmt+9" lists Tokyo and Seoul; `Escape`
   with the list open does not close the sheet; `Tab` moves to the checkbox
   and leaves the zone unchanged.
-- At 375px the field opens the zone picker sheet and focus returns to the
-  field on close.
+- On focus no option is active, and `Enter` then leaves the zone unchanged.
+- The cap (2026-12-08): with more than 50 zones, the default list has
+  exactly 50 options and a last row "Type a city or an offset to see more
+  time zones."; a query matching more than 50 has 50 options and "Keep
+  typing to narrow the list."; a query matching 50 or fewer has neither row.
+  The default list has the groups "Your time zone" and "All time zones" and
+  no "Recent".
+- Locked (2026-12-08), for a repeating event: each combobox and the checkbox
+  has `aria-disabled="true"` and is described by "A repeating event keeps
+  its time zone."; focusing a combobox leaves `aria-expanded="false"`;
+  typing, `↓`, `Enter` and a click on the checkbox change nothing.
+- Deferred with the picker sheet (2026-12-08), not asserted until the
+  follow-up story: at 375px the field opens the zone picker sheet and focus
+  returns to the field on close. Until then, at 375px the field opens the
+  popup list.
 - The chip name of a foreign-zone event contains "{City} time".

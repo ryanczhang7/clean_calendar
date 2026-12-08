@@ -2,7 +2,7 @@
 id: EPIC-10
 title: Events keep their day and their zone
 status: todo
-stories: [CAL-117, CAL-118, CAL-119, CAL-120, CAL-121, CAL-122, CAL-123, CAL-124, CAL-125, CAL-126, CAL-158, CAL-161, CAL-162, CAL-163]
+stories: [CAL-117, CAL-118, CAL-119, CAL-120, CAL-121, CAL-122, CAL-165, CAL-123, CAL-124, CAL-125, CAL-126, CAL-158, CAL-161, CAL-162, CAL-163, CAL-166, CAL-167]
 ---
 
 ## Goal
@@ -25,6 +25,7 @@ With the laptop's zone changed to Tokyo, every all-day event created under v1 is
 - CAL-120 - A series repeats on its own zone's clock, and an all-day series by its dates
 - CAL-121 - An all-day event is saved and shown by its dates, in any device zone
 - CAL-122 - Time zones can be searched by city, name, offset or alias
+- CAL-165 - A time zone can be chosen from a searchable list with the keyboard alone
 - CAL-123 - A timed event's time zone can be seen and changed in the form
 - CAL-124 - An event in another zone says so on the calendar
 - CAL-125 - Reminders use the event's dates and zone
@@ -33,6 +34,8 @@ With the laptop's zone changed to Tokyo, every all-day event created under v1 is
 - CAL-161 - An event made repeating by a v1 update takes its series' zone
 - CAL-162 - The zone triggers look a zone id up once when both ends name the same zone
 - CAL-163 - An override keeps the dates a v2 write names together with new times
+- CAL-166 - A repeating event's time zone can be changed
+- CAL-167 - On a phone a time zone is picked in its own sheet, with recent zones first
 
 ## Deliberately not in this epic
 
