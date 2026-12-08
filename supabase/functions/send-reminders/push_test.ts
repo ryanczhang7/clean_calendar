@@ -34,6 +34,8 @@ const PAYLOAD = {
   startsAt: "2026-11-03T09:30:00+00:00",
   allDay: false,
   location: "12 High Street",
+  // CAL-125 Block 4: PushPayload gains a required startTz (null or an id).
+  startTz: "Europe/London",
 };
 
 type SendCall = { sub: unknown; body: string; options: unknown };

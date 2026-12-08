@@ -4,7 +4,11 @@ import {
   type Occurrence,
   type Recurrence,
 } from "../../../shared/recurrence.ts";
-import { WINDOW_MS } from "./handler.ts";
+import {
+  occurrenceFireAt,
+  payloadForOccurrence,
+  WINDOW_MS,
+} from "./handler.ts";
 import {
   expansionRange,
   liveTemplate,
@@ -19,6 +23,7 @@ import {
   toOverride,
   toRecurrence,
   toSeries,
+  zoneOf,
 } from "./materialise.ts";
 
 // CAL-029 Contract Block 2: materialise.ts is pure - rows in, a plan out. Every
@@ -258,6 +263,9 @@ Deno.test("toSeries maps the row to camel case, parses the instants, and carries
     location: "Leisure centre",
     notes: "bring a lock",
     recurrence: { freq: "weekly", until: null, tz: "Europe/London" },
+    startDate: null,
+    endDate: null,
+    startTz: null,
   });
   const allDay = toSeries(
     seriesRow({
@@ -295,6 +303,8 @@ Deno.test("toOverride maps to camel case, parses instants, and keeps null as nul
       allDay: false,
       location: "Pool",
       notes: "moved",
+      startDate: null,
+      endDate: null,
     },
   );
   assertEquals(toOverride(override("2026-11-03", { cancelled: true })), {
@@ -307,6 +317,8 @@ Deno.test("toOverride maps to camel case, parses instants, and keeps null as nul
     allDay: null,
     location: null,
     notes: null,
+    startDate: null,
+    endDate: null,
   });
 });
 
@@ -429,6 +441,7 @@ Deno.test("AC-1: a candidate is the row's id, minutes_before and sent_at joined 
         "2026-11-02T08:30:00.000Z",
         "2026-11-02T09:30:00.000Z",
       ),
+      startTz: "UTC",
     },
   ]);
 });
@@ -614,6 +627,7 @@ Deno.test("AC-2: an occurrence moved to 10:00 is still materialised, and its can
         "2026-11-02T11:00:00.000Z",
         { title: "Gym (late)" },
       ),
+      startTz: "UTC",
     },
   ]);
 });
@@ -655,6 +669,7 @@ Deno.test("AC-4: run Monday 26 October 08:31Z with that row embedded, the candid
         "2026-10-26T09:00:00.000Z",
         "2026-10-26T10:00:00.000Z",
       ),
+      startTz: "Europe/London",
     },
   ]);
 });
@@ -765,4 +780,425 @@ Deno.test("a series in an unknown zone is skipped with the expander's message, c
     candidates: [],
     skipped: [{ seriesId: "s-mars", reason: message }],
   });
+});
+
+// ================================================================ CAL-125
+//
+// CAL-125 Contract Blocks 0, 1, 2 and 5: the series read carries start_date,
+// end_date and start_tz; `plan` hands them to the expander and labels each
+// candidate with Block 0's zone. SETTLED (AC-2): the keys and instants are
+// Block 1's, read out, never derived; the v1 reading of each is in the
+// assertion message.
+
+const CHICAGO = "America/Chicago";
+const TOKYO = "Asia/Tokyo";
+
+// ---------------------------------------------------------------- zoneOf
+
+Deno.test("CAL-125 Block 0: zoneOf is the FIRST non-null candidate when isZone accepts it, else null - it never falls through past an unknown zone", () => {
+  assertEquals(zoneOf(TOKYO), TOKYO);
+  assertEquals(zoneOf(null, TOKYO), TOKYO, "a null candidate is skipped");
+  assertEquals(zoneOf(undefined, null, CHICAGO), CHICAGO);
+  assertEquals(zoneOf(TOKYO, CHICAGO), TOKYO, "the first non-null wins");
+  assertEquals(
+    zoneOf("Mars/Olympus", CHICAGO),
+    null,
+    "fell through to a later zone past an unknown one (CAL-120 PO decision 3)",
+  );
+  assertEquals(zoneOf("Mars/Olympus"), null);
+  assertEquals(zoneOf("+05:00"), null, "a bare offset is no zone");
+  assertEquals(zoneOf(), null);
+  assertEquals(zoneOf(null, undefined), null);
+});
+
+// ---------------------------------------------------------------- toSeries / toOverride
+
+Deno.test("CAL-125 Block 2: toSeries carries start_date, end_date and start_tz as startDate, endDate and startTz - start_tz verbatim, not through zoneOf", () => {
+  const s = toSeries(
+    seriesRow({
+      id: "s-dated",
+      starts_at: "2027-03-13T00:00:00+00:00",
+      ends_at: "2027-03-14T00:00:00+00:00",
+      all_day: true,
+      start_date: "2027-03-13",
+      end_date: "2027-03-13",
+      start_tz: CHICAGO,
+    }),
+    UTC_DAILY,
+  );
+  assertEquals(s.startDate, "2027-03-13");
+  assertEquals(s.endDate, "2027-03-13");
+  assertEquals(s.startTz, CHICAGO);
+  const mars = toSeries(
+    seriesRow({
+      id: "s-mars",
+      starts_at: "2027-03-13T15:00:00+00:00",
+      ends_at: "2027-03-13T16:00:00+00:00",
+      start_tz: "Mars/Olympus",
+    }),
+    UTC_DAILY,
+  );
+  assertEquals(
+    mars.startTz,
+    "Mars/Olympus",
+    "an unknown start_tz must reach the expander, which throws and is skipped",
+  );
+});
+
+Deno.test("CAL-125 Block 2: toOverride carries start_date and end_date and no zone (Override has none)", () => {
+  assertEquals(
+    toOverride(override("2027-03-14", {
+      start_date: "2027-03-15",
+      end_date: "2027-03-15",
+      start_tz: CHICAGO,
+    })),
+    {
+      occurrenceDate: "2027-03-14",
+      cancelled: false,
+      title: null,
+      kindId: null,
+      startsAt: null,
+      endsAt: null,
+      allDay: null,
+      location: null,
+      notes: null,
+      startDate: "2027-03-15",
+      endDate: "2027-03-15",
+    },
+  );
+});
+
+// ---------------------------------------------------------------- AC-2: the all-day series
+
+/** Block 1's all-day series: daily 13 to 15 March 2027 in Chicago, -540. */
+function allDaySeries(
+  startsAt: string,
+  endsAt: string,
+  fields: Partial<SeriesRow> = {},
+): SeriesRow {
+  return seriesRow({
+    id: "s-allday",
+    starts_at: startsAt,
+    ends_at: endsAt,
+    all_day: true,
+    start_date: "2027-03-13",
+    end_date: "2027-03-13",
+    start_tz: CHICAGO,
+    recurrence: { freq: "daily", until: "2027-03-15", tz: CHICAGO },
+    reminders: [template("t-allday", -540)],
+    ...fields,
+  });
+}
+const ALLDAY_SHAPES: [string, SeriesRow][] = [
+  [
+    "CAL-121 shape",
+    allDaySeries("2027-03-13T00:00:00+00:00", "2027-03-14T00:00:00+00:00"),
+  ],
+  [
+    "v1 shape",
+    allDaySeries("2027-03-13T06:00:00+00:00", "2027-03-14T06:00:00+00:00"),
+  ],
+];
+/** Holds all three days in [now - 5 min, now + 48 h). */
+const MAR13_NOON = new Date("2027-03-13T12:00:00.000Z");
+const WITH_ROWS = [
+  template("t-allday", -540),
+  materialised("m-13", "2027-03-13", -540),
+  materialised("m-14", "2027-03-14", -540),
+  materialised("m-15", "2027-03-15", -540),
+];
+
+Deno.test("CAL-125 AC-2: in both stored shapes the all-day series is materialised under its three dates, 13, 14 and 15 March", () => {
+  for (const [shape, series] of ALLDAY_SHAPES) {
+    const p = plan([series], MAR13_NOON);
+    assertEquals(p.skipped, [], shape);
+    assertEquals(
+      p.inserts.map((i: NewReminder) => i.occurrence_date),
+      ["2027-03-13", "2027-03-14", "2027-03-15"],
+      `${shape}: the v1 reading of the CAL-121 shape keys it a day early (2027-03-12 onwards)`,
+    );
+    assertEquals(
+      p.inserts.map((i: NewReminder) => i.minutes_before),
+      [-540, -540, -540],
+    );
+  }
+});
+
+Deno.test("CAL-125 AC-2: in both stored shapes the three reminders fire at 09:00 on Chicago's clock across the spring-forward - 15:00Z, 14:00Z, 14:00Z", () => {
+  for (const [shape, series] of ALLDAY_SHAPES) {
+    const p = plan([{ ...series, reminders: WITH_ROWS }], MAR13_NOON);
+    assertEquals(
+      p.candidates.map((c: OccurrenceReminder) => c.id),
+      ["m-13", "m-14", "m-15"],
+      shape,
+    );
+    assertEquals(
+      p.candidates.map((c: OccurrenceReminder) => c.startTz),
+      [CHICAGO, CHICAGO, CHICAGO],
+      `${shape}: the candidates' zone`,
+    );
+    assertEquals(
+      p.candidates.map((c: OccurrenceReminder) =>
+        occurrenceFireAt(c).toISOString()
+      ),
+      [
+        "2027-03-13T15:00:00.000Z",
+        "2027-03-14T14:00:00.000Z",
+        "2027-03-15T14:00:00.000Z",
+      ],
+      `${shape}: the v1 reading fires the CAL-121 shape at 09:00Z and the v1 shape's 14 March at 15:00Z (10:00 CDT)`,
+    );
+    assertEquals(
+      p.candidates.map((c: OccurrenceReminder) => c.occurrence.startDate),
+      ["2027-03-13", "2027-03-14", "2027-03-15"],
+      `${shape}: each occurrence carries its date`,
+    );
+  }
+});
+
+// ---------------------------------------------------------------- AC-2: the timed series
+
+/** Block 1's timed series: weekly 09:00 CST from 7 March 2027, 30 minutes. */
+const TIMED = seriesRow({
+  id: "s-timed",
+  starts_at: "2027-03-07T15:00:00+00:00",
+  ends_at: "2027-03-07T16:00:00+00:00",
+  start_tz: CHICAGO,
+  // Writers keep these equal; split here so the test can tell which is read.
+  recurrence: { freq: "weekly", until: null, tz: TOKYO },
+  reminders: [template("t-timed", 30)],
+});
+
+Deno.test("CAL-125 AC-2: a timed series repeats on its start_tz - keyed 7, 14 and 21 March, not recurrence.tz's 8, 15 and 22", () => {
+  const runs: [string, string][] = [
+    ["2027-03-07T14:00:00.000Z", "2027-03-07"],
+    ["2027-03-14T13:00:00.000Z", "2027-03-14"],
+    ["2027-03-21T13:00:00.000Z", "2027-03-21"],
+  ];
+  for (const [now, key] of runs) {
+    const p = plan([TIMED], new Date(now));
+    assertEquals(p.skipped, []);
+    assertEquals(
+      p.inserts.map((i: NewReminder) => i.occurrence_date),
+      [key],
+      `run at ${now}: the v1 reading (Tokyo) keys the occurrence a day later`,
+    );
+  }
+});
+
+Deno.test("CAL-125 AC-2: the timed series' 14 March reminder fires at 13:30Z (09:00 CDT less 30 min) and is labelled Chicago", () => {
+  const p = plan(
+    [{
+      ...TIMED,
+      reminders: [
+        template("t-timed", 30),
+        materialised("m-14", "2027-03-14", 30),
+      ],
+    }],
+    new Date("2027-03-14T13:30:00.000Z"),
+  );
+  assertEquals(
+    p.candidates.map((c: OccurrenceReminder) => c.id),
+    ["m-14"],
+    "the v1 reading keys the occurrence 2027-03-15, so m-14 is no candidate",
+  );
+  const c = p.candidates[0]!;
+  assertEquals(c.occurrence.startsAt.toISOString(), "2027-03-14T14:00:00.000Z");
+  assertEquals(
+    occurrenceFireAt(c).toISOString(),
+    "2027-03-14T13:30:00.000Z",
+    "v1 reading: 2027-03-14T15:00Z start",
+  );
+  assertEquals(c.startTz, CHICAGO);
+  const payload = payloadForOccurrence(c);
+  assertEquals(payload.startTz, CHICAGO);
+  assertEquals(
+    "startDate" in payload,
+    false,
+    "a timed payload has a startDate",
+  );
+});
+
+// ---------------------------------------------------------------- Block 2: overrides
+
+const ALLDAY_WITH_14 = allDaySeries(
+  "2027-03-13T00:00:00+00:00",
+  "2027-03-14T00:00:00+00:00",
+  {
+    reminders: [
+      template("t-allday", -540),
+      materialised("m-14", "2027-03-14", -540),
+    ],
+  },
+);
+
+Deno.test("CAL-125 Block 2 (PO decision 4): an override's own start_tz wins for its occurrence - Tokyo fires at 2027-03-14T00:00Z and labels the payload Tokyo", () => {
+  const series: SeriesRow = {
+    ...ALLDAY_WITH_14,
+    event_overrides: [override("2027-03-14", {
+      start_date: "2027-03-14",
+      end_date: "2027-03-14",
+      start_tz: TOKYO,
+    })],
+  };
+  const p = plan([series], new Date("2027-03-14T00:00:00.000Z"));
+  const c = p.candidates.find((x: OccurrenceReminder) => x.id === "m-14");
+  assertEquals(c?.startTz, TOKYO, "the series' Chicago was used");
+  assertEquals(
+    occurrenceFireAt(c!).toISOString(),
+    "2027-03-14T00:00:00.000Z",
+    "Chicago's reading is 14:00Z",
+  );
+  const payload = payloadForOccurrence(c!);
+  assertEquals(payload.startTz, TOKYO);
+  assertEquals(payload.startDate, "2027-03-14");
+});
+
+Deno.test("CAL-125 Block 2: an override a v1 client moved a day later stays keyed 14 March, fires at 2027-03-15T14:00Z and carries startDate 2027-03-15", () => {
+  const series: SeriesRow = {
+    ...ALLDAY_WITH_14,
+    event_overrides: [override("2027-03-14", {
+      starts_at: "2027-03-15T05:00:00+00:00",
+      ends_at: "2027-03-16T05:00:00+00:00",
+      start_date: "2027-03-15",
+      end_date: "2027-03-15",
+      start_tz: CHICAGO,
+    })],
+  };
+  // Planned while the GENERATED 14 March span [14 Mar 00:00Z, 15 Mar 00:00Z)
+  // is still in range: `expand` tests the range against the generated span,
+  // not the moved one, so a run at the fire instant itself (15 March 14:00Z)
+  // no longer finds this occurrence. That limit is shared/recurrence.ts's and
+  // v1's, out of this story's scope; see the handoff (Contract Block 2 amended).
+  const p = plan([series], new Date("2027-03-14T12:00:00.000Z"));
+  const c = p.candidates.find((x: OccurrenceReminder) => x.id === "m-14");
+  assertEquals(c?.occurrence.occurrenceDate, "2027-03-14");
+  assertEquals(c?.startTz, CHICAGO);
+  assertEquals(
+    occurrenceFireAt(c!).toISOString(),
+    "2027-03-15T14:00:00.000Z",
+    "firing by the placed instant (UTC midnight of 15 March) + 540 min gives 2027-03-15T09:00Z",
+  );
+  const payload = payloadForOccurrence(c!);
+  assertEquals(payload.startDate, "2027-03-15");
+  assertEquals(payload.startsAt, "2027-03-15T05:00:00.000Z");
+});
+
+Deno.test("CAL-125 Block 2 / AC-3: an override with the three new keys null or absent changes nothing about its occurrence's zone or date", () => {
+  const variants: [string, OverrideRow][] = [
+    ["absent", override("2027-03-14", { title: "Day two" })],
+    [
+      "null",
+      override("2027-03-14", {
+        title: "Day two",
+        start_date: null,
+        end_date: null,
+        start_tz: null,
+      }),
+    ],
+  ];
+  for (const [label, o] of variants) {
+    const p = plan(
+      [{ ...ALLDAY_WITH_14, event_overrides: [o] }],
+      new Date("2027-03-14T14:00:00.000Z"),
+    );
+    const c = p.candidates.find((x: OccurrenceReminder) => x.id === "m-14");
+    assertEquals(c?.occurrence.title, "Day two", label);
+    assertEquals(c?.startTz, CHICAGO, `${label}: the zone changed`);
+    assertEquals(c?.occurrence.startDate, "2027-03-14", `${label}: the date`);
+    assertEquals(
+      occurrenceFireAt(c!).toISOString(),
+      "2027-03-14T14:00:00.000Z",
+      label,
+    );
+  }
+});
+
+// ---------------------------------------------------------------- Block 5: nulls and unknown zones
+
+Deno.test("CAL-125 Block 5 / AC-3: a series with no new keys repeats on recurrence.tz as before, and its candidates carry recurrence.tz as startTz", () => {
+  const row: SeriesRow = {
+    ...LONDON,
+    reminders: [
+      template("t-london", 30),
+      materialised("m-26", "2026-10-26", 30),
+    ],
+  };
+  const p = plan([row], new Date("2026-10-26T08:31:00.000Z"));
+  assertEquals(p.candidates.map((c: OccurrenceReminder) => c.startTz), [
+    "Europe/London",
+  ]);
+  assertEquals(
+    occurrenceFireAt(p.candidates[0]!).toISOString(),
+    "2026-10-26T08:30:00.000Z",
+  );
+});
+
+Deno.test("CAL-125 Block 5: a TIMED series whose start_tz isZone refuses is skipped with the expander's message, and the next series is planned", () => {
+  const mars: SeriesRow = {
+    ...DAILY,
+    id: "s-mars-tz",
+    start_tz: "Mars/Olympus",
+    reminders: [template("t-mars", 30)],
+  };
+  let message = "";
+  try {
+    expand(
+      {
+        id: "s-mars-tz",
+        title: "x",
+        kindId: "k",
+        startsAt: new Date("2026-11-02T08:30:00Z"),
+        endsAt: new Date("2026-11-02T09:30:00Z"),
+        allDay: false,
+        location: null,
+        notes: null,
+        recurrence: UTC_DAILY,
+        startTz: "Mars/Olympus",
+      },
+      [],
+      { start: MON_0800, end: new Date("2026-11-04T08:00:00Z") },
+    );
+  } catch (err) {
+    message = String((err as Error).message);
+  }
+  assertEquals(
+    message.includes("Mars/Olympus"),
+    true,
+    `expand did not throw a message naming the zone: "${message}"`,
+  );
+  const p = plan([mars, WEEKLY], MON_0800);
+  assertEquals(p.skipped, [{ seriesId: "s-mars-tz", reason: message }]);
+  assertEquals(p.inserts, [
+    { event_id: "s-weekly", occurrence_date: "2026-11-02", minutes_before: 30 },
+  ]);
+});
+
+Deno.test("CAL-125 Block 5: a DATED series whose start_tz isZone refuses is not skipped; its candidates have startTz null - not recurrence.tz - and fire by the occurrence's instant", () => {
+  const series = allDaySeries(
+    "2027-03-13T00:00:00+00:00",
+    "2027-03-14T00:00:00+00:00",
+    { start_tz: "Mars/Olympus", reminders: WITH_ROWS },
+  );
+  const p = plan([series], MAR13_NOON);
+  assertEquals(p.skipped, []);
+  assertEquals(p.candidates.map((c: OccurrenceReminder) => c.startTz), [
+    null,
+    null,
+    null,
+  ], "fell through to recurrence.tz Chicago past the unknown start_tz");
+  assertEquals(
+    p.candidates.map((c: OccurrenceReminder) =>
+      occurrenceFireAt(c).toISOString()
+    ),
+    [
+      "2027-03-13T09:00:00.000Z",
+      "2027-03-14T09:00:00.000Z",
+      "2027-03-15T09:00:00.000Z",
+    ],
+  );
+  const payload = payloadForOccurrence(p.candidates[1]!);
+  assertEquals(payload.startTz, null);
+  assertEquals("startDate" in payload, false);
+  assertEquals(payload.startsAt, "2027-03-14T00:00:00.000Z");
 });
