@@ -209,7 +209,7 @@ export function ZoneCombobox(props: {
         className={styles.option}
         onClick={() => choose(item.zone)}
       >
-        {item.text}
+        <span className={styles.text}>{item.text}</span>
       </li>
     );
   }
@@ -284,12 +284,12 @@ export function ZoneCombobox(props: {
           )}
           {view.cap === null ? null : (
             <li role="presentation" className={styles.cap}>
-              {view.cap}
+              <span className={styles.text}>{view.cap}</span>
             </li>
           )}
           {view.noMatch === null ? null : (
             <li role="status" className={styles.cap}>
-              {view.noMatch}
+              <span className={styles.text}>{view.noMatch}</span>
             </li>
           )}
         </ul>
