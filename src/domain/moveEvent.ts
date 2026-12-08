@@ -35,15 +35,22 @@ export const utcDay = (date: string, days = 0): number => {
 const dateOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 /** CAL-121 Block 6. The write a span asks for (Block 0, placed to stored):
- *  with both dates, the dates and their UTC midnights; else the instants. */
+ *  with both dates, the dates and their UTC midnights; else the instants.
+ *  R-3: a timed row (`allDay: false`) is never dated, whatever dates it
+ *  still carries; a `Span` has no `allDay` and is read by its dates. */
 export function spanPatch(span: {
   startsAt: Date;
   endsAt: Date;
+  allDay?: boolean;
   startDate?: string | null;
   endDate?: string | null;
 }): Pick<EventPatch, "startsAt" | "endsAt" | "startDate" | "endDate"> {
   const { startDate, endDate } = span;
-  if (typeof startDate === "string" && typeof endDate === "string") {
+  if (
+    span.allDay !== false &&
+    typeof startDate === "string" &&
+    typeof endDate === "string"
+  ) {
     return {
       startsAt: new Date(utcDay(startDate)),
       endsAt: new Date(utcDay(endDate, 1)),
