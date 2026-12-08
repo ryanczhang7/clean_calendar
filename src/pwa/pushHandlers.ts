@@ -76,7 +76,7 @@ export function reminderBody(p: ReminderPayload, timeZone?: string): string {
   if (p.allDay) return "All day";
   const at = new Date(p.startsAt);
   const device = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  let time = hhmm(at, device);
+  let time = hhmm(at, timeZone);
   const tz = p.startTz;
   // Foreign by offset at startsAt, never by id (design, "foreign").
   if (
