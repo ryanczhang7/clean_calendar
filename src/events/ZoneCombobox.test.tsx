@@ -1,4 +1,11 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type JSX, type KeyboardEvent, useState } from "react";
 import { describe, expect, it, type Mock, vi } from "vitest";
@@ -764,5 +771,40 @@ describe("ZoneCombobox (AC-1): a UTC device with the other UTC spelling chosen (
     await user.keyboard("{Enter}");
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith("Etc/UTC");
+  });
+});
+
+// Return 2 to RED (diff review round 2; ## Regressions R-8).
+
+describe("ZoneCombobox (AC-1): a mouse reopen keeps the label selected (R-8)", () => {
+  it("on the focused, closed, unlocked field a mouseup has its default prevented, so the press cannot collapse the selected label; an open field and a locked field leave mouseup alone", async () => {
+    const { user, input } = setup({ zoneIds: SMALL });
+    await user.tab();
+    await user.keyboard("{Escape}");
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    expect(
+      fireEvent.mouseUp(input),
+      "focused, closed, unlocked: mouseup's default is prevented",
+    ).toBe(false);
+
+    // Contrast: the open field leaves mouseup alone (the caret may be placed).
+    await user.keyboard("{ArrowDown}");
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    expect(
+      fireEvent.mouseUp(input),
+      "open: mouseup's default is not prevented",
+    ).toBe(true);
+
+    // Contrast: a locked field, focused and closed, leaves mouseup alone.
+    cleanup();
+    const locked = setup({ zoneIds: SMALL, locked: true });
+    await locked.user.tab();
+    expect(locked.input).toHaveFocus();
+    expect(locked.input).toHaveAttribute("aria-expanded", "false");
+    expect(
+      fireEvent.mouseUp(locked.input),
+      "locked: mouseup's default is not prevented",
+    ).toBe(true);
   });
 });
