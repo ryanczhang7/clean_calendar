@@ -197,6 +197,15 @@ export function ZoneCombobox(props: {
     open();
   }
 
+  /** On a focused, closed field the press's mouseup would collapse the
+   *  label `onClick` is about to select (mouseup comes before click). The
+   *  first click on an unfocused field finds the list already open (focus
+   *  opened it on mousedown), so its caret placement is left alone. */
+  function onMouseUp(e: MouseEvent<HTMLInputElement>) {
+    if (locked || list !== null) return;
+    if (e.currentTarget === document.activeElement) e.preventDefault();
+  }
+
   function onTextChange(e: ChangeEvent<HTMLInputElement>) {
     if (locked) return;
     const text = e.currentTarget.value;
@@ -313,6 +322,7 @@ export function ZoneCombobox(props: {
         value={shownText}
         onFocus={onFocus}
         onClick={onClick}
+        onMouseUp={onMouseUp}
         onBlur={close}
         onChange={onTextChange}
         onKeyDown={onKeyDown}
