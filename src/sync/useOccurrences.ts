@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { expand, type Override } from "../../shared/recurrence";
+import { expand, isDated, type Override } from "../../shared/recurrence";
 import type { Event, EventOverride } from "../data/rows";
 import { type EventsStore, eventsInRange, eventsStore } from "./eventsStore";
 import { type OverridesStore, overridesStore } from "./overridesStore";
@@ -69,6 +69,17 @@ function spanDays(startDate: string, endDate: string): number {
   );
 }
 
+/** CAL-121 Block 2. A dated all-day event on the device's midnights of its
+ *  dates (Block 0); any other event, the same object. */
+export function placed(event: Event): Event {
+  if (!isDated(event)) return event;
+  return {
+    ...event,
+    startsAt: localMidnight(event.startDate),
+    endsAt: localMidnight(event.endDate, 1), // CAL-121 placed end
+  };
+}
+
 /** Pure: `[start, end)`, half-open, as eventsInRange. Inputs are not touched. */
 export function occurrencesIn(
   events: readonly Event[],
@@ -88,10 +99,7 @@ export function occurrencesIn(
     const own = overrides.filter((o) => o.eventId === event.id).map(toOverride);
     const series = { ...event, recurrence };
     // Block 2's definition of a dated series, as expand reads it.
-    const dated =
-      event.allDay &&
-      typeof event.startDate === "string" &&
-      typeof event.endDate === "string";
+    const dated = isDated(event);
     const range = dated
       ? { start: floating(start), end: floating(end) }
       : { start, end };
@@ -133,7 +141,9 @@ export function occurrencesIn(
       out.push(occurrence);
     }
   }
-  out.push(...eventsInRange(plain, start, end));
+  // CAL-121 Block 2: placed before the range filter, so a row is in range by
+  // its dates on this device, not by the instants another device stored.
+  out.push(...eventsInRange(plain.map(placed), start, end)); // CAL-121 placed
   return out.sort(
     (a, b) =>
       a.startsAt.getTime() - b.startsAt.getTime() ||

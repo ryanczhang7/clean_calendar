@@ -26,6 +26,7 @@ import {
   type Span,
   STEP_MINUTES,
   seriesSpan,
+  spanPatch,
 } from "../domain/moveEvent";
 import { type EditScope, EditScopeDialog } from "../events/EditScopeDialog";
 import {
@@ -288,13 +289,11 @@ function useEventEdits(
       setPending({ kind: "move", event, span, text, focusAfter });
       return;
     }
-    const before = { startsAt: event.startsAt, endsAt: event.endsAt };
+    // CAL-121 Block 7: a dated all-day event is written, and undone, by its
+    // dates at their UTC midnights; anything else by its two instants.
+    const before = spanPatch(event);
     const ok = await written(
-      actions.updateEvent(
-        event.id,
-        { startsAt: span.startsAt, endsAt: span.endsAt },
-        event.updatedAt,
-      ),
+      actions.updateEvent(event.id, spanPatch(span), event.updatedAt),
       text,
       // The undo carries the token the move produced (Block 3).
       (row) => actions.updateEvent(event.id, before, row.updatedAt),

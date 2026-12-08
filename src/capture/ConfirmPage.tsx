@@ -26,6 +26,7 @@ import { EventForm } from "../events/EventForm";
 import { SAVE_FAILED } from "../events/EventSheet";
 import { type EventActions, eventActions } from "../sync/eventActions";
 import { type KindsStore, useKinds } from "../sync/kindsStore";
+import { placed } from "../sync/useOccurrences";
 import { useMaybeToast } from "../ui/Toast";
 import type { CaptureHandoff } from "./captureClient";
 import {
@@ -316,12 +317,14 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
     await jobs.setStatus(jobId, "confirmed");
     const row = result.row;
     const state = { focusEventId: row.id };
-    navigate(periodPath(periodOf(readView(), row.startsAt, phone)), { state });
+    // CAL-121 Block 8: the stored row placed on this device's days first.
+    const shownAt = placed(row).startsAt;
+    navigate(periodPath(periodOf(readView(), shownAt, phone)), { state });
     toast?.showToast({
       text: `Added ${row.title}`,
       action: {
         label: "View",
-        onClick: () => navigate(`/day/${dayKey(row.startsAt)}`, { state }),
+        onClick: () => navigate(`/day/${dayKey(shownAt)}`, { state }),
       },
     });
   };
