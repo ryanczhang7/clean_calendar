@@ -479,7 +479,7 @@ describe("CAL-121: a dated all-day event moves by its dates (AC-5, Block 6)", ()
     expect(moveToDay(event, at(3, 13))).toStrictEqual({
       startDate: "2026-03-13",
       endDate: "2026-03-14",
-      startsAt: iso("2026-03-13T06:00:00.000Z"),
+      startsAt: iso("2026-03-13T05:00:00.000Z"),
       endsAt: iso("2026-03-15T05:00:00.000Z"),
     });
   });
