@@ -2,7 +2,7 @@
 id: EPIC-16
 title: Loose ends from v1
 status: todo
-stories: [CAL-156, CAL-157]
+stories: [CAL-156, CAL-157, CAL-164]
 ---
 
 ## Goal
@@ -21,6 +21,7 @@ Two open items from the v1 audits that are cheap, touch files no v2 story touche
 
 - CAL-156 - The app's version is the released one, stated once
 - CAL-157 - The mutation run has a concurrency cap
+- CAL-164 - A green coverage run stands in for unit, and unit still runs alone every week (2026-12-08, harness runtime audit round 2, item 1)
 
 ## Deliberately not in this epic
 
