@@ -487,6 +487,26 @@ describe("reminderBody restates a foreign zone's time with its city (CAL-125 AC-
   ])("not foreign: %s", (_label, p, device, body) => {
     expect(reminderBody(p, device)).toBe(body);
   });
+
+  test("not foreign: a device zone this runtime cannot format is no zone, and the body is the device's own time (CAL-125 R-2; v1 reading)", async () => {
+    // With no second argument the device's zone is resolvedOptions().timeZone;
+    // a runtime can report a name it cannot itself format. The stub is set
+    // INSIDE inZone, so inZone's own resolvedOptions() read is untouched.
+    const body = await inZone(LA, async () => {
+      const original = Intl.DateTimeFormat.prototype.resolvedOptions;
+      const spy = vi
+        .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+        .mockImplementation(function (this: Intl.DateTimeFormat) {
+          return { ...original.call(this), timeZone: "Etc/Unknown" };
+        });
+      try {
+        return reminderBody({ ...TIMED, startTz: TOKYO });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+    expect(body).toBe("03:05");
+  });
 });
 
 describe("reminderUrl opens an all-day payload on its startDate, on a device in any zone (CAL-125 AC-6, Block 6)", () => {
