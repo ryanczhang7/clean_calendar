@@ -262,6 +262,23 @@ function inZone<T>(tz: string, fn: () => T): T {
   }
 }
 
+/** CAL-121: `inZone` for an async case (a render and a save), asserting the
+ *  switch took effect; the zone NAME in force before is restored. */
+async function inZoneAsync<T>(tz: string, fn: () => Promise<T>): Promise<T> {
+  const before =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  process.env.TZ = tz;
+  try {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+    return await fn();
+  } finally {
+    process.env.TZ = before;
+  }
+}
+
+/** CAL-121: the device zone, read when called (Block 3's rule). */
+const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 let media: ReturnType<typeof installMatchMedia>;
 
 beforeEach(() => {
@@ -281,7 +298,9 @@ describe("proposalToFormValue: the form's first value (AC-7, Block 4)", () => {
   const NOW = new Date(2026, 9, 26, 14, 20, 30);
   const KINDS = [GYM, DINING, TRAVEL];
 
-  it("a full proposal: title, kind, dates, times and location; notes empty", () => {
+  // Rewritten in CAL-121's RED (Block 3): newEventValue carries the device
+  // zone on both sides, so the form's first value does too.
+  it("a full proposal: title, kind, dates, times and location; notes empty; both zones the device's", () => {
     expect(
       proposalToFormValue(
         { ...PROPOSAL, endsAt: nov(3, 21, 0).toISOString() },
@@ -301,6 +320,8 @@ describe("proposalToFormValue: the form's first value (AC-7, Block 4)", () => {
       repeat: "none",
       repeatEnds: "never",
       repeatUntil: "",
+      startTz: deviceZone(),
+      endTz: deviceZone(),
     });
   });
 
@@ -674,7 +695,9 @@ describe('"Show what was captured" (AC-7, Block 4)', () => {
 });
 
 describe('"Save event" (AC-5, Block 4)', () => {
-  it('creates the event with the proposal\'s values, origin "capture" and the job id', async () => {
+  // Rewritten in CAL-121's RED (Block 4): the saved event carries the zone the
+  // form had - the device's (newEventValue) - on both sides.
+  it('creates the event with the proposal\'s values, origin "capture", the job id and the device zone on both sides', async () => {
     const { user, actions } = renderConfirm();
     await formReady();
     await user.click(saveButton());
@@ -690,10 +713,13 @@ describe('"Save event" (AC-5, Block 4)', () => {
       origin: "capture",
       recurrence: null,
       captureJobId: JOB_ID,
+      startTz: deviceZone(),
+      endTz: deviceZone(),
     });
   });
 
-  it("saves the EDITED values, not the proposal's", async () => {
+  // Rewritten in CAL-121's RED (Block 4): the zones, as above.
+  it("saves the EDITED values, not the proposal's, with the device zone on both sides", async () => {
     const { user, actions } = renderConfirm();
     await formReady();
     await user.clear(titleBox());
@@ -716,6 +742,8 @@ describe('"Save event" (AC-5, Block 4)', () => {
       origin: "capture",
       recurrence: null,
       captureJobId: JOB_ID,
+      startTz: deviceZone(),
+      endTz: deviceZone(),
     });
   });
 
@@ -1296,7 +1324,8 @@ describe('"Save event" waits for Title and Start (AC-6, Block 4)', () => {
 });
 
 describe("an empty end is filled at Save (PO decision 3, Block 4)", () => {
-  it("timed: the end opens empty and is saved as start + 1 h", async () => {
+  // Rewritten in CAL-121's RED (Block 4): the device zone on both sides.
+  it("timed: the end opens empty and is saved as start + 1 h, with the device zone on both sides", async () => {
     const { user, actions } = renderConfirm({
       state: marked({ endsAt: null }, { missing: ["endsAt"] }),
     });
@@ -1317,26 +1346,44 @@ describe("an empty end is filled at Save (PO decision 3, Block 4)", () => {
       origin: "capture",
       recurrence: null,
       captureJobId: JOB_ID,
+      startTz: deviceZone(),
+      endTz: deviceZone(),
     });
   });
 
-  it("all day: the end date opens empty and is saved as the same day", async () => {
-    const { user, actions } = renderConfirm({
-      state: marked(
-        { allDay: true, startsAt: "2026-11-03", endsAt: null },
-        { missing: ["endsAt"] },
-      ),
+  // Rewritten in CAL-121's RED (Block 4): saved by its date at UTC midnights,
+  // on a device west of UTC where a local midnight is not one.
+  it("all day, on a device in Los Angeles: the end date opens empty and is saved as the same day, 3 Nov 00:00Z to 4 Nov 00:00Z, dated 3 Nov", async () => {
+    await inZoneAsync("America/Los_Angeles", async () => {
+      const { user, actions } = renderConfirm({
+        state: marked(
+          { allDay: true, startsAt: "2026-11-03", endsAt: null },
+          { missing: ["endsAt"] },
+        ),
+      });
+      await formReady();
+      expect(field("End date")).toHaveValue("");
+      await user.click(saveButton());
+      await waitFor(() => expect(actions.createEvent).toHaveBeenCalledTimes(1));
+      const saved = actions.createEvent.mock.calls[0]?.[0];
+      expect([
+        saved?.allDay,
+        saved?.startsAt,
+        saved?.endsAt,
+        saved?.startDate,
+        saved?.endDate,
+        saved?.startTz,
+        saved?.endTz,
+      ]).toStrictEqual([
+        true,
+        new Date("2026-11-03T00:00:00.000Z"),
+        new Date("2026-11-04T00:00:00.000Z"),
+        "2026-11-03",
+        "2026-11-03",
+        "America/Los_Angeles",
+        "America/Los_Angeles",
+      ]);
     });
-    await formReady();
-    expect(field("End date")).toHaveValue("");
-    await user.click(saveButton());
-    await waitFor(() => expect(actions.createEvent).toHaveBeenCalledTimes(1));
-    const saved = actions.createEvent.mock.calls[0]?.[0];
-    expect([saved?.allDay, saved?.startsAt, saved?.endsAt]).toStrictEqual([
-      true,
-      nov(3),
-      nov(4),
-    ]);
   });
 
   it("a missing start and end: the owner fills the start, the end stays empty, and the save ends an hour after the start they chose", async () => {
@@ -1708,5 +1755,85 @@ describe("CAL-115 the review screen's field order (AC-2, Block 5)", () => {
       )
       .map(([name]) => name);
     expect(order).toEqual(named.map(([name]) => name));
+  });
+});
+
+// CAL-121 Contract, Block 8. Not a criterion: a consequence of AC-1. The row
+// createEvent answers with is a STORED row - an all-day event at UTC midnights
+// with its dates - so west of UTC its startsAt is the evening before on the
+// device's clock. After the save the page navigates, and its toast's "View"
+// opens a day, by placed(row).startsAt: the device's midnight of startDate.
+// The fake below answers with the UTC midnights and dates EXPLICITLY (not the
+// input it was given), so the case is red against today's code, which reads
+// the row's own startsAt. The process zone is Los Angeles, set here.
+
+/** createEvent answering with the stored row the server returns for an
+ *  all-day event dated `startDate` to `endDate`. */
+function storedAllDayActions(startDate: string, endDate: string): FakeActions {
+  const actions = fakeActions();
+  const [y, m, d] = endDate.split("-").map(Number) as [number, number, number];
+  actions.createEvent.mockImplementation(async (input) => ({
+    status: "ok",
+    row: {
+      ...input,
+      startsAt: new Date(`${startDate}T00:00:00.000Z`),
+      endsAt: new Date(Date.UTC(y, m - 1, d + 1)),
+      startDate,
+      endDate,
+      startTz: "America/Los_Angeles",
+      endTz: "America/Los_Angeles",
+      id: NEW_ID,
+      deletedAt: null,
+      createdAt: STAMP,
+      updatedAt: STAMP,
+    },
+  }));
+  return actions;
+}
+
+describe("CAL-121 Block 8: after an all-day capture is saved, the page opens the event's own day, west of UTC", () => {
+  it('an all-day proposal for 3 November saved in Los Angeles: the page lands on November\'s month, and "View" opens /day/2026-11-03, not 2 November', async () => {
+    await inZoneAsync("America/Los_Angeles", async () => {
+      const { user } = renderConfirm({
+        state: handoff({ allDay: true, startsAt: "2026-11-03", endsAt: null }),
+        actions: storedAllDayActions("2026-11-03", "2026-11-03"),
+      });
+      await formReady();
+      await user.click(saveButton());
+      await waitFor(() => expect(where()).toBe("/month/2026-11"));
+      const toast = await screen.findByText("Added Dinner at Lupa");
+      const host = toast.closest('[role="status"]') as HTMLElement;
+      await user.click(within(host).getByRole("button", { name: "View" }));
+      await waitFor(() => expect(where()).toBe("/day/2026-11-03"));
+      expect(routerState()).toStrictEqual({ focusEventId: NEW_ID });
+    });
+  });
+
+  it("an all-day proposal for 1 December saved in Los Angeles: the page lands on December's month, not November's", async () => {
+    await inZoneAsync("America/Los_Angeles", async () => {
+      const { user } = renderConfirm({
+        state: handoff({ allDay: true, startsAt: "2026-12-01", endsAt: null }),
+        actions: storedAllDayActions("2026-12-01", "2026-12-01"),
+      });
+      await formReady();
+      await user.click(saveButton());
+      await settle();
+      await waitFor(() => expect(where()).not.toBe("/capture/confirm"));
+      expect(where()).toBe("/month/2026-12");
+    });
+  });
+
+  it("with the day view last used, a 1 December all-day capture saved in Los Angeles opens /day/2026-12-01", async () => {
+    localStorage.setItem("cc.view", "day");
+    await inZoneAsync("America/Los_Angeles", async () => {
+      const { user } = renderConfirm({
+        state: handoff({ allDay: true, startsAt: "2026-12-01", endsAt: null }),
+        actions: storedAllDayActions("2026-12-01", "2026-12-01"),
+      });
+      await formReady();
+      await user.click(saveButton());
+      await waitFor(() => expect(where()).not.toBe("/capture/confirm"));
+      expect(where()).toBe("/day/2026-12-01");
+    });
   });
 });

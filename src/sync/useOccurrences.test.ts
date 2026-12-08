@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import { eventsOnDay } from "../calendar/MonthView";
 import type { Event, EventOverride } from "../data/rows";
 import { dayKey, monthGrid } from "../domain/monthGrid";
+import { clipToDay, daysFrom, weekStart } from "../domain/timeGrid";
 import { at, ev, freshDb, override } from "../test/cache-fixtures";
 import {
   type EventsSnapshot,
@@ -15,7 +16,12 @@ import {
   type OverridesStore,
   overridesStore,
 } from "./overridesStore";
-import { chipKey, occurrencesIn, useOccurrences } from "./useOccurrences";
+import {
+  chipKey,
+  occurrencesIn,
+  placed,
+  useOccurrences,
+} from "./useOccurrences";
 
 vi.mock(
   "../lib/supabase",
@@ -1144,4 +1150,373 @@ describe("CAL-120 R-5: a start-only override of a dated occurrence ends at the d
       ]);
     });
   });
+});
+
+// --- CAL-121 Contract, Block 2: a dated all-day event that does not repeat --
+//
+// AC-3 (SETTLED, Block 2's table) is tested as CAL-120's AC-6 was (owner
+// decision 2 there): pure functions, no rendering. occurrencesIn over the
+// STORED rows, asked for each view's own range, then the view's own
+// placement function in the device zone set by inZone:
+//   month - eventsOnDay over the 42 cells of monthGrid(2026, 12);
+//   week  - clipToDay(e, day) !== null over daysFrom(weekStart(3 Dec), 7),
+//           Monday 30 November to Sunday 6 December (TimeGrid's own filter);
+//   day   - the same over the single day, for 2, 3 and 4 December.
+// "On 3 December" means on that cell or day AND ON NO OTHER. Every case runs
+// the v1 reading first (the same instruments over the stored rows, no
+// occurrencesIn) and asserts Block 2's last column, so the assertion that
+// follows is known to be able to see a two-day placement. Measured outside
+// the framework too (story, Handoff: the control table).
+
+const LONDON = "Europe/London";
+
+/** Block 2's rows. Row A and C as this story's form saves them in Los
+ *  Angeles (UTC midnights); row B as v1 saved it there (LA midnights). */
+const ROW_A = ev(
+  21,
+  new Date("2026-12-03T00:00:00.000Z"),
+  new Date("2026-12-04T00:00:00.000Z"),
+  {
+    title: "Row A",
+    allDay: true,
+    startDate: "2026-12-03",
+    endDate: "2026-12-03",
+    startTz: LA,
+    endTz: LA,
+  },
+);
+const ROW_B = ev(
+  22,
+  new Date("2026-12-03T08:00:00.000Z"),
+  new Date("2026-12-04T08:00:00.000Z"),
+  {
+    title: "Row B",
+    allDay: true,
+    startDate: "2026-12-03",
+    endDate: "2026-12-03",
+    startTz: LA,
+    endTz: LA,
+  },
+);
+const ROW_C = ev(
+  23,
+  new Date("2026-12-03T00:00:00.000Z"),
+  new Date("2026-12-06T00:00:00.000Z"),
+  {
+    title: "Row C",
+    allDay: true,
+    startDate: "2026-12-03",
+    endDate: "2026-12-05",
+    startTz: LA,
+    endTz: LA,
+  },
+);
+
+/** The local midnight after `day`. */
+const dayAfter = (day: Date) =>
+  new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+
+/** December 2026's month grid, built in the CURRENT zone. */
+const decCells = () => monthGrid(2026, 12).map((c) => c.date);
+/** The week holding 3 December 2026, built in the CURRENT zone. */
+const decWeek = () => daysFrom(weekStart(new Date(2026, 11, 3)), 7);
+/** The three day views, built in the CURRENT zone. */
+const decDays = () => [2, 3, 4].map((d) => new Date(2026, 11, d));
+
+type View = "month" | "week" | "day";
+
+/** The days (dayKey) of `view` on which `events` holds event `id`. With
+ *  `place`, each view first asks occurrencesIn for its own range (each day
+ *  view for its own day); without, it reads `events` as given (v1). */
+function shownOn(
+  view: View,
+  events: Event[],
+  id: string,
+  place: boolean,
+): string[] {
+  const read = (from: Date, to: Date) =>
+    (place ? occurrencesIn(events, [], from, to) : events).filter(
+      (e) => e.id === id,
+    );
+  if (view === "month") {
+    const cells = decCells();
+    const got = read(cells[0] as Date, dayAfter(cells[41] as Date));
+    return cells.filter((day) => eventsOnDay(got, day).length > 0).map(dayKey);
+  }
+  const days = view === "week" ? decWeek() : decDays();
+  const covering = (day: Date, got: Event[]) =>
+    got.some((e) => e.allDay && clipToDay(e, day) !== null);
+  if (view === "week") {
+    const got = read(days[0] as Date, dayAfter(days[6] as Date));
+    return days.filter((day) => covering(day, got)).map(dayKey);
+  }
+  return days
+    .filter((day) => covering(day, read(day, dayAfter(day))))
+    .map(dayKey);
+}
+
+const D3 = ["2026-12-03"];
+const D3_4 = ["2026-12-03", "2026-12-04"];
+const D2_3 = ["2026-12-02", "2026-12-03"];
+
+describe("CAL-121 AC-3: an all-day event dated 3 December is on 3 December in the month, the week and the day, on a device in Tokyo, London or Los Angeles (Block 2)", () => {
+  type Days = { month: string[]; week: string[]; day: string[] };
+  // [row, device, Event, the v1 reading (Block 2's last column), placed]
+  const CASES: Array<[string, string, Event, Days, Days]> = [];
+  const add = (
+    label: string,
+    row: Event,
+    device: string,
+    v1: Days,
+    placedOn: Days,
+  ) => {
+    CASES.push([label, device, row, v1, placedOn]);
+  };
+  const only3 = { month: D3, week: D3, day: D3 };
+  // Row A, saved by this story's form in Los Angeles (UTC midnights).
+  add("row A", ROW_A, TOKYO, { month: D3_4, week: D3_4, day: D3_4 }, only3);
+  // London is on UTC in December: row A's UTC midnights ARE its local
+  // midnights there, so row A cannot fail in London. It is kept so a
+  // placement that breaks London is still seen.
+  add("row A", ROW_A, LONDON, only3, only3);
+  add("row A", ROW_A, LA, { month: D2_3, week: D2_3, day: D2_3 }, only3);
+  // Row B, saved by v1 in Los Angeles (LA midnights): the epic's done-when.
+  add("row B", ROW_B, TOKYO, { month: D3_4, week: D3_4, day: D3_4 }, only3);
+  add("row B", ROW_B, LONDON, { month: D3_4, week: D3_4, day: D3_4 }, only3);
+  add("row B", ROW_B, LA, only3, only3);
+  // Row C, three days (3 to 5 December), saved by this story's form.
+  const C_ON = {
+    month: ["2026-12-03", "2026-12-04", "2026-12-05"],
+    week: ["2026-12-03", "2026-12-04", "2026-12-05"],
+    day: ["2026-12-03", "2026-12-04"],
+  };
+  add(
+    "row C",
+    ROW_C,
+    TOKYO,
+    {
+      month: ["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"],
+      week: ["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"],
+      day: ["2026-12-03", "2026-12-04"],
+    },
+    C_ON,
+  );
+  add("row C", ROW_C, LONDON, C_ON, C_ON);
+  add(
+    "row C",
+    ROW_C,
+    LA,
+    {
+      month: ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"],
+      week: ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"],
+      day: ["2026-12-02", "2026-12-03", "2026-12-04"],
+    },
+    C_ON,
+  );
+
+  it.each(CASES)(
+    "%s on a %s device: on exactly its own dates in the month, the week and the day",
+    (_label, device, row, v1, expected) => {
+      inZone(device, () => {
+        const read = (place: boolean): Days => ({
+          month: shownOn("month", [row], row.id, place),
+          week: shownOn("week", [row], row.id, place),
+          day: shownOn("day", [row], row.id, place),
+        });
+        // Control: the v1 reading, the same instruments, no placement.
+        expect(read(false)).toStrictEqual(v1);
+        expect(read(true)).toStrictEqual(expected);
+      });
+    },
+  );
+
+  it("all three rows together in Tokyo: each on its own dates in the month, and the dates and other fields carried unchanged", () => {
+    inZone(TOKYO, () => {
+      const cells = decCells();
+      const got = occurrencesIn(
+        [ROW_A, ROW_B, ROW_C],
+        [],
+        cells[0] as Date,
+        dayAfter(cells[41] as Date),
+      );
+      expect(placement(got, 2026, 12)).toStrictEqual(
+        expectedPlacement(2026, 12, {
+          [ROW_A.id]: D3,
+          [ROW_B.id]: D3,
+          [ROW_C.id]: ["2026-12-03", "2026-12-04", "2026-12-05"],
+        }),
+      );
+      // Block 2's "Placed in Tokyo" column, read out.
+      const a = got.find((e) => e.id === ROW_A.id);
+      const c = got.find((e) => e.id === ROW_C.id);
+      expect([
+        a?.startsAt.toISOString(),
+        a?.endsAt.toISOString(),
+      ]).toStrictEqual([
+        "2026-12-02T15:00:00.000Z",
+        "2026-12-03T15:00:00.000Z",
+      ]);
+      expect([
+        c?.startsAt.toISOString(),
+        c?.endsAt.toISOString(),
+      ]).toStrictEqual([
+        "2026-12-02T15:00:00.000Z",
+        "2026-12-05T15:00:00.000Z",
+      ]);
+      expect(a).toStrictEqual({
+        ...ROW_A,
+        startsAt: new Date("2026-12-02T15:00:00.000Z"),
+        endsAt: new Date("2026-12-03T15:00:00.000Z"),
+      });
+    });
+  });
+});
+
+describe("CAL-121 Block 2: placement happens before the range filter", () => {
+  it("in Tokyo, a day query for 4 December (4 Dec 00:00 to 5 Dec 00:00 local) returns neither row A nor row B", () => {
+    inZone(TOKYO, () => {
+      // Control: by their stored instants both overlap Tokyo's 4 December.
+      const from = new Date(2026, 11, 4);
+      const to = new Date(2026, 11, 5);
+      const overlaps = (e: Event) =>
+        e.startsAt.getTime() < to.getTime() &&
+        e.endsAt.getTime() > from.getTime();
+      expect([ROW_A, ROW_B].filter(overlaps).map((e) => e.id)).toStrictEqual([
+        ROW_A.id,
+        ROW_B.id,
+      ]);
+      expect(
+        occurrencesIn([ROW_A, ROW_B], [], from, to).map((e) => e.id),
+      ).toStrictEqual([]);
+    });
+  });
+
+  it("in Los Angeles, a day query for 2 December returns neither row A nor row C", () => {
+    inZone(LA, () => {
+      const from = new Date(2026, 11, 2);
+      const to = new Date(2026, 11, 3);
+      expect(
+        occurrencesIn([ROW_A, ROW_C], [], from, to).map((e) => e.id),
+      ).toStrictEqual([]);
+    });
+  });
+});
+
+describe("CAL-121 Block 2: a dated all-day series in the week and the day (handed over by CAL-120; passes on arrival, DV-3 earns it)", () => {
+  /** A weekly all-day series dated 3 December, as this story's form saves
+   *  it in Los Angeles (UTC midnights). */
+  const series = () =>
+    allDaySeries("weekly", "2026-12-03", "2026-12-03", {
+      startsAt: "2026-12-03T00:00:00.000Z",
+      endsAt: "2026-12-04T00:00:00.000Z",
+      tz: LA,
+    });
+
+  it.each([
+    [TOKYO, D3_4],
+    [LA, D2_3],
+  ] as const)(
+    "on a %s device the 3 December occurrence is on 3 December alone in the week and in the day",
+    (device, v1) => {
+      inZone(device, () => {
+        const s = series();
+        // Control: the series' stored instants read as v1 would read them.
+        expect(shownOn("week", [s], s.id, false)).toStrictEqual([...v1]);
+        expect(shownOn("week", [s], s.id, true)).toStrictEqual(D3);
+        expect(shownOn("day", [s], s.id, true)).toStrictEqual(D3);
+      });
+    },
+  );
+});
+
+describe("CAL-121 Block 2: placed(event)", () => {
+  it.each([TOKYO, LA])(
+    "on a %s device, a dated all-day event gets the device's midnights of its dates; every other field is kept and the input is not mutated",
+    (device) => {
+      inZone(device, () => {
+        const before = structuredClone(ROW_C);
+        const got = placed(ROW_C);
+        expect(got).not.toBe(ROW_C);
+        expect(got).toStrictEqual({
+          ...ROW_C,
+          startsAt: new Date(2026, 11, 3),
+          endsAt: new Date(2026, 11, 6),
+        });
+        expect(ROW_C).toStrictEqual(before);
+      });
+    },
+  );
+
+  it("keeps sync, occurrenceDate, zones and dates", () => {
+    inZone(TOKYO, () => {
+      const row: Event = {
+        ...ROW_A,
+        occurrenceDate: "2026-12-03",
+        sync: "saving",
+      };
+      expect(placed(row)).toStrictEqual({
+        ...row,
+        startsAt: new Date(2026, 11, 3),
+        endsAt: new Date(2026, 11, 4),
+      });
+    });
+  });
+
+  it("8 March 2026 has no 00:00 in Havana: placed on the instant the grid's cell has (new Date(2026, 2, 8))", () => {
+    inZone(HAVANA, () => {
+      const row = ev(
+        24,
+        new Date("2026-03-08T00:00:00.000Z"),
+        new Date("2026-03-09T00:00:00.000Z"),
+        { allDay: true, startDate: "2026-03-08", endDate: "2026-03-08" },
+      );
+      const got = placed(row);
+      const cell = monthGrid(2026, 3).find(
+        (c) => dayKey(c.date) === "2026-03-08",
+      );
+      expect(got.startsAt.getTime()).toBe(cell?.date.getTime());
+      expect(got.startsAt.toISOString()).toBe("2026-03-08T05:00:00.000Z");
+      expect(got.endsAt.toISOString()).toBe("2026-03-09T04:00:00.000Z");
+    });
+  });
+
+  it.each([TOKYO, LA])(
+    "on a %s device, a timed event and an all-day event with startDate null are returned as the identical object, instants untouched",
+    (device) => {
+      inZone(device, () => {
+        const timedRow = ev(25, at(12, 3, 9), at(12, 3, 10), {
+          startDate: "2026-12-03",
+          endDate: "2026-12-03",
+          startTz: LA,
+          endTz: LA,
+        });
+        const undated = ev(
+          26,
+          new Date("2026-12-03T00:00:00.000Z"),
+          new Date("2026-12-04T00:00:00.000Z"),
+          { allDay: true, startDate: null, endDate: "2026-12-03" },
+        );
+        const noKeys = ev(
+          27,
+          new Date("2026-12-03T00:00:00.000Z"),
+          new Date("2026-12-04T00:00:00.000Z"),
+          { allDay: true },
+        );
+        expect(placed(timedRow)).toBe(timedRow);
+        expect(placed(undated)).toBe(undated);
+        expect(placed(noKeys)).toBe(noKeys);
+        expect(timedRow.startsAt).toStrictEqual(at(12, 3, 9));
+        // And through occurrencesIn: a timed event comes out as itself, its
+        // instants untouched (CAL-124 AC-4 depends on it).
+        const got = occurrencesIn(
+          [timedRow],
+          [],
+          new Date(2026, 11, 1),
+          new Date(2026, 11, 6),
+        );
+        expect(got).toHaveLength(1);
+        expect(got[0]).toBe(timedRow);
+      });
+    },
+  );
 });

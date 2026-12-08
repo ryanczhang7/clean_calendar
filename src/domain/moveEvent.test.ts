@@ -12,6 +12,7 @@ import {
   type Span,
   STEP_MINUTES,
   seriesSpan,
+  spanPatch,
 } from "./moveEvent";
 
 // CAL-013 Contract, Block 1 (AC-1, and the arithmetic of AC-2 and AC-3).
@@ -346,5 +347,224 @@ describe("deletedSeriesLabel (CAL-025 Block 5, AC-5; voice.md Toasts)", () => {
     expect(deletedSeriesLabel("Dinner at Nopa")).toBe(
       "Deleted Dinner at Nopa and all its occurrences",
     );
+  });
+});
+
+// CAL-121 Contract, Block 6 (AC-5). MECHANICAL: a DATED all-day event (both
+// dates strings) moves by its dates. `newStart` is read as a day on the
+// device's clock; the length is the days from startDate to endDate by
+// calendar arithmetic on the two strings, never from the instants; the
+// result is exactly four keys - the new dates and the device's local
+// midnights of them (a PLACED span). spanPatch turns a span into the write:
+// UTC midnights of the dates (Block 0, placed to stored), or the two instants
+// alone when the span carries no dates. Every expected instant is written
+// out in UTC by hand. This file's zone is America/Chicago (above), which is
+// west of UTC; the east-of-UTC case sets Asia/Tokyo itself.
+
+/** A dated all-day event: its dates, and the instants it is held with. */
+const dated = (
+  startDate: string,
+  endDate: string,
+  startsAt: Date,
+  endsAt: Date,
+) => ({ startsAt, endsAt, allDay: true, startDate, endDate });
+
+/** Set the process zone for `fn`, then restore the zone NAME in force
+ *  before (never delete TZ - eventForm.test.ts's inZone). */
+function inZone<T>(tz: string, fn: () => T): T {
+  const before =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  process.env.TZ = tz;
+  try {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+    return fn();
+  } finally {
+    process.env.TZ = before;
+  }
+}
+
+const iso = (s: string) => new Date(s);
+
+describe("CAL-121: a dated all-day event moves by its dates (AC-5, Block 6)", () => {
+  it("Block 6's example: 30 Oct to 1 Nov dropped on 31 October, across Chicago's 1 November change, is 31 Oct to 2 Nov at the device's midnights - exactly four keys", () => {
+    const event = dated("2026-10-30", "2026-11-01", at(10, 30), at(11, 2));
+    expect(moveEvent(event, at(10, 31))).toStrictEqual({
+      startDate: "2026-10-31",
+      endDate: "2026-11-02",
+      startsAt: iso("2026-10-31T05:00:00.000Z"),
+      endsAt: iso("2026-11-03T06:00:00.000Z"),
+    });
+  });
+
+  it("...and its write is the dates with their UTC midnights: 31 Oct 00:00Z to 3 Nov 00:00Z", () => {
+    const event = dated("2026-10-30", "2026-11-01", at(10, 30), at(11, 2));
+    expect(spanPatch(moveEvent(event, at(10, 31)))).toStrictEqual({
+      startsAt: iso("2026-10-31T00:00:00.000Z"),
+      endsAt: iso("2026-11-03T00:00:00.000Z"),
+      startDate: "2026-10-31",
+      endDate: "2026-11-02",
+    });
+  });
+
+  it("across the March change: 6 to 8 March dropped on 7 March is 7 to 9 March, 7 Mar 06:00Z (CST) to 10 Mar 05:00Z (CDT); written 7 Mar 00:00Z to 10 Mar 00:00Z", () => {
+    const event = dated("2026-03-06", "2026-03-08", at(3, 6), at(3, 9));
+    const moved = moveEvent(event, at(3, 7));
+    expect(moved).toStrictEqual({
+      startDate: "2026-03-07",
+      endDate: "2026-03-09",
+      startsAt: iso("2026-03-07T06:00:00.000Z"),
+      endsAt: iso("2026-03-10T05:00:00.000Z"),
+    });
+    expect(spanPatch(moved)).toStrictEqual({
+      startsAt: iso("2026-03-07T00:00:00.000Z"),
+      endsAt: iso("2026-03-10T00:00:00.000Z"),
+      startDate: "2026-03-07",
+      endDate: "2026-03-09",
+    });
+  });
+
+  it("a stored row (UTC midnights) moves the same way: the instants are not read for the day or the length", () => {
+    const event = dated(
+      "2026-03-06",
+      "2026-03-08",
+      iso("2026-03-06T00:00:00.000Z"),
+      iso("2026-03-09T00:00:00.000Z"),
+    );
+    expect(moveEvent(event, at(3, 7))).toStrictEqual({
+      startDate: "2026-03-07",
+      endDate: "2026-03-09",
+      startsAt: iso("2026-03-07T06:00:00.000Z"),
+      endsAt: iso("2026-03-10T05:00:00.000Z"),
+    });
+  });
+
+  it("the length is the dates', not the instants': dates 30 Oct to 1 Nov held with one day of instants still move as three days", () => {
+    // Deliberately disagreeing instants: only the dates can give 3 days.
+    const event = dated("2026-10-30", "2026-11-01", at(10, 30), at(10, 31));
+    const moved = moveEvent(event, at(11, 10));
+    expect([moved.startDate, moved.endDate]).toStrictEqual([
+      "2026-11-10",
+      "2026-11-12",
+    ]);
+  });
+
+  it("newStart is read as its day on the device's clock: dropped on 31 Oct 15:30 is the same move", () => {
+    const event = dated("2026-10-30", "2026-11-01", at(10, 30), at(11, 2));
+    expect(moveEvent(event, at(10, 31, 15, 30))).toStrictEqual({
+      startDate: "2026-10-31",
+      endDate: "2026-11-02",
+      startsAt: iso("2026-10-31T05:00:00.000Z"),
+      endsAt: iso("2026-11-03T06:00:00.000Z"),
+    });
+  });
+
+  it("moved earlier across the March change: 9 to 10 March dropped on 7 March is 7 to 8 March", () => {
+    const event = dated("2026-03-09", "2026-03-10", at(3, 9), at(3, 11));
+    expect(moveEvent(event, at(3, 7))).toStrictEqual({
+      startDate: "2026-03-07",
+      endDate: "2026-03-08",
+      startsAt: iso("2026-03-07T06:00:00.000Z"),
+      endsAt: iso("2026-03-09T05:00:00.000Z"),
+    });
+  });
+
+  it("keyboard: moveToDay one day later (right arrow) and seven later (down in the month) moves the dates by that many days, the length kept", () => {
+    const event = dated("2026-03-06", "2026-03-07", at(3, 6), at(3, 8));
+    expect(moveToDay(event, at(3, 7))).toStrictEqual({
+      startDate: "2026-03-07",
+      endDate: "2026-03-08",
+      startsAt: iso("2026-03-07T06:00:00.000Z"),
+      endsAt: iso("2026-03-09T05:00:00.000Z"),
+    });
+    expect(moveToDay(event, at(3, 13))).toStrictEqual({
+      startDate: "2026-03-13",
+      endDate: "2026-03-14",
+      startsAt: iso("2026-03-13T06:00:00.000Z"),
+      endsAt: iso("2026-03-15T05:00:00.000Z"),
+    });
+  });
+
+  it("moveToSlot: dropped on a week slot (4 Dec 14:00) it stays all day, on 4 December, four keys", () => {
+    const event = dated("2026-12-03", "2026-12-03", at(12, 3), at(12, 4));
+    expect(moveToSlot(event, at(12, 4, 14))).toStrictEqual({
+      startDate: "2026-12-04",
+      endDate: "2026-12-04",
+      startsAt: iso("2026-12-04T06:00:00.000Z"),
+      endsAt: iso("2026-12-05T06:00:00.000Z"),
+    });
+  });
+
+  it("on a device in Tokyo (east of UTC): 3 December dropped on 5 December is 5 December at Tokyo's midnights, written 5 Dec 00:00Z to 6 Dec 00:00Z", () => {
+    inZone("Asia/Tokyo", () => {
+      const event = dated(
+        "2026-12-03",
+        "2026-12-03",
+        new Date(2026, 11, 3),
+        new Date(2026, 11, 4),
+      );
+      const moved = moveEvent(event, new Date(2026, 11, 5));
+      expect(moved).toStrictEqual({
+        startDate: "2026-12-05",
+        endDate: "2026-12-05",
+        startsAt: iso("2026-12-04T15:00:00.000Z"),
+        endsAt: iso("2026-12-05T15:00:00.000Z"),
+      });
+      expect(spanPatch(moved)).toStrictEqual({
+        startsAt: iso("2026-12-05T00:00:00.000Z"),
+        endsAt: iso("2026-12-06T00:00:00.000Z"),
+        startDate: "2026-12-05",
+        endDate: "2026-12-05",
+      });
+    });
+  });
+});
+
+describe("CAL-121: spanPatch(span) - the write a span asks for (Block 6)", () => {
+  it("a span with no dates is written as its two instants, exactly two keys", () => {
+    expect(spanPatch(span(at(10, 20, 7), at(10, 20, 8)))).toStrictEqual({
+      startsAt: at(10, 20, 7),
+      endsAt: at(10, 20, 8),
+    });
+  });
+
+  it.each([
+    ["both null", { startDate: null, endDate: null }],
+    ["startDate null", { startDate: null, endDate: "2026-10-20" }],
+    ["endDate null", { startDate: "2026-10-20", endDate: null }],
+    ["endDate absent", { startDate: "2026-10-20" }],
+  ])(
+    "an event with %s (the undo of an event that is not dated) is written as its two instants, exactly two keys",
+    (_label, dates) => {
+      expect(
+        spanPatch({ startsAt: at(10, 20), endsAt: at(10, 21), ...dates }),
+      ).toStrictEqual({ startsAt: at(10, 20), endsAt: at(10, 21) });
+    },
+  );
+
+  it("an event with both dates (the undo of a dated move) is written as its dates and their UTC midnights, whatever instants it holds", () => {
+    expect(
+      spanPatch({
+        startsAt: at(10, 15),
+        endsAt: at(10, 16),
+        startDate: "2026-10-15",
+        endDate: "2026-10-15",
+      }),
+    ).toStrictEqual({
+      startsAt: iso("2026-10-15T00:00:00.000Z"),
+      endsAt: iso("2026-10-16T00:00:00.000Z"),
+      startDate: "2026-10-15",
+      endDate: "2026-10-15",
+    });
+  });
+
+  it("the UTC midnight after an endDate of 31 December is 1 January of the next year", () => {
+    expect(
+      spanPatch({
+        startsAt: at(12, 31),
+        endsAt: new Date(2027, 0, 1),
+        startDate: "2026-12-31",
+        endDate: "2026-12-31",
+      }).endsAt,
+    ).toStrictEqual(iso("2027-01-01T00:00:00.000Z"));
   });
 });
