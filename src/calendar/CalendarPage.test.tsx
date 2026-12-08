@@ -149,6 +149,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** CAL-121: run `fn` with the process in zone `tz`, asserting the switch took
+ *  effect; restore the zone NAME in force before (never delete TZ - see
+ *  ConfirmPage.test.tsx's inZone). For the cases whose writes depend on the
+ *  device zone. */
+async function zoned<T>(tz: string, fn: () => Promise<T>): Promise<T> {
+  const before =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  process.env.TZ = tz;
+  try {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+    return await fn();
+  } finally {
+    process.env.TZ = before;
+  }
+}
+
 /** A listLive answer the test releases by hand. */
 function held(): {
   promise: Promise<ListResult<Event>>;
@@ -1251,35 +1267,51 @@ describe("opening an existing event (CAL-012 AC-5, Block 7)", () => {
 });
 
 describe("saving and closing through the page (CAL-012 AC-4, AC-6, Block 7)", () => {
-  it("a new event saved from an empty 15 October appears as its chip, and the sheet closes", async () => {
-    useWrites();
-    const { user } = renderSheetPage("/month/2026-10");
-    const grid = await settledGrid("October 2026");
-    await user.click(monthCell(grid, "Thursday 15 October"));
-    await screen.findByRole("dialog", { name: "New event" });
-    await user.type(titleInput(), "Hotel");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(writes.insert).toHaveBeenCalledTimes(1);
-    expect(writes.insert.mock.calls[0]?.[0]).toStrictEqual({
-      title: "Hotel",
-      kindId: GYM.id,
-      startsAt: new Date(2026, 9, 15),
-      endsAt: new Date(2026, 9, 16),
-      allDay: true,
-      location: null,
-      notes: null,
-      origin: "manual",
-      recurrence: null,
-      captureJobId: null,
+  // Rewritten in CAL-121's RED (Blocks 2 and 4; not on the Contract's Block
+  // 10 list, found by RED's re-search): the new event is stored at UTC
+  // midnights with its date and the device's zone, and the page places what
+  // it stored on 15 October alone - on a device west of UTC, where the stored
+  // instants read by themselves would also cover 14 October.
+  it("a new event saved from an empty 15 October on a device in Los Angeles is stored dated 15 Oct at UTC midnights, appears as its chip on 15 October alone, and the sheet closes", async () => {
+    await zoned("America/Los_Angeles", async () => {
+      useWrites();
+      const { user } = renderSheetPage("/month/2026-10");
+      const grid = await settledGrid("October 2026");
+      await user.click(monthCell(grid, "Thursday 15 October"));
+      await screen.findByRole("dialog", { name: "New event" });
+      await user.type(titleInput(), "Hotel");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(writes.insert).toHaveBeenCalledTimes(1);
+      expect(writes.insert.mock.calls[0]?.[0]).toStrictEqual({
+        title: "Hotel",
+        kindId: GYM.id,
+        startsAt: new Date("2026-10-15T00:00:00.000Z"),
+        endsAt: new Date("2026-10-16T00:00:00.000Z"),
+        allDay: true,
+        location: null,
+        notes: null,
+        origin: "manual",
+        recurrence: null,
+        captureJobId: null,
+        startDate: "2026-10-15",
+        endDate: "2026-10-15",
+        startTz: "America/Los_Angeles",
+        endTz: "America/Los_Angeles",
+      });
+      expect(
+        await within(monthCell(grid, "Thursday 15 October")).findByRole(
+          "button",
+          { name: "Hotel, Gym, all day" },
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(monthCell(grid, "Wednesday 14 October")).queryByRole("button", {
+          name: "Hotel, Gym, all day",
+        }),
+      ).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(localStorage.getItem("cc.lastKind")).toBe(GYM.id);
     });
-    expect(
-      await within(monthCell(grid, "Thursday 15 October")).findByRole(
-        "button",
-        { name: "Hotel, Gym, all day" },
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(localStorage.getItem("cc.lastKind")).toBe(GYM.id);
   });
 
   it("a slot event saved in the week appears as its block", async () => {
@@ -2132,6 +2164,144 @@ describe("undo (CAL-013 AC-5, Block 8)", () => {
 // each case also shows the undo landed, so the absence is not vacuous - and
 // the page's own once() holds an undo to one write when the toast's Undo
 // click and a Ctrl+Z reach the action before React re-renders.
+// CAL-121 Contract, Block 7 (AC-5, "when it is saved": the patch the page
+// writes). A DATED all-day event moved by drag or by keyboard is written as
+// spanPatch(span): exactly its new dates and their UTC midnights; the Undo
+// writes spanPatch(event): its original dates and their UTC midnights. The
+// process zone is Los Angeles (west of UTC), set here, so a UTC midnight is
+// not the device's midnight and today's two-key local-midnight write cannot
+// pass. The arithmetic is tested in moveEvent.test.ts, not here. The event is
+// held as v1 saved it in Los Angeles (LA midnights) with its dates - a valid
+// stored row (Block 0), on one cell before and after Block 2's placement.
+
+const LA_TZ = "America/Los_Angeles";
+
+/** An all-day "Hotel" dated 15 October, v1-shaped, built in the CURRENT zone. */
+function datedHotel15(): Event {
+  return {
+    ...hotel15(),
+    startDate: "2026-10-15",
+    endDate: "2026-10-15",
+    startTz: LA_TZ,
+    endTz: LA_TZ,
+  };
+}
+
+const HOTEL_NAME = "Hotel, Gym, all day";
+
+/** spanPatch's four keys for a one-day event on `date`, `next` the day after. */
+const datedWrite = (date: string, next: string) => ({
+  startsAt: new Date(`${date}T00:00:00.000Z`),
+  endsAt: new Date(`${next}T00:00:00.000Z`),
+  startDate: date,
+  endDate: date,
+});
+
+describe("CAL-121 Block 7: a dated all-day event is moved by its dates (AC-5)", () => {
+  it("dropped on 17 October in Los Angeles: update(id, exactly the four keys of spanPatch, its token); Undo writes the original dates and their UTC midnights", async () => {
+    await zoned(LA_TZ, async () => {
+      const hotel = datedHotel15();
+      useMoves([hotel]);
+      const { user } = renderUndoPage("/month/2026-10");
+      const grid = await settledGrid("October 2026");
+      dragTo(
+        await screen.findByRole("button", { name: HOTEL_NAME }),
+        monthCell(grid, "Saturday 17 October"),
+      );
+      await waitFor(() => expect(writes.update).toHaveBeenCalledTimes(1));
+      expect(writes.update.mock.calls[0]).toStrictEqual([
+        hotel.id,
+        datedWrite("2026-10-17", "2026-10-18"),
+        STAMP,
+      ]);
+      await expectUndoToast("Moved to Sat 17 Oct");
+      expect(
+        await within(monthCell(grid, "Saturday 17 October")).findByRole(
+          "button",
+          { name: HOTEL_NAME },
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(monthCell(grid, "Friday 16 October")).queryByRole("button", {
+          name: HOTEL_NAME,
+        }),
+      ).toBeNull();
+      const movedToken = tokenOf(hotel.id);
+      await user.click(undoButton());
+      await waitFor(() => expect(writes.update).toHaveBeenCalledTimes(2));
+      expect(writes.update.mock.calls[1]).toStrictEqual([
+        hotel.id,
+        datedWrite("2026-10-15", "2026-10-16"),
+        movedToken,
+      ]);
+    });
+  });
+
+  it("Alt+→ on its chip in Los Angeles moves it to 16 October by its dates; Ctrl+Z writes 15 October back", async () => {
+    await zoned(LA_TZ, async () => {
+      const hotel = datedHotel15();
+      useMoves([hotel]);
+      const { user } = renderUndoPage("/month/2026-10");
+      await settledGrid("October 2026");
+      (await screen.findByRole("button", { name: HOTEL_NAME })).focus();
+      await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+      await waitFor(() => expect(writes.update).toHaveBeenCalledTimes(1));
+      expect(writes.update.mock.calls[0]).toStrictEqual([
+        hotel.id,
+        datedWrite("2026-10-16", "2026-10-17"),
+        STAMP,
+      ]);
+      await expectUndoToast("Moved to Fri 16 Oct");
+      const movedToken = tokenOf(hotel.id);
+      await user.keyboard("{Control>}z{/Control}");
+      await waitFor(() => expect(writes.update).toHaveBeenCalledTimes(2));
+      expect(writes.update.mock.calls[1]).toStrictEqual([
+        hotel.id,
+        datedWrite("2026-10-15", "2026-10-16"),
+        movedToken,
+      ]);
+    });
+  });
+
+  // CAL-121 R-3 (diff review round 2, finding 1). A TIMED, non-repeating row
+  // can still carry string dates: an all-day series made timed with "All
+  // events" keeps them (R-2's first case writes exactly that row), and a v1
+  // client making a dated all-day event timed leaves them (0006 step 3 and
+  // `eventDated` touch dates only for all-day rows). Its undo must put back
+  // its two instants, not its dates' UTC midnights. Chicago (west of UTC,
+  // set and asserted by `zoned`): a UTC midnight is 18:00 the day before.
+  it("Alt+→ on a timed Swim 15 October 07:00 - 08:00 that still carries dates, in Chicago, then Ctrl+Z: the undo writes exactly its two original instants, no date keys", async () => {
+    await zoned(CHICAGO_TZ, async () => {
+      const swim: Event = {
+        ...swim15(),
+        startDate: "2026-10-15",
+        endDate: "2026-10-15",
+      };
+      expect(swim.allDay).toBe(false);
+      useMoves([swim]);
+      const { user } = renderUndoPage("/month/2026-10");
+      await settledGrid("October 2026");
+      (await swimChip()).focus();
+      await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+      await waitFor(() => expect(writes.update).toHaveBeenCalledTimes(1));
+      expect(writes.update.mock.calls[0]).toStrictEqual([
+        swim.id,
+        { startsAt: oct(16, 7), endsAt: oct(16, 8) },
+        STAMP,
+      ]);
+      await expectUndoToast("Moved to Fri 16 Oct, 07:00");
+      const movedToken = tokenOf(swim.id);
+      await user.keyboard("{Control>}z{/Control}");
+      await waitFor(() => expect(writes.update).toHaveBeenCalledTimes(2));
+      expect(writes.update.mock.calls[1]).toStrictEqual([
+        swim.id,
+        { startsAt: oct(15, 7), endsAt: oct(15, 8) },
+        movedToken,
+      ]);
+    });
+  });
+});
+
 describe("the undo's outcome, and once-only undo (CAL-041 AC-1, AC-7)", () => {
   /** No alert toast, and no "Couldn't save" text anywhere. */
   function expectNoSaveAlert(): void {
@@ -4084,6 +4254,234 @@ describe("a yearly series moved across the end of February keeps focus, and the 
     );
     expect(birthdayIn(monthCell(grid, "Friday 25 February"))).toHaveLength(0);
     await expectUndoToast("Moved to Fri 3 Mar");
+  });
+});
+
+// CAL-121 R-2 (diff review round 1, finding 1; AC-3, AC-5, owner answer 3
+// "series edits work as today"). An all-day series this story creates is
+// stored as Block 4 stores it: UTC-midnight instants, `startDate`/`endDate`,
+// zone keys. On a device west of UTC (Chicago, set by `zoned`, asserted)
+// those instants are the evening BEFORE the series' first day, so a reader
+// that takes the stored row's wall time for the series' own (`seriesSpan`,
+// `landedStart`) is off by the device's UTC offset. These cases go through
+// the page as the owner would: the sheet's "All events in the series", and a
+// keyboard move of a yearly occurrence. MECHANICAL: the wall times are the
+// ones entered, the day the one moved to; voice.md's toast.
+const CHICAGO_TZ = "America/Chicago";
+
+/** Block 4's stored row for an all-day `freq` series on `date` alone, in Chicago. */
+function storedAllDaySeries(
+  title: string,
+  date: string,
+  next: string,
+  freq: "weekly" | "yearly",
+): Event {
+  return {
+    ...timed(
+      title,
+      new Date(`${date}T00:00:00.000Z`),
+      new Date(`${next}T00:00:00.000Z`),
+    ),
+    allDay: true,
+    startDate: date,
+    endDate: date,
+    startTz: CHICAGO_TZ,
+    endTz: CHICAGO_TZ,
+    recurrence: { freq, until: null, tz: CHICAGO_TZ },
+  };
+}
+
+/** The server's day rule (migration 0006, step 3): the UTC date of t + 13 h. */
+const serverDay = (t: Date) =>
+  new Date(t.getTime() + 13 * 3_600_000).toISOString().slice(0, 10);
+
+/**
+ * useMoves, with the update the server's trigger makes to an all-day row whose
+ * instants moved and whose dates did not: the dates re-derived from the
+ * instants (migration 0006, step 3, `rederive`). Without it the fake would
+ * keep the old dates and draw a moved dated series on its old day.
+ */
+function useMovesRederived(initial: Event[]): void {
+  useMoves(initial);
+  writes.update.mockImplementation(async (id, patch) => {
+    const old = rows.find((r) => r.id === id) as Event;
+    const next = { ...old, ...patch };
+    const rederive =
+      next.allDay &&
+      next.startDate === old.startDate &&
+      next.endDate === old.endDate &&
+      (next.startsAt.getTime() !== old.startsAt.getTime() ||
+        next.endsAt.getTime() !== old.endsAt.getTime());
+    if (!rederive) return stampRow(id, patch);
+    const startDate = serverDay(next.startsAt);
+    const lastDay = new Date(
+      Date.parse(`${serverDay(next.endsAt)}T00:00:00Z`) - 86_400_000,
+    )
+      .toISOString()
+      .slice(0, 10);
+    return stampRow(id, {
+      ...patch,
+      startDate,
+      endDate: lastDay < startDate ? startDate : lastDay,
+    });
+  });
+}
+
+describe("an all-day series stored at UTC midnights, edited for all events on a device west of UTC (CAL-121 R-2)", {
+  timeout: SCOPE_FLOW_TIMEOUT_MS,
+}, () => {
+  it('the 10 December occurrence of a weekly all-day series from Thursday 3 December, made timed 14:00 to 15:00 for "All events in the series" in Chicago: the series is written as 3 December 14:00 to 15:00 local, not the device\'s UTC offset (08:00 to 09:00)', async () => {
+    await zoned(CHICAGO_TZ, async () => {
+      const name = "Standup, Gym, all day, repeats weekly";
+      const series = storedAllDaySeries(
+        "Standup",
+        "2026-12-03",
+        "2026-12-04",
+        "weekly",
+      );
+      useMoves([series]);
+      const { user, actions, over } = renderSeriesPage("/month/2026-12");
+      const grid = await settledGrid("December 2026");
+      const [chip] = await within(
+        monthCell(grid, "Thursday 10 December"),
+      ).findAllByRole("button", { name });
+      expect(
+        within(monthCell(grid, "Wednesday 9 December")).queryAllByRole(
+          "button",
+          { name },
+        ),
+      ).toHaveLength(0);
+      await user.click(chip as HTMLElement);
+      await screen.findByRole("dialog", { name: "Edit event: Standup" });
+      await user.click(screen.getByRole("switch", { name: "All day" }));
+      fireEvent.change(dateField("Start time"), { target: { value: "14:00" } });
+      fireEvent.change(dateField("End time"), { target: { value: "15:00" } });
+      expect(dateField("Start date")).toHaveValue("2026-12-10");
+      expect(dateField("End date")).toHaveValue("2026-12-10");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await confirmScope(
+        user,
+        await changeDialog(),
+        "All events in the series",
+        "Save",
+      );
+      await waitFor(() => expect(actions.updateEvent).toHaveBeenCalledTimes(1));
+      expect(actions.updateEvent.mock.calls[0]).toStrictEqual([
+        series.id,
+        {
+          allDay: false,
+          startsAt: new Date(2026, 11, 3, 14, 0),
+          endsAt: new Date(2026, 11, 3, 15, 0),
+        },
+        STAMP,
+      ]);
+      expect(over.setOverride).not.toHaveBeenCalled();
+    });
+  });
+
+  const ANNIVERSARY_NAME = "Anniversary, Gym, all day, repeats yearly";
+
+  /** A yearly all-day Anniversary from 3 December 2026, stored as Block 4 stores it. */
+  const anniversary = () =>
+    storedAllDaySeries("Anniversary", "2026-12-03", "2026-12-04", "yearly");
+
+  /**
+   * The Friday 3 December 2027 chip of `series` (already seeded with
+   * `useMovesRederived`) moved one day later with Alt+→ for "All events in
+   * the series", up to the redrawn chip on Saturday 4 December. Runs inside
+   * `zoned(CHICAGO_TZ)`.
+   */
+  async function moveAnniversary2027ByADay(
+    series: Event,
+  ): Promise<(day: string) => HTMLElement[]> {
+    const { user, actions, over } = renderSeriesPage("/month/2027-12");
+    const grid = await settledGrid("December 2027");
+    const inCell = (day: string) =>
+      within(monthCell(grid, day)).queryAllByRole("button", {
+        name: ANNIVERSARY_NAME,
+      });
+    await waitFor(() => expect(inCell("Friday 3 December")).toHaveLength(1));
+    (inCell("Friday 3 December")[0] as HTMLElement).focus();
+    await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+    await confirmScope(
+      user,
+      await changeDialog(),
+      "All events in the series",
+      "Save",
+    );
+    await waitFor(() => expect(actions.updateEvent).toHaveBeenCalledTimes(1));
+    expect(over.setOverride).not.toHaveBeenCalled();
+    await waitFor(() => expect(inCell("Saturday 4 December")).toHaveLength(1));
+    expect(inCell("Friday 3 December")).toHaveLength(0);
+    expect(actions.updateEvent.mock.calls[0]?.[0]).toBe(series.id);
+    return inCell;
+  }
+
+  it('Alt+→ on the Friday 3 December 2027 chip of a yearly all-day series from 3 December 2026, "All events in the series", in Chicago: focus is on the chip in Saturday 4 December\'s cell, not on a 3 December chip that is not there', async () => {
+    await zoned(CHICAGO_TZ, async () => {
+      const series = anniversary();
+      useMovesRederived([series]);
+      const inCell = await moveAnniversary2027ByADay(series);
+      await waitFor(() =>
+        expect(document.activeElement).toHaveAttribute(
+          "data-chip-key",
+          `${series.id}@2027-12-04`,
+        ),
+      );
+      expect(inCell("Saturday 4 December")[0]).toHaveFocus();
+    });
+  });
+
+  it('the same whole-series move in Chicago toasts "Moved to Sat 4 Dec", the day the occurrence is drawn, not "Moved to Fri 3 Dec", with Undo', async () => {
+    await zoned(CHICAGO_TZ, async () => {
+      const series = anniversary();
+      useMovesRederived([series]);
+      await moveAnniversary2027ByADay(series);
+      await expectUndoToast("Moved to Sat 4 Dec");
+    });
+  });
+
+  // CAL-121 R-4 (diff review round 2, finding 2). `landedStart` counts the
+  // years from the series' PLACED start. A series from 1 January stored at
+  // UTC midnights starts, on the stored instants, on 31 December of the year
+  // before in Chicago, so a reader of the stored start counts one year too
+  // many and lands the 2028 occurrence on 2 January 2029. The 3 December
+  // series above cannot tell the two apart (same year either way).
+  it('Alt+→ on the Saturday 1 January 2028 chip of a yearly all-day series from 1 January 2027 stored at UTC midnights, "All events in the series", in Chicago: focus is on the chip key @2028-01-02, not 2 January 2029', async () => {
+    await zoned(CHICAGO_TZ, async () => {
+      const name = "New Year, Gym, all day, repeats yearly";
+      const series = storedAllDaySeries(
+        "New Year",
+        "2027-01-01",
+        "2027-01-02",
+        "yearly",
+      );
+      useMovesRederived([series]);
+      const { user, actions, over } = renderSeriesPage("/month/2028-01");
+      const grid = await settledGrid("January 2028");
+      const inCell = (day: string) =>
+        within(monthCell(grid, day)).queryAllByRole("button", { name });
+      await waitFor(() => expect(inCell("Saturday 1 January")).toHaveLength(1));
+      (inCell("Saturday 1 January")[0] as HTMLElement).focus();
+      await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+      await confirmScope(
+        user,
+        await changeDialog(),
+        "All events in the series",
+        "Save",
+      );
+      await waitFor(() => expect(actions.updateEvent).toHaveBeenCalledTimes(1));
+      expect(actions.updateEvent.mock.calls[0]?.[0]).toBe(series.id);
+      expect(over.setOverride).not.toHaveBeenCalled();
+      await waitFor(() => expect(inCell("Sunday 2 January")).toHaveLength(1));
+      await waitFor(() =>
+        expect(document.activeElement).toHaveAttribute(
+          "data-chip-key",
+          `${series.id}@2028-01-02`,
+        ),
+      );
+      expect(inCell("Sunday 2 January")[0]).toHaveFocus();
+    });
   });
 });
 

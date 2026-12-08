@@ -26,6 +26,7 @@ import {
   type Span,
   STEP_MINUTES,
   seriesSpan,
+  spanPatch,
 } from "../domain/moveEvent";
 import { type EditScope, EditScopeDialog } from "../events/EditScopeDialog";
 import {
@@ -45,7 +46,12 @@ import {
   remindersStore,
 } from "../sync/remindersStore";
 import { type SheetSync, sheetSync } from "../sync/sheetSync";
-import { chipKey, occurrencesIn, useOccurrences } from "../sync/useOccurrences";
+import {
+  chipKey,
+  occurrencesIn,
+  placed,
+  useOccurrences,
+} from "../sync/useOccurrences";
 import { useMaybeToast } from "../ui/Toast";
 import styles from "./CalendarPage.module.css";
 import { ChipRemindersContext } from "./chipReminders";
@@ -288,13 +294,11 @@ function useEventEdits(
       setPending({ kind: "move", event, span, text, focusAfter });
       return;
     }
-    const before = { startsAt: event.startsAt, endsAt: event.endsAt };
+    // CAL-121 Block 7: a dated all-day event is written, and undone, by its
+    // dates at their UTC midnights; anything else by its two instants.
+    const before = spanPatch(event);
     const ok = await written(
-      actions.updateEvent(
-        event.id,
-        { startsAt: span.startsAt, endsAt: span.endsAt },
-        event.updatedAt,
-      ),
+      actions.updateEvent(event.id, spanPatch(span), event.updatedAt),
       text,
       // The undo carries the token the move produced (Block 3).
       (row) => actions.updateEvent(event.id, before, row.updatedAt),
@@ -358,13 +362,16 @@ function useEventEdits(
       );
     } else if (series !== undefined) {
       const before = { startsAt: series.startsAt, endsAt: series.endsAt };
-      const next = seriesSpan(series, event, span);
+      // CAL-121 R-2: the series is moved from where it is drawn, its local
+      // midnights, not from the UTC midnights a dated all-day row stores.
+      const shown = placed(series);
+      const next = seriesSpan(shown, event, span);
       // CAL-077 Block 2: a yearly occurrence lands on the moved row's date,
       // which can differ from the asked day across the end of February.
       const yearly = series.recurrence?.freq === "yearly";
       const landing = landedStart(
         series.recurrence?.freq ?? "daily",
-        series.startsAt,
+        shown.startsAt,
         next.startsAt,
         event.startsAt,
         span.startsAt,
@@ -728,10 +735,11 @@ export function CalendarPage(
       event.occurrenceDate === undefined
         ? undefined
         : events.getSnapshot().events.find((e) => e.id === event.id);
+    // CAL-121 R-2: placed, so a dated all-day series is read on local midnights.
     setSheet(
       series === undefined
         ? { mode: "edit", event, opener: chip }
-        : { mode: "edit", event, opener: chip, series },
+        : { mode: "edit", event, opener: chip, series: placed(series) },
     );
   };
 

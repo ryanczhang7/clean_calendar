@@ -1,14 +1,65 @@
 import { differenceInCalendarDays, format } from "date-fns";
-import type { Freq } from "../../shared/recurrence";
-import type { Event } from "../data/rows";
+import { type Freq, isDated } from "../../shared/recurrence";
+import type { Event, EventPatch } from "../data/rows";
 
 // CAL-013 Contract, Block 1. Pure arithmetic for moving, nudging and resizing
 // an event, plus the toast copy (voice.md, "Toasts"). Local time throughout.
 // Timed events keep their ELAPSED duration; all-day events keep their number
 // of calendar days, so their ends stay on local midnights across DST.
 
-export type Span = { startsAt: Date; endsAt: Date };
-type Movable = Pick<Event, "startsAt" | "endsAt" | "allDay">;
+export type Span = {
+  startsAt: Date;
+  endsAt: Date;
+  /** Only on the span of a dated all-day event; `endDate` inclusive. */
+  startDate?: string;
+  endDate?: string;
+};
+/** The two instants alone: what `seriesSpan` reads. An `Event`, whose dates
+ *  may be null, is one; a `Span`, whose dates may only be strings, is not. */
+type Instants = Pick<Span, "startsAt" | "endsAt">;
+type Movable = Pick<
+  Event,
+  "startsAt" | "endsAt" | "allDay" | "startDate" | "endDate"
+>;
+
+const DAY_MS = 86_400_000;
+
+/** `YYYY-MM-DD` (+ `days`) as UTC-midnight epoch ms: calendar arithmetic.
+ *  The one copy; `utcMidnight` in eventForm.ts guards it with a strict
+ *  pattern. A malformed string → NaN parts, so NaN or a lenient read. */
+export const utcDay = (date: string, days = 0): number => {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return Date.UTC(y, m - 1, d + days);
+};
+
+const dateOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+/** CAL-121 Block 6. The write a span asks for (Block 0, placed to stored):
+ *  with both dates, the dates and their UTC midnights; else the instants.
+ *  R-3: a timed row (`allDay: false`) is never dated, whatever dates it
+ *  still carries; a `Span` has no `allDay` and is read by its dates. */
+export function spanPatch(span: {
+  startsAt: Date;
+  endsAt: Date;
+  allDay?: boolean;
+  startDate?: string | null;
+  endDate?: string | null;
+}): Pick<EventPatch, "startsAt" | "endsAt" | "startDate" | "endDate"> {
+  const { startDate, endDate } = span;
+  if (
+    span.allDay !== false &&
+    typeof startDate === "string" &&
+    typeof endDate === "string"
+  ) {
+    return {
+      startsAt: new Date(utcDay(startDate)),
+      endsAt: new Date(utcDay(endDate, 1)),
+      startDate,
+      endDate,
+    };
+  }
+  return { startsAt: span.startsAt, endsAt: span.endsAt };
+}
 
 /** The nudge and resize step (components.md, Event chip). */
 export const STEP_MINUTES = 15;
@@ -21,6 +72,22 @@ const atDay = (d: Date, days = 0) =>
 /** AC-1. Timed: the end moves by the same elapsed ms as the start. All-day:
  *  `newStart` is read as a calendar day and the end keeps the day count. */
 export function moveEvent(event: Movable, newStart: Date): Span {
+  if (isDated(event)) {
+    // CAL-121 Block 6: by the dates. The target day is newStart's on the
+    // device's clock; the length is the dates', never the instants'.
+    const n = (utcDay(event.endDate) - utcDay(event.startDate)) / DAY_MS;
+    const target = Date.UTC(
+      newStart.getFullYear(),
+      newStart.getMonth(),
+      newStart.getDate(),
+    );
+    return {
+      startDate: dateOf(target),
+      endDate: dateOf(target + n * DAY_MS),
+      startsAt: atDay(newStart),
+      endsAt: atDay(newStart, n + 1),
+    };
+  }
   if (event.allDay) {
     const days = differenceInCalendarDays(event.endsAt, event.startsAt);
     return { startsAt: atDay(newStart), endsAt: atDay(newStart, days) };
@@ -105,7 +172,11 @@ function shifted(series: Date, shown: Date, next: Date): Date {
  * minutes of the day - so a series keeps its clock time across a DST change,
  * and never takes the occurrence's own dates.
  */
-export function seriesSpan(series: Span, shown: Span, next: Span): Span {
+export function seriesSpan(
+  series: Instants,
+  shown: Instants,
+  next: Instants,
+): Span {
   return {
     startsAt: shifted(series.startsAt, shown.startsAt, next.startsAt),
     endsAt: shifted(series.endsAt, shown.endsAt, next.endsAt),

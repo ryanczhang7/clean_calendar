@@ -28,8 +28,36 @@ import {
 // arithmetic. Form dates are yyyy-MM-dd and times HH:mm, local; an all-day
 // event is stored [D 00:00, D+n 00:00) with ends_at exclusive (CAL-009) and
 // shown with its last day inclusive.
+//
+// CAL-121 (Contract, Blocks 3 to 5) changes what an all-day event is STORED
+// as: UTC midnight of startDate to UTC midnight of the day after endDate, with
+// both dates. The all-day cases below that named a local midnight were
+// rewritten in CAL-121's RED to the UTC midnights, each run in a zone the
+// test sets (zoned), so none can pass by the machine being on UTC.
 
 const STAMP = "2026-10-16T08:00:00.000001+00:00";
+
+const CHICAGO = "America/Chicago";
+const TOKYO = "Asia/Tokyo";
+const LA = "America/Los_Angeles";
+
+/** An instant written in UTC. */
+const iso = (s: string) => new Date(s);
+
+/** Set the process zone for `fn`, assert the switch took effect, then
+ *  restore the zone NAME in force before - never delete TZ (deleting leaves
+ *  the last zone cached; ConfirmPage.test.tsx's inZone). */
+function zoned<T>(tz: string, fn: () => T): T {
+  const before =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  process.env.TZ = tz;
+  try {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+    return fn();
+  } finally {
+    process.env.TZ = before;
+  }
+}
 
 function kind(n: number, name: string, extra: Partial<Kind> = {}): Kind {
   return {
@@ -217,33 +245,46 @@ describe("toInstants (AC-3, Block 1)", () => {
     });
   });
 
-  it("all-day 12 - 14 Oct (inclusive) is stored [12 Oct 00:00, 15 Oct 00:00)", () => {
-    expect(toInstants(allDayValue())).toStrictEqual({
-      startsAt: oct(12),
-      endsAt: oct(15),
-    });
-  });
+  // Rewritten in CAL-121's RED (Block 4): UTC midnights, not local ones.
+  it.each([CHICAGO, TOKYO])(
+    "all-day 12 - 14 Oct (inclusive) is stored [12 Oct 00:00Z, 15 Oct 00:00Z) on a device in %s",
+    (zone) => {
+      expect(zoned(zone, () => toInstants(allDayValue()))).toStrictEqual({
+        startsAt: iso("2026-10-12T00:00:00.000Z"),
+        endsAt: iso("2026-10-15T00:00:00.000Z"),
+      });
+    },
+  );
 
   it("all-day ignores the hidden times", () => {
     expect(
-      toInstants(allDayValue({ startTime: "14:15", endTime: "16:45" })),
-    ).toStrictEqual({ startsAt: oct(12), endsAt: oct(15) });
-  });
-
-  it("all-day ending 31 Oct is stored ending 1 Nov 00:00", () => {
-    expect(
-      toInstants(
-        allDayValue({ startDate: "2026-10-31", endDate: "2026-10-31" }),
+      zoned(CHICAGO, () =>
+        toInstants(allDayValue({ startTime: "14:15", endTime: "16:45" })),
       ),
     ).toStrictEqual({
-      startsAt: oct(31),
-      endsAt: new Date(2026, 10, 1),
+      startsAt: iso("2026-10-12T00:00:00.000Z"),
+      endsAt: iso("2026-10-15T00:00:00.000Z"),
+    });
+  });
+
+  it("all-day ending 31 Oct is stored ending 1 Nov 00:00Z", () => {
+    expect(
+      zoned(CHICAGO, () =>
+        toInstants(
+          allDayValue({ startDate: "2026-10-31", endDate: "2026-10-31" }),
+        ),
+      ),
+    ).toStrictEqual({
+      startsAt: iso("2026-10-31T00:00:00.000Z"),
+      endsAt: iso("2026-11-01T00:00:00.000Z"),
     });
   });
 });
 
 describe("valueFromEvent (AC-3, AC-5, Block 1)", () => {
-  it("a timed event's every field, blank location and notes as empty strings", () => {
+  // Rewritten in CAL-121's RED (Block 3): the value carries the event's
+  // zones, null when the event has none.
+  it("a timed event's every field, blank location and notes as empty strings, no zone as null", () => {
     expect(
       valueFromEvent(event({ location: null, notes: null })),
     ).toStrictEqual({
@@ -259,6 +300,8 @@ describe("valueFromEvent (AC-3, AC-5, Block 1)", () => {
       repeat: "none",
       repeatEnds: "never",
       repeatUntil: "",
+      startTz: null,
+      endTz: null,
     });
   });
 
@@ -294,13 +337,26 @@ describe("valueFromEvent (AC-3, AC-5, Block 1)", () => {
     expect(value.endDate).toBe("2026-10-14");
   });
 
-  it("round trip: toInstants of an all-day event's value is its stored range", () => {
-    const stored = event({ allDay: true, startsAt: oct(12), endsAt: oct(15) });
-    expect(toInstants(valueFromEvent(stored))).toStrictEqual({
-      startsAt: oct(12),
-      endsAt: oct(15),
-    });
-  });
+  // Rewritten in CAL-121's RED (Blocks 3, 4): a stored row is dated, at UTC
+  // midnights, and round-trips in a zone either side of UTC.
+  it.each([TOKYO, LA])(
+    "round trip on a device in %s: toInstants of a dated all-day event's value is its stored range",
+    (zone) => {
+      const stored = event({
+        allDay: true,
+        startsAt: iso("2026-10-12T00:00:00.000Z"),
+        endsAt: iso("2026-10-15T00:00:00.000Z"),
+        startDate: "2026-10-12",
+        endDate: "2026-10-14",
+      });
+      expect(
+        zoned(zone, () => toInstants(valueFromEvent(stored))),
+      ).toStrictEqual({
+        startsAt: iso("2026-10-12T00:00:00.000Z"),
+        endsAt: iso("2026-10-15T00:00:00.000Z"),
+      });
+    },
+  );
 
   it("round trip: toInstants of a timed event's value is its stored range", () => {
     expect(toInstants(valueFromEvent(event()))).toStrictEqual({
@@ -311,8 +367,13 @@ describe("valueFromEvent (AC-3, AC-5, Block 1)", () => {
 });
 
 describe("newEventValue (AC-1, Block 1)", () => {
-  it("all-day on 14 Oct: both dates the 14th, times 09:00 / 10:00, everything else blank", () => {
-    expect(newEventValue(oct(14), oct(15), true, GYM.id)).toStrictEqual({
+  // Rewritten in CAL-121's RED (Block 3): the two zones are the device's.
+  it("all-day on 14 Oct: both dates the 14th, times 09:00 / 10:00, both zones the device's, everything else blank", () => {
+    expect(
+      zoned(TOKYO, () => newEventValue(oct(14), oct(15), true, GYM.id)),
+    ).toStrictEqual({
+      startTz: TOKYO,
+      endTz: TOKYO,
       title: "",
       kindId: GYM.id,
       allDay: true,
@@ -334,10 +395,14 @@ describe("newEventValue (AC-1, Block 1)", () => {
     expect(value.endDate).toBe("2026-10-20");
   });
 
-  it("timed 15 Oct 14:00 - 15:00: the dates and times as given", () => {
+  it("timed 15 Oct 14:00 - 15:00: the dates and times as given, both zones the device's", () => {
     expect(
-      newEventValue(oct(15, 14, 0), oct(15, 15, 0), false, MOVIES.id),
+      zoned(CHICAGO, () =>
+        newEventValue(oct(15, 14, 0), oct(15, 15, 0), false, MOVIES.id),
+      ),
     ).toStrictEqual({
+      startTz: CHICAGO,
+      endTz: CHICAGO,
       title: "",
       kindId: MOVIES.id,
       allDay: false,
@@ -484,11 +549,16 @@ describe("toNewEvent (AC-4, Block 1)", () => {
     expect(made.notes).toBe("Locker 12");
   });
 
-  it("an all-day value is stored with its exclusive end", () => {
-    const made = toNewEvent(allDayValue(), GYM.id);
+  // Rewritten in CAL-121's RED (Block 4): UTC midnights, and the dates.
+  it("an all-day value is stored with its exclusive end at UTC midnight, and its two dates", () => {
+    const made = zoned(CHICAGO, () => toNewEvent(allDayValue(), GYM.id));
     expect(made.allDay).toBe(true);
-    expect(made.startsAt).toStrictEqual(oct(12));
-    expect(made.endsAt).toStrictEqual(oct(15));
+    expect(made.startsAt).toStrictEqual(iso("2026-10-12T00:00:00.000Z"));
+    expect(made.endsAt).toStrictEqual(iso("2026-10-15T00:00:00.000Z"));
+    expect([made.startDate, made.endDate]).toStrictEqual([
+      "2026-10-12",
+      "2026-10-14",
+    ]);
   });
 
   it("the kind is the argument, not the value's", () => {
@@ -551,11 +621,15 @@ describe("patchOf sends only what changed (AC-5, AC-7, Block 1)", () => {
     ).toStrictEqual({ startsAt: oct(15, 14, 0), endsAt: oct(15, 15, 30) });
   });
 
-  it("All day on: { allDay, startsAt, endsAt } - the stored instants change with it", () => {
+  // Rewritten in CAL-121's RED (Block 5, A.2): a timed original made all day
+  // writes all four keys, at UTC midnights.
+  it("All day on: { allDay, startsAt, endsAt, startDate, endDate } - the stored instants are the dates' UTC midnights", () => {
     expect(patchOf(ORIGINAL, setAllDay(opened(), true))).toStrictEqual({
       allDay: true,
-      startsAt: oct(14),
-      endsAt: oct(15),
+      startsAt: iso("2026-10-14T00:00:00.000Z"),
+      endsAt: iso("2026-10-15T00:00:00.000Z"),
+      startDate: "2026-10-14",
+      endDate: "2026-10-14",
     });
   });
 
@@ -1077,6 +1151,7 @@ describe("valueFromEvent: the series' repeat settings (CAL-024 AC-6, Block 1)", 
     ]);
   });
 
+  // Rewritten in CAL-121's RED (Block 3): no zone on the event, null zones.
   it("a daily series keeps every other field as before", () => {
     expect(
       valueFromEvent(
@@ -1086,6 +1161,8 @@ describe("valueFromEvent: the series' repeat settings (CAL-024 AC-6, Block 1)", 
         }),
       ),
     ).toStrictEqual({
+      startTz: null,
+      endTz: null,
       title: "Dentist",
       kindId: GYM.id,
       allDay: false,
@@ -1286,7 +1363,9 @@ describe("an all-day end date before the start, where the end date has no midnig
     expect(errors).toStrictEqual({ end: END_ERROR });
   });
 
-  it("with the device in Africa/Cairo, an all-day event whose last day is 24 Apr 2026 ends at the local midnight of 25 Apr, not at 01:00", () => {
+  // Rewritten in CAL-121's RED (Block 4): an all-day end is the UTC midnight
+  // after the last day, so it no longer needs a local midnight to exist.
+  it("with the device in Africa/Cairo, an all-day event whose last day is 24 Apr 2026 ends at 25 Apr 00:00Z, whatever Cairo's clock does that night", () => {
     const [device, endsAt] = inZone("Africa/Cairo", () => [
       Intl.DateTimeFormat().resolvedOptions().timeZone,
       toInstants(
@@ -1294,6 +1373,529 @@ describe("an all-day end date before the start, where the end date has no midnig
       ).endsAt.toISOString(),
     ]);
     expect(device).toBe("Africa/Cairo");
-    expect(endsAt).toBe("2026-04-24T21:00:00.000Z");
+    expect(endsAt).toBe("2026-04-25T00:00:00.000Z");
   });
+});
+
+// --- CAL-121 Contract, Blocks 3 to 5 -----------------------------------------
+//
+// MECHANICAL (AC-1, AC-2, AC-6) and SETTLED (AC-4: design principle 2, PO
+// decision 4; Block 5's worked example read out). Every expected instant is
+// written in UTC by hand. Every case that tells a stored row from a placed
+// one, or the device's clock from the event's zone, sets the process zone
+// itself (zoned) and uses one zone west of UTC and one east.
+
+/** Block 3's example event: 4 Dec 02:00Z to 03:30Z, both zones Chicago -
+ *  3 December 20:00 to 21:30 in Chicago, 4 December 11:00 in Tokyo. */
+const chicagoEvening = (extra: Partial<Event> = {}) =>
+  event({
+    title: "Call",
+    location: null,
+    notes: null,
+    startsAt: iso("2026-12-04T02:00:00.000Z"),
+    endsAt: iso("2026-12-04T03:30:00.000Z"),
+    startTz: CHICAGO,
+    endTz: CHICAGO,
+    ...extra,
+  });
+
+describe("CAL-121 AC-1: a new all-day event is saved by its dates (Block 4)", () => {
+  it.each([CHICAGO, TOKYO])(
+    "saved on a device in %s, 3 to 5 December is startDate 2026-12-03, endDate 2026-12-05, from 3 Dec 00:00Z to 6 Dec 00:00Z, both zones the device's",
+    (zone) => {
+      const made = zoned(zone, () => {
+        const value = {
+          ...newEventValue(
+            new Date(2026, 11, 3),
+            new Date(2026, 11, 4),
+            true,
+            GYM.id,
+          ),
+          title: "Trip",
+          endDate: "2026-12-05",
+        };
+        return toNewEvent(value, GYM.id);
+      });
+      expect(made).toStrictEqual({
+        title: "Trip",
+        kindId: GYM.id,
+        startsAt: iso("2026-12-03T00:00:00.000Z"),
+        endsAt: iso("2026-12-06T00:00:00.000Z"),
+        allDay: true,
+        location: null,
+        notes: null,
+        origin: "manual",
+        recurrence: null,
+        captureJobId: null,
+        startDate: "2026-12-03",
+        endDate: "2026-12-05",
+        startTz: zone,
+        endTz: zone,
+      });
+    },
+  );
+
+  it.each([CHICAGO, TOKYO, LA])(
+    "toInstants of an all-day 3 to 5 December on a device in %s is 3 Dec 00:00Z to 6 Dec 00:00Z: the device's zone is not read",
+    (zone) => {
+      expect(
+        zoned(zone, () =>
+          toInstants(
+            allDayValue({ startDate: "2026-12-03", endDate: "2026-12-05" }),
+          ),
+        ),
+      ).toStrictEqual({
+        startsAt: iso("2026-12-03T00:00:00.000Z"),
+        endsAt: iso("2026-12-06T00:00:00.000Z"),
+      });
+    },
+  );
+
+  it("a repeating all-day event is saved dated from its first save, its recurrence.tz the value's startTz", () => {
+    const made = zoned(TOKYO, () =>
+      toNewEvent(
+        allDayValue({
+          startDate: "2026-12-03",
+          endDate: "2026-12-03",
+          startTz: CHICAGO,
+          endTz: CHICAGO,
+          ...weekly(null),
+        }),
+        GYM.id,
+      ),
+    );
+    expect([
+      made.startsAt.toISOString(),
+      made.endsAt.toISOString(),
+      made.startDate,
+      made.endDate,
+      made.startTz,
+      made.recurrence,
+    ]).toStrictEqual([
+      "2026-12-03T00:00:00.000Z",
+      "2026-12-04T00:00:00.000Z",
+      "2026-12-03",
+      "2026-12-03",
+      CHICAGO,
+      { freq: "weekly", until: null, tz: CHICAGO },
+    ]);
+  });
+});
+
+describe("CAL-121 AC-2: a new timed event is saved in its zone (Block 4)", () => {
+  it("Block 4's example: 14:00 to 15:00 on 3 December on a device in Chicago is 20:00Z to 21:00Z, both zones Chicago, no date key", () => {
+    const made = zoned(CHICAGO, () =>
+      toNewEvent(
+        {
+          ...newEventValue(
+            new Date(2026, 11, 3, 14),
+            new Date(2026, 11, 3, 15),
+            false,
+            GYM.id,
+          ),
+          title: "Swim",
+        },
+        GYM.id,
+      ),
+    );
+    expect(made).toStrictEqual({
+      title: "Swim",
+      kindId: GYM.id,
+      startsAt: iso("2026-12-03T20:00:00.000Z"),
+      endsAt: iso("2026-12-03T21:00:00.000Z"),
+      allDay: false,
+      location: null,
+      notes: null,
+      origin: "manual",
+      recurrence: null,
+      captureJobId: null,
+      startTz: CHICAGO,
+      endTz: CHICAGO,
+    });
+  });
+
+  it("a value in Chicago saved on a device in Tokyo: the instants are Chicago's wall times (20:00Z), not Tokyo's (05:00Z)", () => {
+    const value = timedValue({
+      startDate: "2026-12-03",
+      startTime: "14:00",
+      endDate: "2026-12-03",
+      endTime: "15:00",
+      startTz: CHICAGO,
+      endTz: CHICAGO,
+    });
+    expect(zoned(TOKYO, () => toInstants(value))).toStrictEqual({
+      startsAt: iso("2026-12-03T20:00:00.000Z"),
+      endsAt: iso("2026-12-03T21:00:00.000Z"),
+    });
+  });
+
+  it("each side by its own zone; a null zone is the device's clock and its key is absent from the new event", () => {
+    const value = timedValue({
+      title: "Flight",
+      startDate: "2026-12-03",
+      startTime: "14:00",
+      endDate: "2026-12-04",
+      endTime: "09:00",
+      startTz: CHICAGO,
+      endTz: null,
+    });
+    const made = zoned(TOKYO, () => toNewEvent(value, GYM.id));
+    expect(made.startsAt).toStrictEqual(iso("2026-12-03T20:00:00.000Z"));
+    // 4 December 09:00 on the device's (Tokyo's) clock.
+    expect(made.endsAt).toStrictEqual(iso("2026-12-04T00:00:00.000Z"));
+    expect(made.startTz).toBe(CHICAGO);
+    expect("endTz" in made).toBe(false);
+    expect("startDate" in made).toBe(false);
+    expect("endDate" in made).toBe(false);
+  });
+
+  it("a wall time in Chicago's spring-forward gap (8 March 02:30) moves forward, as wallToInstant does: 08:30Z", () => {
+    const value = timedValue({
+      startDate: "2026-03-08",
+      startTime: "02:30",
+      endDate: "2026-03-08",
+      endTime: "04:00",
+      startTz: CHICAGO,
+      endTz: CHICAGO,
+    });
+    expect(zoned(LA, () => toInstants(value))).toStrictEqual({
+      startsAt: iso("2026-03-08T08:30:00.000Z"),
+      endsAt: iso("2026-03-08T09:00:00.000Z"),
+    });
+  });
+
+  it("never throws: a cleared end time with a zone gives an invalid end, the start still in its zone, and validate answers the end error", () => {
+    const value = timedValue({
+      startDate: "2026-12-03",
+      startTime: "14:00",
+      endDate: "2026-12-03",
+      endTime: "",
+      startTz: CHICAGO,
+      endTz: CHICAGO,
+    });
+    zoned(TOKYO, () => {
+      let got: ReturnType<typeof toInstants> | undefined;
+      expect(() => {
+        got = toInstants(value);
+      }).not.toThrow();
+      expect(got?.startsAt).toStrictEqual(iso("2026-12-03T20:00:00.000Z"));
+      expect(Number.isNaN(got?.endsAt.getTime())).toBe(true);
+      expect(validate(value)).toStrictEqual({ end: END_ERROR });
+      expect(
+        validate({ ...value, endTime: "15:00", endDate: "" }),
+      ).toStrictEqual({ end: END_ERROR });
+    });
+  });
+
+  it.each([CHICAGO, TOKYO])(
+    "newEventValue on a device in %s carries that zone on both sides",
+    (zone) => {
+      const value = zoned(zone, () =>
+        newEventValue(
+          new Date(2026, 11, 3, 14),
+          new Date(2026, 11, 3, 15),
+          false,
+          GYM.id,
+        ),
+      );
+      expect([value.startTz, value.endTz]).toStrictEqual([zone, zone]);
+    },
+  );
+
+  it("a repeating timed event's recurrence.tz is the value's startTz, not the device's", () => {
+    const made = zoned(TOKYO, () =>
+      toNewEvent(
+        timedValue({ startTz: CHICAGO, endTz: CHICAGO, ...weekly(null) }),
+        GYM.id,
+      ),
+    );
+    expect(made.recurrence).toStrictEqual({
+      freq: "weekly",
+      until: null,
+      tz: CHICAGO,
+    });
+  });
+});
+
+describe("CAL-121 valueFromEvent: the form shows an event in its own zone (Block 3)", () => {
+  it.each([TOKYO, LA])(
+    "Block 3's example on a device in %s: 3 December, 20:00 to 21:30, both zones Chicago",
+    (zone) => {
+      const value = zoned(zone, () => valueFromEvent(chicagoEvening()));
+      expect(value).toStrictEqual({
+        title: "Call",
+        kindId: GYM.id,
+        allDay: false,
+        startDate: "2026-12-03",
+        startTime: "20:00",
+        endDate: "2026-12-03",
+        endTime: "21:30",
+        location: "",
+        notes: "",
+        repeat: "none",
+        repeatEnds: "never",
+        repeatUntil: "",
+        startTz: CHICAGO,
+        endTz: CHICAGO,
+      });
+    },
+  );
+
+  it("a zone this runtime does not know, or none, is null, and that side is read on the device's clock", () => {
+    const value = zoned(TOKYO, () =>
+      valueFromEvent(chicagoEvening({ startTz: "Mars/Olympus", endTz: null })),
+    );
+    expect([value.startTz, value.endTz]).toStrictEqual([null, null]);
+    // 4 December 11:00 to 12:30 in Tokyo.
+    expect([
+      value.startDate,
+      value.startTime,
+      value.endDate,
+      value.endTime,
+    ]).toStrictEqual(["2026-12-04", "11:00", "2026-12-04", "12:30"]);
+  });
+
+  it.each([TOKYO, LA])(
+    "a dated all-day event on a device in %s: its own dates, times 00:00, its zones - and the stored row and the placed row give the same value",
+    (zone) => {
+      zoned(zone, () => {
+        const stored = event({
+          title: "Trip",
+          allDay: true,
+          startsAt: iso("2026-12-03T00:00:00.000Z"),
+          endsAt: iso("2026-12-06T00:00:00.000Z"),
+          startDate: "2026-12-03",
+          endDate: "2026-12-05",
+          startTz: LA,
+          endTz: LA,
+        });
+        const placedRow = {
+          ...stored,
+          startsAt: new Date(2026, 11, 3),
+          endsAt: new Date(2026, 11, 6),
+        };
+        const value = valueFromEvent(stored);
+        expect([
+          value.allDay,
+          value.startDate,
+          value.startTime,
+          value.endDate,
+          value.endTime,
+          value.startTz,
+          value.endTz,
+        ]).toStrictEqual([
+          true,
+          "2026-12-03",
+          "00:00",
+          "2026-12-05",
+          "00:00",
+          LA,
+          LA,
+        ]);
+        expect(valueFromEvent(placedRow)).toStrictEqual(value);
+      });
+    },
+  );
+});
+
+describe("CAL-121 AC-4: a timed event toggled to all day and back keeps its days in its own zone, and its zone (Block 5, worked)", () => {
+  it.each([TOKYO, LA])(
+    "on a device in %s: toggled to all day and saved, it is 3 December - the day it was on in Chicago",
+    (zone) => {
+      const patch = zoned(zone, () => {
+        const original = chicagoEvening();
+        return patchOf(original, setAllDay(valueFromEvent(original), true));
+      });
+      expect(patch).toStrictEqual({
+        allDay: true,
+        startsAt: iso("2026-12-03T00:00:00.000Z"),
+        endsAt: iso("2026-12-04T00:00:00.000Z"),
+        startDate: "2026-12-03",
+        endDate: "2026-12-03",
+      });
+    },
+  );
+
+  it.each([TOKYO, LA])(
+    "on a device in %s: that all-day event toggled back to timed, 20:00 to 21:30, is saved at Chicago's wall time (02:00Z), dates cleared, no zone key",
+    (zone) => {
+      const patch = zoned(zone, () => {
+        const original = chicagoEvening({
+          allDay: true,
+          startsAt: iso("2026-12-03T00:00:00.000Z"),
+          endsAt: iso("2026-12-04T00:00:00.000Z"),
+          startDate: "2026-12-03",
+          endDate: "2026-12-03",
+        });
+        return patchOf(original, {
+          ...setAllDay(valueFromEvent(original), false),
+          startTime: "20:00",
+          endTime: "21:30",
+        });
+      });
+      expect(patch).toStrictEqual({
+        allDay: false,
+        startsAt: iso("2026-12-04T02:00:00.000Z"),
+        endsAt: iso("2026-12-04T03:30:00.000Z"),
+        startDate: null,
+        endDate: null,
+      });
+    },
+  );
+});
+
+describe("CAL-121 patchOf: what a save of an existing event writes (Block 5)", () => {
+  it.each([TOKYO, LA])(
+    "A.2 on a device in %s: a dated all-day event with only its last day moved writes all four keys, at UTC midnights",
+    (zone) => {
+      const patch = zoned(zone, () => {
+        const original = event({
+          title: "Trip",
+          allDay: true,
+          startsAt: iso("2026-12-03T00:00:00.000Z"),
+          endsAt: iso("2026-12-06T00:00:00.000Z"),
+          startDate: "2026-12-03",
+          endDate: "2026-12-05",
+          startTz: LA,
+          endTz: LA,
+        });
+        return patchOf(original, {
+          ...valueFromEvent(original),
+          endDate: "2026-12-06",
+        });
+      });
+      expect(patch).toStrictEqual({
+        startsAt: iso("2026-12-03T00:00:00.000Z"),
+        endsAt: iso("2026-12-07T00:00:00.000Z"),
+        startDate: "2026-12-03",
+        endDate: "2026-12-06",
+      });
+    },
+  );
+
+  it("A.3: a timed event in Chicago opened in Tokyo with its end moved to 22:00 writes only endsAt, at Chicago's 22:00 (04:00Z)", () => {
+    const patch = zoned(TOKYO, () => {
+      const original = chicagoEvening();
+      return patchOf(original, {
+        ...valueFromEvent(original),
+        endTime: "22:00",
+      });
+    });
+    expect(patch).toStrictEqual({ endsAt: iso("2026-12-04T04:00:00.000Z") });
+  });
+
+  it("a timed series stored in Chicago (startTz = recurrence.tz), opened in Tokyo and saved unchanged: {} - no recurrence re-zoned to the device", () => {
+    const patch = zoned(TOKYO, () => {
+      const series = chicagoEvening({
+        recurrence: { freq: "weekly", until: null, tz: CHICAGO },
+      });
+      return patchOf(series, valueFromEvent(series));
+    });
+    expect(patch).toStrictEqual({});
+  });
+
+  it("B: an all-day occurrence moved to the next day in the form writes the device's midnights, never a date key", () => {
+    zoned(TOKYO, () => {
+      const occurrence = event({
+        title: "Bins",
+        location: null,
+        allDay: true,
+        recurrence: { freq: "weekly", until: null, tz: LA },
+        startTz: LA,
+        endTz: LA,
+        startsAt: new Date(2026, 11, 10),
+        endsAt: new Date(2026, 11, 11),
+        startDate: "2026-12-10",
+        endDate: "2026-12-10",
+        occurrenceDate: "2026-12-10",
+      });
+      expect(
+        patchOf(occurrence, {
+          ...valueFromEvent(occurrence),
+          startDate: "2026-12-11",
+          endDate: "2026-12-11",
+        }),
+      ).toStrictEqual({
+        startsAt: new Date(2026, 11, 11),
+        endsAt: new Date(2026, 11, 12),
+      });
+    });
+  });
+});
+
+describe("CAL-121 AC-6: an existing all-day event opened and saved unchanged gives {} (Blocks 2, 5)", () => {
+  // Block 2's rows. A: saved by this story's form in Los Angeles (UTC
+  // midnights); B: saved by v1 in Los Angeles (LA midnights). "Placed" is
+  // what the views hold: the device's midnights of the dates, built here by
+  // hand with the local constructor (Block 0), not by placed().
+  const rowA = () =>
+    event({
+      title: "Row A",
+      location: null,
+      allDay: true,
+      startsAt: iso("2026-12-03T00:00:00.000Z"),
+      endsAt: iso("2026-12-04T00:00:00.000Z"),
+      startDate: "2026-12-03",
+      endDate: "2026-12-03",
+      startTz: LA,
+      endTz: LA,
+    });
+  const rowB = () =>
+    event({
+      ...rowA(),
+      title: "Row B",
+      startsAt: iso("2026-12-03T08:00:00.000Z"),
+      endsAt: iso("2026-12-04T08:00:00.000Z"),
+    });
+  const placedOf = (row: Event): Event => ({
+    ...row,
+    startsAt: new Date(2026, 11, 3),
+    endsAt: new Date(2026, 11, 4),
+  });
+
+  it.each([
+    ["row A stored", TOKYO, rowA],
+    ["row A stored", LA, rowA],
+    ["row A placed", TOKYO, () => placedOf(rowA())],
+    ["row A placed", LA, () => placedOf(rowA())],
+    ["row B stored", TOKYO, rowB],
+    ["row B stored", LA, rowB],
+    ["row B placed", TOKYO, () => placedOf(rowB())],
+    ["row B placed", LA, () => placedOf(rowB())],
+  ] as const)("%s, on a device in %s: {}", (_label, zone, make) => {
+    const patch = zoned(zone, () => {
+      const e = make();
+      return patchOf(e, valueFromEvent(e));
+    });
+    expect(patch).toStrictEqual({});
+  });
+
+  it.each([
+    // [device, the zone the series was saved in]
+    [TOKYO, LA],
+    [LA, TOKYO],
+  ])(
+    "a dated all-day series' placed occurrence, on a device in %s (series saved in %s): {}",
+    (zone, savedIn) => {
+      const patch = zoned(zone, () => {
+        // As CAL-120's occurrencesIn places it: the occurrence's own dates
+        // on the device's midnights, the series' zones and recurrence.
+        const occurrence = event({
+          title: "Bins",
+          location: null,
+          allDay: true,
+          recurrence: { freq: "weekly", until: null, tz: savedIn },
+          startTz: savedIn,
+          endTz: savedIn,
+          startsAt: new Date(2026, 11, 10),
+          endsAt: new Date(2026, 11, 11),
+          startDate: "2026-12-10",
+          endDate: "2026-12-10",
+          occurrenceDate: "2026-12-10",
+        });
+        return patchOf(occurrence, valueFromEvent(occurrence));
+      });
+      expect(patch).toStrictEqual({});
+    },
+  );
 });

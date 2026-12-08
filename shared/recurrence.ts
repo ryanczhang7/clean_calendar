@@ -235,6 +235,21 @@ function expandDated(
   return out;
 }
 
+/** An all-day row with both dates: read by its dates, never by its instants. */
+export function isDated<
+  T extends {
+    allDay: boolean;
+    startDate?: string | null;
+    endDate?: string | null;
+  },
+>(row: T): row is T & { startDate: string; endDate: string } {
+  return (
+    row.allDay === true &&
+    typeof row.startDate === "string" &&
+    typeof row.endDate === "string"
+  );
+}
+
 export function expand(
   series: Series,
   overrides: readonly Override[],
@@ -242,13 +257,8 @@ export function expand(
 ): Occurrence[] {
   const byDate = new Map<string, Override>();
   for (const o of overrides) byDate.set(o.occurrenceDate, o);
-  const { startDate, endDate } = series;
-  if (
-    series.allDay &&
-    typeof startDate === "string" &&
-    typeof endDate === "string"
-  ) {
-    return expandDated(series, startDate, endDate, byDate, range);
+  if (isDated(series)) {
+    return expandDated(series, series.startDate, series.endDate, byDate, range);
   }
 
   const { freq, until } = series.recurrence;

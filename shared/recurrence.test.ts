@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   expand,
+  isDated,
   type Occurrence,
   type Override,
   type Range,
@@ -1317,5 +1318,41 @@ describe("CAL-120 R-6: a start-only override of a not-yet-dated all-day series i
         endDate: "2026-11-09",
       },
     ]);
+  });
+});
+
+// CAL-121 Contract, Block 1. MECHANICAL: `isDated` is the one definition of
+// "an all-day row read by its dates" - true exactly when allDay is true and
+// both dates are strings. It does not validate the strings.
+describe("CAL-121: isDated(row) - an all-day row with both dates (Block 1)", () => {
+  it("an all-day row with two date strings is dated", () => {
+    expect(
+      isDated({ allDay: true, startDate: "2026-12-03", endDate: "2026-12-05" }),
+    ).toBe(true);
+  });
+
+  it("the strings are not validated: two strings that are not dates still count", () => {
+    expect(isDated({ allDay: true, startDate: "", endDate: "x" })).toBe(true);
+  });
+
+  it("a timed row with two date strings is not dated", () => {
+    expect(
+      isDated({
+        allDay: false,
+        startDate: "2026-12-03",
+        endDate: "2026-12-03",
+      }),
+    ).toBe(false);
+  });
+
+  it.each([
+    ["startDate null", { startDate: null, endDate: "2026-12-03" }],
+    ["endDate null", { startDate: "2026-12-03", endDate: null }],
+    ["both null", { startDate: null, endDate: null }],
+    ["startDate absent", { endDate: "2026-12-03" }],
+    ["endDate absent", { startDate: "2026-12-03" }],
+    ["both absent", {}],
+  ])("an all-day row with %s is not dated", (_label, dates) => {
+    expect(isDated({ allDay: true, ...dates })).toBe(false);
   });
 });

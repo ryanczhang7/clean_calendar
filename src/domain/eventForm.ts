@@ -4,6 +4,8 @@ import {
   format,
   startOfDay,
 } from "date-fns";
+import { isDated } from "../../shared/recurrence";
+import { instantToWall, isZone, wallToInstant } from "../../shared/zone";
 import type {
   Event,
   EventPatch,
@@ -11,12 +13,13 @@ import type {
   NewEvent,
   Recurrence,
 } from "../data/rows";
+import { utcDay } from "./moveEvent";
 
 // The event sheet's form model (CAL-012, Contract Block 1). Pure, apart from
 // the two localStorage helpers at the end. Form dates are `yyyy-MM-dd` and
-// times `HH:mm`, local; an all-day event is stored `[D 00:00, D+n 00:00)`
-// with `endsAt` exclusive (CAL-009), and the form shows its last day
-// inclusive.
+// times `HH:mm`, wall time in the value's zones (the device's clock when it
+// has none). An all-day event is stored by its dates, `endDate` inclusive,
+// at the UTC midnights `[D 00:00Z, D+n 00:00Z)` (CAL-121 Block 0).
 
 export type EventFormValue = {
   title: string;
@@ -37,6 +40,11 @@ export type EventFormValue = {
   repeatEnds: "never" | "on";
   /** yyyy-MM-dd; meaningful only while repeatEnds === "on". */
   repeatUntil: string;
+  /** CAL-121. IANA id: the clock `startDate`/`startTime` are wall time on.
+   *  `null` or absent: the device's clock, exactly as before CAL-121. */
+  startTz?: string | null;
+  /** The same for `endDate`/`endTime`. */
+  endTz?: string | null;
 };
 
 export type RepeatFreq = "none" | "daily" | "weekly" | "yearly";
@@ -95,6 +103,66 @@ function local(date: string, time = "00:00"): Date {
 
 const valid = (d: Date) => !Number.isNaN(d.getTime());
 
+/** The runtime's zone when `isZone` accepts it, else null; read per call
+ *  (the rule of `deviceZone()` in src/sync/cacheUpgrade.ts). */
+function deviceZone(): string | null {
+  const zone: unknown = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return isZone(zone) ? zone : null;
+}
+
+/** A usable zone, or null: absent, null and an unknown id all give null. */
+const zoneOrNull = (zone: string | null | undefined): string | null =>
+  isZone(zone) ? zone : null;
+
+/** UTC midnight of a `yyyy-MM-dd` (+ `days`): an all-day event's stored
+ *  instant (CAL-121 Block 0). Anything but exactly `yyyy-MM-dd` → an invalid
+ *  Date; the arithmetic is `utcDay`'s. */
+function utcMidnight(date: string, days = 0): Date {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return new Date(Number.NaN);
+  return new Date(utcDay(date, days));
+}
+
+/** `yyyy-MM-dd` `HH:mm` as wall time in `zone`, or on the device's clock when
+ *  the zone is not usable. Invalid input → an invalid Date, never a throw. */
+function wallAt(date: string, time: string, zone: string | null | undefined) {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const t = /^(\d{2}):(\d{2})$/.exec(time);
+  if (d === null || t === null || !isZone(zone)) return local(date, time);
+  return wallToInstant(
+    {
+      year: Number(d[1]),
+      month: Number(d[2]),
+      day: Number(d[3]),
+      hour: Number(t[1]),
+      minute: Number(t[2]),
+      second: 0,
+      ms: 0,
+    },
+    zone,
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** The date and time `instant` reads in `zone`, or on the device's clock. */
+function shownAt(instant: Date, zone: string | null): [string, string] {
+  if (zone === null) return [format(instant, DATE), format(instant, TIME)];
+  const w = instantToWall(instant, zone);
+  return [
+    `${String(w.year).padStart(4, "0")}-${pad(w.month)}-${pad(w.day)}`,
+    `${pad(w.hour)}:${pad(w.minute)}`,
+  ];
+}
+
+/** The device's local midnights of an all-day value's dates: v1's stored
+ *  instants, still what an occurrence and an undated row are compared by. */
+function localDays(value: EventFormValue): { startsAt: Date; endsAt: Date } {
+  return {
+    startsAt: local(value.startDate),
+    endsAt: startOfDay(addDays(local(value.endDate), 1)),
+  };
+}
+
 type RepeatPart = Pick<EventFormValue, "repeat" | "repeatEnds" | "repeatUntil">;
 
 const NO_REPEAT: RepeatPart = {
@@ -110,6 +178,7 @@ export function newEventValue(
   allDay: boolean,
   kindId: string | null,
 ): EventFormValue {
+  const zone = deviceZone();
   const base = {
     title: "",
     kindId,
@@ -117,6 +186,8 @@ export function newEventValue(
     location: "",
     notes: "",
     ...NO_REPEAT,
+    startTz: zone,
+    endTz: zone,
   };
   if (allDay) {
     const day = format(start, DATE);
@@ -137,20 +208,37 @@ export function newEventValue(
   };
 }
 
-/** An existing event's value; an all-day event's endDate is the inclusive last day. */
+/** An existing event's value; an all-day event's endDate is the inclusive
+ *  last day. CAL-121 Block 3: a timed event is shown in its own zones, a
+ *  dated all-day event by its dates (its instants are not read). */
 export function valueFromEvent(event: Event): EventFormValue {
-  const lastShown = event.allDay ? addDays(event.endsAt, -1) : event.endsAt;
+  const startTz = zoneOrNull(event.startTz);
+  const endTz = zoneOrNull(event.endTz);
+  let start: [string, string];
+  let end: [string, string];
+  if (isDated(event)) {
+    start = [event.startDate, "00:00"];
+    end = [event.endDate, "00:00"];
+  } else if (event.allDay) {
+    start = shownAt(event.startsAt, null);
+    end = [format(addDays(event.endsAt, -1), DATE), format(event.endsAt, TIME)];
+  } else {
+    start = shownAt(event.startsAt, startTz);
+    end = shownAt(event.endsAt, endTz);
+  }
   return {
     title: event.title,
     kindId: event.kindId,
     allDay: event.allDay,
-    startDate: format(event.startsAt, DATE),
-    startTime: format(event.startsAt, TIME),
-    endDate: format(lastShown, DATE),
-    endTime: format(event.endsAt, TIME),
+    startDate: start[0],
+    startTime: start[1],
+    endDate: end[0],
+    endTime: end[1],
     location: event.location ?? "",
     notes: event.notes ?? "",
     ...repeatOf(event.recurrence),
+    startTz,
+    endTz,
   };
 }
 
@@ -237,32 +325,37 @@ export function validate(value: EventFormValue): FormErrors {
   return errors;
 }
 
-/** The stored instants: timed → the two local date-times; all-day → startDate 00:00 and endDate + 1 day 00:00. */
+/** The stored instants (CAL-121 Block 4): all-day → the UTC midnights of
+ *  startDate and of the day after endDate, the device's zone not read;
+ *  timed → each side's wall time in its zone, the device's clock when none. */
 export function toInstants(value: EventFormValue): {
   startsAt: Date;
   endsAt: Date;
 } {
   if (value.allDay) {
-    return {
-      startsAt: local(value.startDate),
-      endsAt: startOfDay(addDays(local(value.endDate), 1)),
-    };
+    const startsAt = utcMidnight(value.startDate); // CAL-121 utc midnight
+    const endsAt = utcMidnight(value.endDate, 1); // CAL-121 utc midnight
+    return { startsAt, endsAt };
   }
   return {
-    startsAt: local(value.startDate, value.startTime),
-    endsAt: local(value.endDate, value.endTime),
+    startsAt: wallAt(value.startDate, value.startTime, value.startTz),
+    endsAt: wallAt(value.endDate, value.endTime, value.endTz),
   };
 }
 
 const blankToNull = (text: string) => (text.trim() === "" ? null : text);
 
-/** The stored recurrence (CAL-024 Block 1). The zone is read at call time: the device's when the event is saved. */
+/** The stored recurrence (CAL-024 Block 1). The zone is the value's start
+ *  zone when it has one (CAL-121), else read at call time: the device's. */
 function recurrenceOf(value: EventFormValue): Recurrence | null {
   if (value.repeat === "none") return null;
   return {
     freq: value.repeat,
     until: value.repeatEnds === "on" ? value.repeatUntil : null,
-    tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    tz:
+      typeof value.startTz === "string"
+        ? value.startTz
+        : Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
 }
 
@@ -275,7 +368,7 @@ function sameRecurrence(a: Recurrence | null, b: Recurrence | null): boolean {
 /** Requires a validated value and a kindId; blank location/notes → null; origin "manual", recurrence from Repeat, captureJobId null. */
 export function toNewEvent(value: EventFormValue, kindId: string): NewEvent {
   const { startsAt, endsAt } = toInstants(value);
-  return {
+  const made: NewEvent = {
     title: value.title,
     kindId,
     startsAt,
@@ -287,20 +380,57 @@ export function toNewEvent(value: EventFormValue, kindId: string): NewEvent {
     recurrence: recurrenceOf(value),
     captureJobId: null,
   };
+  // CAL-121 Block 4: a null zone is ABSENT, so the server's trigger fills it.
+  if (typeof value.startTz === "string") made.startTz = value.startTz;
+  if (typeof value.endTz === "string") made.endTz = value.endTz;
+  if (value.allDay) {
+    made.startDate = value.startDate;
+    made.endDate = value.endDate;
+  }
+  return made;
 }
 
-/** Only the fields whose stored value would differ from `original`; instants compared by getTime; {} when nothing changed. */
+/** Both of the original's dates kept by the value (CAL-121 Block 5, A.1). */
+const sameDates = (original: Event, value: EventFormValue) =>
+  original.startDate === value.startDate && original.endDate === value.endDate;
+
+/** Only the fields whose stored value would differ from `original`; {} when
+ *  nothing changed. CAL-121 Block 5: a dated all-day row is compared by its
+ *  dates and written by them; an occurrence never names a date. */
 export function patchOf(original: Event, value: EventFormValue): EventPatch {
   const patch: EventPatch = {};
-  const { startsAt, endsAt } = toInstants(value);
   const location = blankToNull(value.location);
   const notes = blankToNull(value.notes);
   if (value.title !== original.title) patch.title = value.title;
   if (value.kindId !== null && value.kindId !== original.kindId)
     patch.kindId = value.kindId;
-  if (startsAt.getTime() !== original.startsAt.getTime())
-    patch.startsAt = startsAt;
-  if (endsAt.getTime() !== original.endsAt.getTime()) patch.endsAt = endsAt;
+  const occurrence = original.occurrenceDate !== undefined;
+  const dated = isDated(original);
+  if (value.allDay && !occurrence && (dated || !original.allDay)) {
+    // A.1 and A.2: written by the dates, all four keys or none.
+    const kept = dated && sameDates(original, value); // CAL-121 A.1
+    if (!kept) {
+      Object.assign(patch, toInstants(value));
+      patch.startDate = value.startDate;
+      patch.endDate = value.endDate;
+    }
+  } else if (!value.allDay && !occurrence && original.allDay) {
+    // A.4: an all-day row made timed; dates belong to all-day rows.
+    Object.assign(patch, toInstants(value));
+    if (dated) {
+      patch.startDate = null;
+      patch.endDate = null;
+    }
+  } else {
+    // A.3, A.5 and B: each instant named when it differs, by getTime; an
+    // all-day value on the device's midnights, as v1 stored it.
+    const { startsAt, endsAt } = value.allDay
+      ? localDays(value)
+      : toInstants(value);
+    if (startsAt.getTime() !== original.startsAt.getTime())
+      patch.startsAt = startsAt;
+    if (endsAt.getTime() !== original.endsAt.getTime()) patch.endsAt = endsAt;
+  }
   if (value.allDay !== original.allDay) patch.allDay = value.allDay;
   if (location !== original.location) patch.location = location;
   if (notes !== original.notes) patch.notes = notes;

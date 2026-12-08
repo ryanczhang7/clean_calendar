@@ -244,6 +244,22 @@ const allDaySwitch = () => screen.getByRole("switch", { name: "All day" });
 const setField = (label: string, value: string) =>
   fireEvent.change(field(label), { target: { value } });
 
+/** CAL-121: run `fn` with the process in zone `tz`, asserting the switch took
+ *  effect; restore the zone NAME in force before (never delete TZ - see
+ *  ConfirmPage.test.tsx's inZone). For the cases that save an event, whose
+ *  stored instants and zones depend on the device zone. */
+async function zoned<T>(tz: string, fn: () => Promise<T>): Promise<T> {
+  const before =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  process.env.TZ = tz;
+  try {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+    return await fn();
+  } finally {
+    process.env.TZ = before;
+  }
+}
+
 beforeEach(() => {
   localStorage.clear();
 });
@@ -447,16 +463,30 @@ describe("the dates through the sheet (AC-3, Block 5)", () => {
     expect(field("End date")).toHaveValue("2026-10-14");
   });
 
-  it("an all-day event made 12 - 14 Oct in the form is saved [12 Oct 00:00, 15 Oct 00:00)", async () => {
-    const { user, actions } = await openSheet(createAllDay(oct(12)));
-    await user.type(title(), "Trip");
-    setField("End date", "2026-10-14");
-    await user.click(save());
-    expect(actions.createEvent).toHaveBeenCalledTimes(1);
-    const input = actions.createEvent.mock.calls[0]?.[0];
-    expect(input?.allDay).toBe(true);
-    expect(input?.startsAt).toStrictEqual(oct(12));
-    expect(input?.endsAt).toStrictEqual(oct(15));
+  // Rewritten in CAL-121's RED (Block 4): saved by its dates, at UTC
+  // midnights, on a device west of UTC where a local midnight is not one.
+  it("an all-day event made 12 - 14 Oct in the form on a device in Los Angeles is saved [12 Oct 00:00Z, 15 Oct 00:00Z) with its two dates", async () => {
+    await zoned("America/Los_Angeles", async () => {
+      const { user, actions } = await openSheet(createAllDay(oct(12)));
+      await user.type(title(), "Trip");
+      setField("End date", "2026-10-14");
+      await user.click(save());
+      expect(actions.createEvent).toHaveBeenCalledTimes(1);
+      const input = actions.createEvent.mock.calls[0]?.[0];
+      expect([
+        input?.allDay,
+        input?.startsAt,
+        input?.endsAt,
+        input?.startDate,
+        input?.endDate,
+      ]).toStrictEqual([
+        true,
+        new Date("2026-10-12T00:00:00.000Z"),
+        new Date("2026-10-15T00:00:00.000Z"),
+        "2026-10-12",
+        "2026-10-14",
+      ]);
+    });
   });
 });
 
@@ -519,44 +549,60 @@ describe("a cleared start date on an all-day event through the sheet (CAL-100 AC
 });
 
 describe("saving a new event (AC-4, Block 5)", () => {
-  it("calls createEvent once with every field, origin manual, blank notes null", async () => {
-    const { user, actions } = await openSheet(
-      createTimed(oct(15, 14), oct(15, 15)),
-    );
-    await user.type(title(), "Swim");
-    await user.type(screen.getByRole("textbox", { name: "Location" }), "Pool");
-    await user.click(save());
-    expect(actions.createEvent).toHaveBeenCalledTimes(1);
-    expect(actions.createEvent.mock.calls[0]?.[0]).toStrictEqual({
-      title: "Swim",
-      kindId: GYM.id,
-      startsAt: oct(15, 14),
-      endsAt: oct(15, 15),
-      allDay: false,
-      location: "Pool",
-      notes: null,
-      origin: "manual",
-      recurrence: null,
-      captureJobId: null,
+  // Rewritten in CAL-121's RED (Block 4): a new event carries the device's
+  // zone on both sides; a timed one has no date key.
+  it("calls createEvent once with every field, origin manual, blank notes null, both zones the device's (Chicago)", async () => {
+    await zoned("America/Chicago", async () => {
+      const { user, actions } = await openSheet(
+        createTimed(oct(15, 14), oct(15, 15)),
+      );
+      await user.type(title(), "Swim");
+      await user.type(
+        screen.getByRole("textbox", { name: "Location" }),
+        "Pool",
+      );
+      await user.click(save());
+      expect(actions.createEvent).toHaveBeenCalledTimes(1);
+      expect(actions.createEvent.mock.calls[0]?.[0]).toStrictEqual({
+        title: "Swim",
+        kindId: GYM.id,
+        startsAt: new Date("2026-10-15T19:00:00.000Z"),
+        endsAt: new Date("2026-10-15T20:00:00.000Z"),
+        allDay: false,
+        location: "Pool",
+        notes: null,
+        origin: "manual",
+        recurrence: null,
+        captureJobId: null,
+        startTz: "America/Chicago",
+        endTz: "America/Chicago",
+      });
+      expect(actions.updateEvent).not.toHaveBeenCalled();
     });
-    expect(actions.updateEvent).not.toHaveBeenCalled();
   });
 
-  it("an all-day new event: location and notes both blank -> null", async () => {
-    const { user, actions } = await openSheet(createAllDay(oct(15)));
-    await user.type(title(), "Hotel");
-    await user.click(save());
-    expect(actions.createEvent.mock.calls[0]?.[0]).toStrictEqual({
-      title: "Hotel",
-      kindId: GYM.id,
-      startsAt: oct(15),
-      endsAt: oct(16),
-      allDay: true,
-      location: null,
-      notes: null,
-      origin: "manual",
-      recurrence: null,
-      captureJobId: null,
+  // Rewritten in CAL-121's RED (Block 4): UTC midnights, the dates, the zones.
+  it("an all-day new event on a device in Tokyo: location and notes both blank -> null, 15 Oct 00:00Z to 16 Oct 00:00Z, dated 15 Oct", async () => {
+    await zoned("Asia/Tokyo", async () => {
+      const { user, actions } = await openSheet(createAllDay(oct(15)));
+      await user.type(title(), "Hotel");
+      await user.click(save());
+      expect(actions.createEvent.mock.calls[0]?.[0]).toStrictEqual({
+        title: "Hotel",
+        kindId: GYM.id,
+        startsAt: new Date("2026-10-15T00:00:00.000Z"),
+        endsAt: new Date("2026-10-16T00:00:00.000Z"),
+        allDay: true,
+        location: null,
+        notes: null,
+        origin: "manual",
+        recurrence: null,
+        captureJobId: null,
+        startDate: "2026-10-15",
+        endDate: "2026-10-15",
+        startTz: "Asia/Tokyo",
+        endTz: "Asia/Tokyo",
+      });
     });
   });
 
@@ -1181,28 +1227,34 @@ describe("repeating events through the sheet (CAL-024 AC-2)", () => {
   const DEVICE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const repeatSelect = () => screen.getByRole("combobox", { name: "Repeat" });
 
-  it("Weekly, Ends on 30 November 2026: createEvent stores recurrence { weekly, 2026-11-30, the device zone }", async () => {
-    const { user, actions } = await openSheet(
-      createTimed(oct(14, 9), oct(14, 10)),
-    );
-    await user.type(title(), "Spin");
-    await user.selectOptions(repeatSelect(), "weekly");
-    expect(repeatSelect()).toHaveAccessibleDescription("Every Wednesday");
-    await user.click(screen.getByRole("radio", { name: "On date" }));
-    setField("Repeat until", "2026-11-30");
-    await user.click(save());
-    expect(actions.createEvent).toHaveBeenCalledTimes(1);
-    expect(actions.createEvent.mock.calls[0]?.[0]).toStrictEqual({
-      title: "Spin",
-      kindId: GYM.id,
-      startsAt: oct(14, 9),
-      endsAt: oct(14, 10),
-      allDay: false,
-      location: null,
-      notes: null,
-      origin: "manual",
-      recurrence: { freq: "weekly", until: "2026-11-30", tz: DEVICE_TZ },
-      captureJobId: null,
+  // Rewritten in CAL-121's RED (Block 4): the zones are the device's, and
+  // recurrence.tz equals startTz.
+  it("Weekly, Ends on 30 November 2026, on a device in Tokyo: createEvent stores recurrence { weekly, 2026-11-30, Asia/Tokyo }, and both zones Asia/Tokyo", async () => {
+    await zoned("Asia/Tokyo", async () => {
+      const { user, actions } = await openSheet(
+        createTimed(oct(14, 9), oct(14, 10)),
+      );
+      await user.type(title(), "Spin");
+      await user.selectOptions(repeatSelect(), "weekly");
+      expect(repeatSelect()).toHaveAccessibleDescription("Every Wednesday");
+      await user.click(screen.getByRole("radio", { name: "On date" }));
+      setField("Repeat until", "2026-11-30");
+      await user.click(save());
+      expect(actions.createEvent).toHaveBeenCalledTimes(1);
+      expect(actions.createEvent.mock.calls[0]?.[0]).toStrictEqual({
+        title: "Spin",
+        kindId: GYM.id,
+        startsAt: new Date("2026-10-14T00:00:00.000Z"),
+        endsAt: new Date("2026-10-14T01:00:00.000Z"),
+        allDay: false,
+        location: null,
+        notes: null,
+        origin: "manual",
+        recurrence: { freq: "weekly", until: "2026-11-30", tz: "Asia/Tokyo" },
+        captureJobId: null,
+        startTz: "Asia/Tokyo",
+        endTz: "Asia/Tokyo",
+      });
     });
   });
 
