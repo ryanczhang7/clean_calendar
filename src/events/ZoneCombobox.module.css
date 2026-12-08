@@ -33,20 +33,40 @@
   color: var(--color-text-muted);
 }
 
-.list {
+/* The popup holds the listbox and, beside it, the no-match status. It opens
+   below the input, or above it when the component measured under 200px free
+   below on open (data-placement="above"). */
+.popup {
   position: absolute;
   z-index: calc(var(--z-panel) + 1);
   top: 100%;
   inset-inline: 0;
-  margin: var(--space-1) 0 0;
-  padding: var(--space-1) 0;
-  max-height: 240px;
-  overflow-y: auto;
+  margin-top: var(--space-1);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-2);
+}
+
+.popup[data-placement="above"] {
+  top: auto;
+  bottom: 100%;
+  margin-top: 0;
+  margin-bottom: var(--space-1);
+}
+
+/* The popup has no padding of its own: the list and the status (each of which
+   keeps a press from blurring the input) fill it. */
+.list {
+  margin: 0;
+  padding: var(--space-1) 0;
+  max-height: 240px;
+  overflow-y: auto;
   list-style: none;
+}
+
+.list:empty {
+  padding: 0;
 }
 
 .group {

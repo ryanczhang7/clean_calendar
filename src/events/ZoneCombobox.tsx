@@ -6,8 +6,12 @@ import {
   type FocusEvent,
   type JSX,
   type KeyboardEvent,
+  type MouseEvent,
+  useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { listZones, searchZones, type ZoneEntry } from "../domain/zoneList";
@@ -18,6 +22,9 @@ import styles from "./ZoneCombobox.module.css";
 const CAP = 50;
 const CAP_EMPTY = "Type a city or an offset to see more time zones.";
 const CAP_QUERY = "Keep typing to narrow the list.";
+/** Under this much room below the input, the list opens above it
+ *  (time-zones.md, "Zone combobox"). */
+const ROOM_BELOW = 200;
 
 type Row = { zone: string; text: string };
 type View = {
@@ -118,14 +125,40 @@ export function ZoneCombobox(props: {
   // What the user typed since the list opened; null shows the short label.
   const [query, setQuery] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
+  // Measured on open: true when under ROOM_BELOW px are free below the input.
+  const [above, setAbove] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Set when the list closes with focus kept in the input; read after React
+  // has written the label back, so the label (not the old query) is selected.
+  const reselect = useRef(false);
 
   const view = useMemo(
     () => (list === null ? null : viewOf(list, query ?? "", device)),
     [list, query, device],
   );
 
+  useLayoutEffect(() => {
+    if (!reselect.current) return;
+    reselect.current = false;
+    const input = inputRef.current;
+    if (input !== null && input === document.activeElement) input.select();
+  });
+
+  // The active option is brought into the list's view; `view` is a dependency
+  // because typing can put a different option at the same index.
+  useEffect(() => {
+    if (view === null || active === null) return;
+    const el = document.getElementById(`${base}option${active}`);
+    if (el !== null && typeof el.scrollIntoView === "function")
+      el.scrollIntoView({ block: "nearest" });
+  }, [view, active, base]);
+
   function open(): ZoneEntry[] {
     const built = buildList(at, zoneIds, device, value);
+    const rect = inputRef.current?.getBoundingClientRect();
+    setAbove(
+      rect !== undefined && window.innerHeight - rect.bottom < ROOM_BELOW,
+    );
     setList(built);
     setQuery(null);
     setActive(null);
@@ -138,13 +171,28 @@ export function ZoneCombobox(props: {
     setActive(null);
   }
 
+  /** Closes with focus kept in the input: its text is selected again. */
+  function closeKeepingFocus() {
+    reselect.current = true;
+    close();
+  }
+
   function choose(zone: string) {
     onChange(zone);
-    close();
+    closeKeepingFocus();
   }
 
   function onFocus(e: FocusEvent<HTMLInputElement>) {
     if (locked) return;
+    e.currentTarget.select();
+    open();
+  }
+
+  /** Focus never left after a choice or an Escape, so only a click can open
+   *  the list again. The first click also focuses (which opens): a click on
+   *  an open list leaves it open. */
+  function onClick(e: MouseEvent<HTMLInputElement>) {
+    if (locked || list !== null) return;
     e.currentTarget.select();
     open();
   }
@@ -173,7 +221,7 @@ export function ZoneCombobox(props: {
         if (locked || list === null) return;
         e.preventDefault();
         e.stopPropagation();
-        close();
+        closeKeepingFocus();
         return;
       case "ArrowDown":
       case "ArrowUp": {
@@ -195,6 +243,9 @@ export function ZoneCombobox(props: {
       }
     }
   }
+
+  /** A press inside the popup must not blur the input. */
+  const keepFocus = (e: MouseEvent) => e.preventDefault();
 
   function renderOption(item: Row, index: number): JSX.Element {
     return (
@@ -243,6 +294,7 @@ export function ZoneCombobox(props: {
         {label}
       </label>
       <input
+        ref={inputRef}
         id={inputId}
         type="text"
         role="combobox"
@@ -260,39 +312,46 @@ export function ZoneCombobox(props: {
         className={styles.input}
         value={shownText}
         onFocus={onFocus}
+        onClick={onClick}
         onBlur={close}
         onChange={onTextChange}
         onKeyDown={onKeyDown}
       />
       {view === null ? null : (
-        <ul
-          id={listId}
-          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: Contract Block 2 pins <ul role="listbox"> (time-zones.md, Zone combobox)
-          role="listbox"
-          aria-labelledby={labelId}
-          className={styles.list}
-          // A press on the list must not blur the input before its click.
-          onMouseDown={(e) => e.preventDefault()}
+        <div
+          className={styles.popup}
+          data-placement={above ? "above" : "below"}
         >
-          {view.grouped ? (
-            <>
-              {renderGroup("Your time zone", 0, view.yours)}
-              {renderGroup("All time zones", view.yours, view.options.length)}
-            </>
-          ) : (
-            view.options.map(renderOption)
-          )}
-          {view.cap === null ? null : (
-            <li role="presentation" className={styles.cap}>
-              <span className={styles.text}>{view.cap}</span>
-            </li>
-          )}
+          <ul
+            id={listId}
+            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: Contract Block 2 pins <ul role="listbox"> (time-zones.md, Zone combobox)
+            role="listbox"
+            aria-labelledby={labelId}
+            className={styles.list}
+            // A press on the list must not blur the input before its click.
+            onMouseDown={keepFocus}
+          >
+            {view.grouped ? (
+              <>
+                {renderGroup("Your time zone", 0, view.yours)}
+                {renderGroup("All time zones", view.yours, view.options.length)}
+              </>
+            ) : (
+              view.options.map(renderOption)
+            )}
+            {view.cap === null ? null : (
+              <li role="presentation" className={styles.cap}>
+                <span className={styles.text}>{view.cap}</span>
+              </li>
+            )}
+          </ul>
+          {/* A sibling of the listbox: a listbox owns only options and groups. */}
           {view.noMatch === null ? null : (
-            <li role="status" className={styles.cap}>
+            <div role="status" className={styles.cap} onMouseDown={keepFocus}>
               <span className={styles.text}>{view.noMatch}</span>
-            </li>
+            </div>
           )}
-        </ul>
+        </div>
       )}
     </div>
   );
