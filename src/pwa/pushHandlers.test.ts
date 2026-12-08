@@ -429,6 +429,12 @@ describe("reminderBody restates a foreign zone's time with its city (CAL-125 AC-
       TOKYO,
       "19:05 (03:05 Los Angeles time)",
     ],
+    [
+      "Lagos event, London device, in December: London is UTC+0 and Lagos UTC+1 AT startsAt (CAL-125 R-1)",
+      { ...TIMED, startsAt: "2026-12-10T10:05:00Z", startTz: "Africa/Lagos" },
+      "Europe/London",
+      "10:05 (11:05 Lagos time)",
+    ],
   ])("%s", (_label, p, device, body) => {
     expect(reminderBody(p, device)).toBe(body);
   });
@@ -446,6 +452,12 @@ describe("reminderBody restates a foreign zone's time with its city (CAL-125 AC-
       { ...TIMED, startsAt: "2026-12-10T10:05:00Z", startTz: "Europe/Lisbon" },
       "Europe/London",
       "10:05",
+    ],
+    [
+      "Lagos event, London device, in July: both UTC+1 AT startsAt, so not foreign (CAL-125 R-1; v1 reading)",
+      { ...TIMED, startsAt: "2026-07-10T10:05:00Z", startTz: "Africa/Lagos" },
+      "Europe/London",
+      "11:05",
     ],
     [
       "event and device in the same zone, with a location (v1 reading)",
