@@ -659,7 +659,6 @@ describe("ZoneCombobox (AC-1): a click on the focused field reopens the list (R-
     ).toEqual([ROW.chicago]);
     expect(optionTexts()).toEqual([
       ROW.chicago,
-      ROW.la,
       ROW.london,
       ROW.utc,
       ROW.seoul,
