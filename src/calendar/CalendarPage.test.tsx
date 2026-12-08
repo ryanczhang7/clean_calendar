@@ -2262,6 +2262,44 @@ describe("CAL-121 Block 7: a dated all-day event is moved by its dates (AC-5)", 
       ]);
     });
   });
+
+  // CAL-121 R-3 (diff review round 2, finding 1). A TIMED, non-repeating row
+  // can still carry string dates: an all-day series made timed with "All
+  // events" keeps them (R-2's first case writes exactly that row), and a v1
+  // client making a dated all-day event timed leaves them (0006 step 3 and
+  // `eventDated` touch dates only for all-day rows). Its undo must put back
+  // its two instants, not its dates' UTC midnights. Chicago (west of UTC,
+  // set and asserted by `zoned`): a UTC midnight is 18:00 the day before.
+  it("Alt+→ on a timed Swim 15 October 07:00 - 08:00 that still carries dates, in Chicago, then Ctrl+Z: the undo writes exactly its two original instants, no date keys", async () => {
+    await zoned(CHICAGO_TZ, async () => {
+      const swim: Event = {
+        ...swim15(),
+        startDate: "2026-10-15",
+        endDate: "2026-10-15",
+      };
+      expect(swim.allDay).toBe(false);
+      useMoves([swim]);
+      const { user } = renderUndoPage("/month/2026-10");
+      await settledGrid("October 2026");
+      (await swimChip()).focus();
+      await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+      await waitFor(() => expect(writes.update).toHaveBeenCalledTimes(1));
+      expect(writes.update.mock.calls[0]).toStrictEqual([
+        swim.id,
+        { startsAt: oct(16, 7), endsAt: oct(16, 8) },
+        STAMP,
+      ]);
+      await expectUndoToast("Moved to Fri 16 Oct, 07:00");
+      const movedToken = tokenOf(swim.id);
+      await user.keyboard("{Control>}z{/Control}");
+      await waitFor(() => expect(writes.update).toHaveBeenCalledTimes(2));
+      expect(writes.update.mock.calls[1]).toStrictEqual([
+        swim.id,
+        { startsAt: oct(15, 7), endsAt: oct(15, 8) },
+        movedToken,
+      ]);
+    });
+  });
 });
 
 describe("the undo's outcome, and once-only undo (CAL-041 AC-1, AC-7)", () => {
@@ -4400,6 +4438,49 @@ describe("an all-day series stored at UTC midnights, edited for all events on a 
       useMovesRederived([series]);
       await moveAnniversary2027ByADay(series);
       await expectUndoToast("Moved to Sat 4 Dec");
+    });
+  });
+
+  // CAL-121 R-4 (diff review round 2, finding 2). `landedStart` counts the
+  // years from the series' PLACED start. A series from 1 January stored at
+  // UTC midnights starts, on the stored instants, on 31 December of the year
+  // before in Chicago, so a reader of the stored start counts one year too
+  // many and lands the 2028 occurrence on 2 January 2029. The 3 December
+  // series above cannot tell the two apart (same year either way).
+  it('Alt+→ on the Saturday 1 January 2028 chip of a yearly all-day series from 1 January 2027 stored at UTC midnights, "All events in the series", in Chicago: focus is on the chip key @2028-01-02, not 2 January 2029', async () => {
+    await zoned(CHICAGO_TZ, async () => {
+      const name = "New Year, Gym, all day, repeats yearly";
+      const series = storedAllDaySeries(
+        "New Year",
+        "2027-01-01",
+        "2027-01-02",
+        "yearly",
+      );
+      useMovesRederived([series]);
+      const { user, actions, over } = renderSeriesPage("/month/2028-01");
+      const grid = await settledGrid("January 2028");
+      const inCell = (day: string) =>
+        within(monthCell(grid, day)).queryAllByRole("button", { name });
+      await waitFor(() => expect(inCell("Saturday 1 January")).toHaveLength(1));
+      (inCell("Saturday 1 January")[0] as HTMLElement).focus();
+      await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+      await confirmScope(
+        user,
+        await changeDialog(),
+        "All events in the series",
+        "Save",
+      );
+      await waitFor(() => expect(actions.updateEvent).toHaveBeenCalledTimes(1));
+      expect(actions.updateEvent.mock.calls[0]?.[0]).toBe(series.id);
+      expect(over.setOverride).not.toHaveBeenCalled();
+      await waitFor(() => expect(inCell("Sunday 2 January")).toHaveLength(1));
+      await waitFor(() =>
+        expect(document.activeElement).toHaveAttribute(
+          "data-chip-key",
+          `${series.id}@2028-01-02`,
+        ),
+      );
+      expect(inCell("Sunday 2 January")[0]).toHaveFocus();
     });
   });
 });

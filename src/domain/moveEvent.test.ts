@@ -557,6 +557,25 @@ describe("CAL-121: spanPatch(span) - the write a span asks for (Block 6)", () =>
     });
   });
 
+  // CAL-121 R-3. A timed row can still carry string dates (an all-day series
+  // made timed with "All events", then made non-repeating; or a v1 client
+  // making a dated all-day event timed). Its undo must restore its instants,
+  // not the dates' UTC midnights. Passed as a variable, not a literal: the
+  // value is an Event-shaped row with `allDay`, as `move` passes it.
+  it("a timed event (allDay false) that still carries both dates is written as its two instants, exactly two keys", () => {
+    const leftover = {
+      allDay: false,
+      startsAt: at(12, 3, 14),
+      endsAt: at(12, 3, 15),
+      startDate: "2026-12-03",
+      endDate: "2026-12-03",
+    };
+    expect(spanPatch(leftover)).toStrictEqual({
+      startsAt: at(12, 3, 14),
+      endsAt: at(12, 3, 15),
+    });
+  });
+
   it("the UTC midnight after an endDate of 31 December is 1 January of the next year", () => {
     expect(
       spanPatch({
