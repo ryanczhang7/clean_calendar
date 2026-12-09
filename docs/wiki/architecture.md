@@ -359,7 +359,12 @@ beyond them; no story makes those edits name their dates yet.
 - **Capture** returns local wall times as the message writes them plus
   `startTz`/`endTz`: an IANA id when the message states a zone or names a
   place that fixes one (an airport, a city), else null, and the client then
-  uses the device zone and says so. Each has a confidence (CAL-126). The
+  uses the device zone and says so. Each has a confidence (CAL-126). They
+  travel in a new top-level `zones` key of the reply (`startTz`, `endTz`,
+  `confidence`, `missing`), never inside `proposal`, `confidence` or
+  `missing`: the v1 client's schema is strict about those three and drops an
+  unknown top-level key, so a cached v1 client still reads the reply
+  (measured against the schema at `v1.0.0`, CAL-126 PO decision 1). The
   instruction "without inventing a time zone" in the v1 prompt is replaced by
   this rule, not removed.
 - **Limit: a repeating event's zone cannot be changed in the form.** Once a

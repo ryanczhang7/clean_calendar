@@ -42,18 +42,63 @@ export const confidenceSchema = z.partialRecord(
 
 export const missingSchema = z.array(captureField);
 
-/** What the model must return (the Gemini responseSchema mirrors this). */
+/** The two zone fields (CAL-126), in this order wherever they are listed. */
+export const ZONE_FIELDS = ["startTz", "endTz"] as const;
+export type ZoneField = (typeof ZONE_FIELDS)[number];
+
+/** 0..1 per zone field, every key optional; an unknown key is refused. */
+export const zoneConfidenceSchema = z.partialRecord(
+  z.enum(ZONE_FIELDS),
+  z.number().min(0).max(1),
+);
+
+/**
+ * What the model may return under `zones`. Every key optional, and not
+ * strict: absent and null both mean "no zone"; an unknown key is dropped.
+ */
+export const replyZonesSchema = z.object({
+  startTz: z.string().nullable().optional(),
+  endTz: z.string().nullable().optional(),
+  confidence: zoneConfidenceSchema.optional(),
+});
+
+/**
+ * What the function returns under `zones`. Every key present; `missing`
+ * lists the sides whose zone is null, and `confidence` keys only the others.
+ */
+export const zonesSchema = z.object({
+  startTz: z.string().nullable(),
+  endTz: z.string().nullable(),
+  confidence: zoneConfidenceSchema,
+  missing: z.array(z.enum(ZONE_FIELDS)),
+});
+
+/**
+ * What the model must return (the Gemini responseSchema mirrors this). The
+ * zones ride in their own key: `proposal` is strict and `confidence` and
+ * `missing` are keyed by the capture vocabulary, so a v1 client would refuse
+ * a zone anywhere else.
+ */
 export const geminiReplySchema = z.object({
   proposal: proposalSchema,
   confidence: confidenceSchema,
   missing: missingSchema,
+  zones: replyZonesSchema.optional(),
 });
 
-/** What the function returns to the client. */
-export const captureResponseSchema = geminiReplySchema.extend({
+/**
+ * What the function returns to the client. `zones` is optional so a client
+ * still reads a function that has not been redeployed; this one always sends it.
+ */
+export const captureResponseSchema = z.object({
+  proposal: proposalSchema,
+  confidence: confidenceSchema,
+  missing: missingSchema,
+  zones: zonesSchema.optional(),
   jobId: z.string().uuid(),
 });
 
 export type Proposal = z.infer<typeof proposalSchema>;
+export type Zones = z.infer<typeof zonesSchema>;
 export type GeminiReply = z.infer<typeof geminiReplySchema>;
 export type CaptureResponse = z.infer<typeof captureResponseSchema>;

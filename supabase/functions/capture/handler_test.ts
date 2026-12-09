@@ -43,6 +43,17 @@ const GOOD_REPLY = {
   missing: ["endsAt"],
 };
 
+/**
+ * CAL-126 Contract Block 3, the "key absent" row: what the function answers
+ * under `zones` for a reply that states no zone (GOOD_REPLY has none).
+ */
+const NO_ZONES = {
+  startTz: null,
+  endTz: null,
+  confidence: {},
+  missing: ["startTz", "endTz"],
+};
+
 type Call = {
   key: string;
   url: URL;
@@ -406,7 +417,8 @@ Deno.test("AC-1: the owner's capture returns 200 with the proposal, confidence, 
   const w = world();
   const { status, body } = await run(w, post({ text: TEXT }));
   assertEquals(status, 200);
-  assertEquals(body, { ...GOOD_REPLY, jobId: JOB_ID });
+  // CAL-126 Contract Block 7: the 200 body gains `zones`.
+  assertEquals(body, { ...GOOD_REPLY, zones: NO_ZONES, jobId: JOB_ID });
   assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
 });
 
@@ -822,7 +834,8 @@ for (const mime of ["image/png", "image/jpeg", "image/webp"]) {
     const w = world();
     const { status, body } = await run(w, post({ image: ABC_B64, mime }));
     assertEquals(status, 200);
-    assertEquals(body, { ...GOOD_REPLY, jobId: JOB_ID });
+    // CAL-126 Contract Block 7: the 200 body gains `zones`.
+    assertEquals(body, { ...GOOD_REPLY, zones: NO_ZONES, jobId: JOB_ID });
     assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
   });
 
@@ -1367,3 +1380,354 @@ Deno.test("CAL-050 AC-5: a kindName the model left null still loses the model's 
   assertEquals(body.missing, ["title", "kind"]);
   assertEquals((row.proposal as { kindName: unknown }).kindName, null);
 });
+
+// ================================================================ CAL-126
+//
+// CAL-126 Contract Blocks 1, 3 and 5: the zones the reply states, carried in a
+// new top-level `zones` key of the 200 body. Every expected `zones` value is
+// READ OUT of Block 3's worked-example table (or, where a row is marked so,
+// out of Block 3's rules and PO decision 2), never derived from isZone: the
+// runtime resolves "PST", so a rule written as plain isZone would keep it and
+// AC-2 would be false. Every 200 assertion here is the WHOLE body, so "the
+// rest of the proposal is kept" and "each zone on its own side" are part of
+// every check.
+
+import { captureResponseSchema as v1CaptureResponseSchema } from "./tests/captureSchema.v1.0.0.ts";
+
+/** A capture of TEXT whose model reply is GOOD_REPLY plus `zones` (omitted when undefined). */
+async function captureWithZones(zones: unknown) {
+  const reply = zones === undefined ? GOOD_REPLY : { ...GOOD_REPLY, zones };
+  const w = world({ gemini: () => geminiEnvelope(JSON.stringify(reply)) });
+  const res = await run(w, post({ text: TEXT }));
+  return { status: res.status, body: res.body, row: jobBody(w), w };
+}
+
+/** The whole 200 body for GOOD_REPLY (kind-mapped: unchanged) with these zones. */
+function bodyWithZones(zones: unknown) {
+  return { ...GOOD_REPLY, zones, jobId: JOB_ID };
+}
+
+// Block 3, row 1 (AC-1): two different zones and two different confidences,
+// so a swap of the sides is visible (DV-2).
+const AC1_REPLY_ZONES = {
+  startTz: "America/Los_Angeles",
+  endTz: "America/New_York",
+  confidence: { startTz: 0.9, endTz: 0.7 },
+};
+const AC1_RESPONSE_ZONES = {
+  startTz: "America/Los_Angeles",
+  endTz: "America/New_York",
+  confidence: { startTz: 0.9, endTz: 0.7 },
+  missing: [],
+};
+
+// Block 3, row 2 (AC-2, "PST").
+const PST_REPLY_ZONES = {
+  startTz: "PST",
+  endTz: "America/New_York",
+  confidence: { startTz: 0.9, endTz: 0.7 },
+};
+const PST_RESPONSE_ZONES = {
+  startTz: null,
+  endTz: "America/New_York",
+  confidence: { endTz: 0.7 },
+  missing: ["startTz"],
+};
+
+// ---------------------------------------------------------------- AC-1
+
+Deno.test("CAL-126 AC-1: a reply stating Los Angeles for the start and New York for the end answers both zones and both confidences, each on its own side", async () => {
+  const { status, body } = await captureWithZones(AC1_REPLY_ZONES);
+  assertEquals(status, 200);
+  assertEquals(body, bodyWithZones(AC1_RESPONSE_ZONES));
+});
+
+Deno.test("CAL-126 AC-1: a zone the rule accepts is carried as the model spelled it - US/Pacific is not canonicalised, a lower-case id is not repaired", async () => {
+  // Block 3: "spelled as the model wrote it (not canonicalised, not trimmed)";
+  // the recorded limit: a lower-case id passes the rule and keeps its case.
+  const { status, body } = await captureWithZones({
+    startTz: "US/Pacific",
+    endTz: "america/new_york",
+  });
+  assertEquals(status, 200);
+  assertEquals(
+    body,
+    bodyWithZones({
+      startTz: "US/Pacific",
+      endTz: "america/new_york",
+      confidence: {},
+      missing: [],
+    }),
+  );
+});
+
+Deno.test("CAL-126 AC-1: UTC and Asia/Kolkata are both kept, though neither is in this ICU's supportedValuesOf list", async () => {
+  // Block 3, row 7.
+  const { status, body } = await captureWithZones({
+    startTz: "UTC",
+    endTz: "Asia/Kolkata",
+  });
+  assertEquals(status, 200);
+  assertEquals(
+    body,
+    bodyWithZones({
+      startTz: "UTC",
+      endTz: "Asia/Kolkata",
+      confidence: {},
+      missing: [],
+    }),
+  );
+});
+
+Deno.test("CAL-126 AC-1: the job row is unchanged by a reply with zones - the six-key proposal, the five-key confidence, and no zone anywhere", async () => {
+  // PO decision 3: the zones travel in the reply only.
+  const { row, w } = await captureWithZones(AC1_REPLY_ZONES);
+  assertEquals(row, {
+    input_kind: "text",
+    input_hash: await sha256Hex(TEXT),
+    model: "gemini-3.8-flash",
+    proposal: GOOD_REPLY.proposal,
+    confidence: GOOD_REPLY.confidence,
+    status: "proposed",
+    error: null,
+    latency_ms: 1235,
+  });
+  const raw = w.call(JOBS).body;
+  assert(!raw.includes("America/"), "the job row carries a zone");
+  assert(!raw.includes("Tz"), "the job row carries a zone key");
+});
+
+// ---------------------------------------------------------------- AC-2
+
+Deno.test('CAL-126 AC-2: a start zone of "PST" is null and listed as missing, its confidence dropped; the end zone, its confidence and the proposal are kept', async () => {
+  const { status, body } = await captureWithZones(PST_REPLY_ZONES);
+  assertEquals(status, 200);
+  assertEquals(body, bodyWithZones(PST_RESPONSE_ZONES));
+});
+
+Deno.test('CAL-126 AC-2: an end zone of "GMT-8" is null and listed as missing; the start zone America/Chicago and the proposal are kept', async () => {
+  // Block 3, row 3.
+  const { status, body } = await captureWithZones({
+    startTz: "America/Chicago",
+    endTz: "GMT-8",
+  });
+  assertEquals(status, 200);
+  assertEquals(
+    body,
+    bodyWithZones({
+      startTz: "America/Chicago",
+      endTz: null,
+      confidence: {},
+      missing: ["endTz"],
+    }),
+  );
+});
+
+Deno.test("CAL-126 AC-2: an end zone of '' is null and listed as missing, its confidence dropped; the start zone Europe/London, its confidence and the proposal are kept", async () => {
+  // Not a table row: AC-2's third string with the other side valid, as Block
+  // 6 asks. The expectation follows Block 3's two rule bullets.
+  const { status, body } = await captureWithZones({
+    startTz: "Europe/London",
+    endTz: "",
+    confidence: { startTz: 0.8, endTz: 0.4 },
+  });
+  assertEquals(status, 200);
+  assertEquals(
+    body,
+    bodyWithZones({
+      startTz: "Europe/London",
+      endTz: null,
+      confidence: { startTz: 0.8 },
+      missing: ["endTz"],
+    }),
+  );
+});
+
+Deno.test("CAL-126 AC-2: two empty zones are both null and both missing, in startTz, endTz order", async () => {
+  // Block 3, row 4.
+  const { status, body } = await captureWithZones({ startTz: "", endTz: "" });
+  assertEquals(status, 200);
+  assertEquals(
+    body,
+    bodyWithZones({
+      startTz: null,
+      endTz: null,
+      confidence: {},
+      missing: ["startTz", "endTz"],
+    }),
+  );
+});
+
+Deno.test('CAL-126 AC-2: "EST", a legacy id with no slash that the runtime resolves, is null like PST; the other side is kept', async () => {
+  // PO decision 2: the slash rule refuses EST, CET, Japan; they fall to "no zone".
+  const { status, body } = await captureWithZones({
+    startTz: "America/Denver",
+    endTz: "EST",
+    confidence: { startTz: 0.6, endTz: 0.95 },
+  });
+  assertEquals(status, 200);
+  assertEquals(
+    body,
+    bodyWithZones({
+      startTz: "America/Denver",
+      endTz: null,
+      confidence: { startTz: 0.6 },
+      missing: ["endTz"],
+    }),
+  );
+});
+
+Deno.test('CAL-126 AC-2: "America/San_Francisco", shaped like a region id but unknown to the runtime, is null and listed as missing, its confidence dropped; the end zone, its confidence and the proposal are kept', async () => {
+  // R-1: the slash half of the rule alone would keep this; only the
+  // runtime-known half rejects it. Deno 2.9.7 throws "Invalid time zone
+  // specified: America/San_Francisco" for it.
+  const { status, body } = await captureWithZones({
+    startTz: "America/San_Francisco",
+    endTz: "America/New_York",
+    confidence: { startTz: 0.85, endTz: 0.7 },
+  });
+  assertEquals(status, 200);
+  assertEquals(
+    body,
+    bodyWithZones({
+      startTz: null,
+      endTz: "America/New_York",
+      confidence: { endTz: 0.7 },
+      missing: ["startTz"],
+    }),
+  );
+});
+
+Deno.test("CAL-126 AC-2: a nulled zone leaves the kind mapping alone - an unknown kind still becomes null with kind missing, beside the zone's own missing", async () => {
+  const reply = {
+    ...GOOD_REPLY,
+    proposal: { ...GOOD_REPLY.proposal, kindName: "Gym" },
+    zones: PST_REPLY_ZONES,
+  };
+  const w = world({ gemini: () => geminiEnvelope(JSON.stringify(reply)) });
+  const { status, body } = await run(w, post({ text: TEXT }));
+  assertEquals(status, 200);
+  assertEquals(body, {
+    proposal: { ...GOOD_REPLY.proposal, kindName: null },
+    confidence: GOOD_REPLY.confidence,
+    missing: ["endsAt", "kind"],
+    zones: PST_RESPONSE_ZONES,
+    jobId: JOB_ID,
+  });
+});
+
+// ---------------------------------------------------------------- AC-3
+
+Deno.test("CAL-126 AC-3: a reply with no zones key at all is accepted with both zones null and both missing", async () => {
+  // Block 3, "key absent".
+  const { status, body } = await captureWithZones(undefined);
+  assertEquals(status, 200);
+  assertEquals(body, bodyWithZones(NO_ZONES));
+});
+
+for (
+  const [name, zones] of [
+    ["an empty zones object", {}],
+    ["both zones null", { startTz: null, endTz: null }],
+  ] as const
+) {
+  Deno.test(`CAL-126 AC-3: a reply with ${name} is accepted with both zones null and both missing`, async () => {
+    // Block 3, row 6: "the same" as key absent.
+    const { status, body } = await captureWithZones(zones);
+    assertEquals(status, 200);
+    assertEquals(body, bodyWithZones(NO_ZONES));
+  });
+}
+
+Deno.test("CAL-126 AC-3: an image capture whose reply states no zone answers the same zones as a text capture", async () => {
+  const w = world();
+  const { status, body } = await run(w, post({ image: ABC_B64, mime: PNG }));
+  assertEquals(status, 200);
+  assertEquals(body, bodyWithZones(NO_ZONES));
+});
+
+// ------------------------------------------- Block 1: a wrong type is unreadable
+
+for (
+  const [name, zones, path] of [
+    ['zones that is the string "x"', "x", "zones"],
+    ["a start zone that is the number 5", { startTz: 5 }, "zones"],
+    [
+      "a zone confidence of 1.5",
+      { startTz: "Europe/Paris", confidence: { startTz: 1.5 } },
+      "zones",
+    ],
+    [
+      "a zone confidence keyed title",
+      { startTz: "Europe/Paris", confidence: { title: 0.5 } },
+      "zones",
+    ],
+  ] as const
+) {
+  Deno.test(`CAL-126: a reply with ${name} is 502 unreadable, not a 200 with the zone nulled`, async () => {
+    // Block 1: only a STRING that is not a zone is nulled; a wrong type fails
+    // geminiReplySchema like any other wrong-typed field.
+    const error = await unreadable(JSON.stringify({ ...GOOD_REPLY, zones }));
+    assertMatch(error, /^unreadable: /);
+    assert(error.includes(path), `error ${error} does not name ${path}`);
+  });
+}
+
+// ---------------------------------------------------------------- AC-6
+
+/** `git rev-parse v1.0.0:shared/captureSchema.ts` (Contract Block 5), read out. */
+const V1_SCHEMA_BLOB = "f335d17d3b052409352f2f8387d5ddf3633711c4";
+
+Deno.test("CAL-126 AC-6: the v1 schema fixture is byte-for-byte shared/captureSchema.ts at tag v1.0.0 (git blob f335d17d)", async () => {
+  const bytes = await Deno.readFile(
+    new URL("./tests/captureSchema.v1.0.0.ts", import.meta.url),
+  );
+  const header = new TextEncoder().encode(`blob ${bytes.length}\0`);
+  const object = new Uint8Array(header.length + bytes.length);
+  object.set(header, 0);
+  object.set(bytes, header.length);
+  const digest = await crypto.subtle.digest("SHA-1", object);
+  const blob = [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  assertEquals(
+    blob,
+    V1_SCHEMA_BLOB,
+    "tests/captureSchema.v1.0.0.ts is not the schema a v1 client was built with",
+  );
+});
+
+for (
+  const [name, zones, expected] of [
+    [
+      "both zones and both confidences (AC-1's reply)",
+      AC1_REPLY_ZONES,
+      AC1_RESPONSE_ZONES,
+    ],
+    [
+      "a nulled PST start zone (AC-2's reply)",
+      PST_REPLY_ZONES,
+      PST_RESPONSE_ZONES,
+    ],
+  ] as const
+) {
+  Deno.test(`CAL-126 AC-6: the v2 body for ${name} parses under the v1.0.0 client schema, which reads the same proposal`, async () => {
+    const { status, body } = await captureWithZones(zones);
+    assertEquals(status, 200);
+    // It must be the v2 body that is parsed: without zones this proves nothing.
+    assert(
+      Object.hasOwn(body, "zones"),
+      "the 200 body has no zones key, so this is not the v2 response",
+    );
+    assertEquals(body.zones, expected);
+    const parsed = v1CaptureResponseSchema.safeParse(body);
+    assert(
+      parsed.success,
+      `a v1 client refuses the v2 response: ${
+        JSON.stringify(parsed.error?.issues)
+      }`,
+    );
+    const { zones: _v2Only, ...v1Part } = body;
+    assertEquals(parsed.data, v1Part);
+  });
+}

@@ -51,8 +51,22 @@ export const geminiResponseSchema: Record<string, unknown> = {
       type: "ARRAY",
       items: { type: "STRING", enum: FIELDS },
     },
+    // CAL-126: asked for every time; the zod schema still accepts a reply
+    // without them, and the handler nulls a string that is not a region id.
+    zones: {
+      type: "OBJECT",
+      properties: {
+        startTz: nullableString,
+        endTz: nullableString,
+        confidence: {
+          type: "OBJECT",
+          properties: { startTz: rating, endTz: rating },
+        },
+      },
+      required: ["startTz", "endTz"],
+    },
   },
-  required: ["proposal", "confidence", "missing"],
+  required: ["proposal", "confidence", "missing", "zones"],
 };
 
 /** An image sent inline (CAL-019 Block 2); `data` is the base64 as received. */
