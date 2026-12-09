@@ -1,6 +1,8 @@
 import { format } from "date-fns";
 import { type JSX, useMemo } from "react";
 import type { Event } from "../data/rows";
+import { deviceZone } from "../domain/eventForm";
+import { foreignZoneTime } from "../domain/zoneText";
 import type { KindsSnapshot } from "../sync/kindsStore";
 import { chipKey } from "../sync/useOccurrences";
 import styles from "./DayList.module.css";
@@ -29,15 +31,28 @@ export function DayList(props: {
     <section aria-label={`Events on ${label}`} className={styles.list}>
       {day.length > 0 ? (
         <ul className={styles.rows} onClickCapture={chips.onClickCapture}>
-          {day.map((e) => (
-            <li key={chipKey(e)} className={styles.row}>
-              <EventChip
-                event={e}
-                kind={chipKind(e)}
-                onActivate={chips.onActivate}
-              />
-            </li>
-          ))}
+          {day.map((e) => {
+            // CAL-124 Block 4: the foreign-zone line, by the row, after the chip.
+            const zoneTime = foreignZoneTime(e, deviceZone());
+            return (
+              <li key={chipKey(e)} className={styles.row}>
+                <EventChip
+                  event={e}
+                  kind={chipKind(e)}
+                  onActivate={chips.onActivate}
+                />
+                {zoneTime !== null && (
+                  <span
+                    aria-hidden="true"
+                    data-zone-time="true"
+                    className={styles.secondary}
+                  >
+                    {zoneTime}
+                  </span>
+                )}
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <div className={styles.empty}>

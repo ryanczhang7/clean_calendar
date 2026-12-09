@@ -317,6 +317,7 @@ export function TimeGrid(props: {
                       kind={chipKind(event)}
                       variant="block"
                       height={height}
+                      zoneLine={days.length === 1}
                       onActivate={chips.onActivate}
                       onCommand={onChipCommand}
                       dragProps={drag.chipProps(event)}

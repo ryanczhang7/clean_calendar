@@ -12,8 +12,10 @@ import {
 } from "react";
 import type { Event, Kind } from "../data/rows";
 import { chipText } from "../domain/colour";
+import { deviceZone } from "../domain/eventForm";
 import { reminderPhrase } from "../domain/reminder";
 import { MIN_BLOCK_HEIGHT } from "../domain/timeGrid";
+import { foreignZoneTime } from "../domain/zoneText";
 import { chipKey } from "../sync/useOccurrences";
 import { ChipRemindersContext } from "./chipReminders";
 import styles from "./EventChip.module.css";
@@ -125,10 +127,14 @@ export function chipName(
   const when = event.allDay
     ? "all day"
     : `${hhmm(event.startsAt)} to ${hhmm(event.endsAt)}`;
+  // CAL-124 Block 2: the start time in a foreign zone, directly after the
+  // time part (a removed kind keeps it there too, PO decision 1).
+  const zoneTime = foreignZoneTime(event, deviceZone());
+  const time = zoneTime === null ? when : `${when}, ${zoneTime}`;
   const base =
     kind.status === "live"
-      ? `${event.title}, ${kind.kind.name}, ${when}`
-      : `${event.title}, ${when}, kind removed`;
+      ? `${event.title}, ${kind.kind.name}, ${time}`
+      : `${event.title}, ${time}, kind removed`;
   // CAL-024 Block 6: the repeat after the time or kind-removed part, before
   // the sync marker.
   const repeated =
@@ -153,6 +159,8 @@ export function EventChip(props: {
   variant?: "chip" | "block";
   /** Block only: px, decides whether the time gets a second line. */
   height?: number;
+  /** CAL-124 Block 3: block only, the surface shows the foreign-zone line (the Day view). Absent or false: never rendered. */
+  zoneLine?: boolean;
   /** CAL-011 Block 7: -1 inside the month grid (one tab stop); absent → no attribute. */
   tabIndex?: -1 | 0;
   /** CAL-012 Block 6: the chip was activated (click, Enter or Space). The click stops here, so a chip in a month cell does not also activate the cell. Absent → no handler. */
@@ -207,6 +215,13 @@ export function EventChip(props: {
     // CAL-010 Block 2: filled like the all-day chip, no dot; the time gets a
     // second line only when the block is at least two text rows tall
     // (2 x MIN_BLOCK_HEIGHT = 40px, PO decision 3).
+    const height = props.height ?? 0;
+    // CAL-124 Block 3: a third line, the start time in a foreign zone, on the
+    // Day view only and at three text rows (60px) and over.
+    const zoneTime =
+      props.zoneLine === true && height >= 3 * MIN_BLOCK_HEIGHT
+        ? foreignZoneTime(event, deviceZone())
+        : null;
     return (
       <button
         type="button"
@@ -234,9 +249,18 @@ export function EventChip(props: {
         {repeatGlyph}
         {bellGlyph}
         {badge}
-        {(props.height ?? 0) >= 2 * MIN_BLOCK_HEIGHT && (
+        {height >= 2 * MIN_BLOCK_HEIGHT && (
           <span aria-hidden="true" className={styles.time}>
             {`${hhmm(event.startsAt)} – ${hhmm(event.endsAt)}`}
+          </span>
+        )}
+        {zoneTime !== null && (
+          <span
+            aria-hidden="true"
+            data-zone-time="true"
+            className={styles.zoneTime}
+          >
+            {zoneTime}
           </span>
         )}
       </button>

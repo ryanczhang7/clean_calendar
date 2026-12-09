@@ -1,7 +1,8 @@
 // The words of a zone field (CAL-165 Block 1): its short label, the "your
 // time" helper and the real length. Pure: the device zone is a parameter and
 // nothing here reads the runtime's zone.
-import { instantToWall, offsetMinutes } from "../../shared/zone";
+import { instantToWall, isZone, offsetMinutes } from "../../shared/zone";
+import type { Event } from "../data/rows";
 import { type EventFormValue, toInstants } from "./eventForm";
 import { formatOffset, zoneCity } from "./zoneList";
 
@@ -97,4 +98,20 @@ export function rowHelpers(
     if (lasts !== null) parts.push(lasts);
   }
   return { start, end: parts.length === 0 ? null : parts.join(DOT) };
+}
+
+/** CAL-124 Block 1: "{HH:mm} {City} time" for a timed event whose start
+ *  zone's offset at its start differs from the device's at that instant;
+ *  otherwise null. Offsets are compared, never ids. */
+export function foreignZoneTime(
+  event: Pick<Event, "allDay" | "startsAt" | "startTz">,
+  device: string | null,
+): string | null {
+  const zone = event.startTz;
+  if (event.allDay || !isZone(zone) || device === null) return null;
+  const at = event.startsAt;
+  if (!valid(at)) return null;
+  if (offsetMinutes(at, zone) === offsetMinutes(at, device)) return null;
+  const there = instantToWall(at, zone);
+  return `${pad(there.hour)}:${pad(there.minute)} ${zoneCity(zone)} time`;
 }
