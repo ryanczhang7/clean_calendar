@@ -1717,10 +1717,51 @@ describe("fieldNames reads an upgraded patch's dates as start and end time (CAL-
       }),
     ).toStrictEqual(["title", "start time", "end time", "all day"]);
   });
+});
 
-  it("a zone key stays unmapped and reads as itself until CAL-123 names it", () => {
-    expect(fieldNames("events", { startTz: "Asia/Tokyo" })).toStrictEqual([
-      "startTz",
-    ]);
+// CAL-123 Contract, Block 7: the zone keys an event patch now carries are
+// named "time zone" (voice.md's word), once, directly after the end time.
+// MECHANICAL. This replaces CAL-119's "a zone key stays unmapped and reads as
+// itself until CAL-123 names it", which pinned the interim state.
+describe("fieldNames names an event's zone keys 'time zone' (CAL-123 Block 7)", () => {
+  it.each([
+    ["startTz", { startTz: "Asia/Tokyo" }],
+    ["endTz", { endTz: "America/New_York" }],
+  ])('an events patch naming %s alone reads "time zone"', (_key, patch) => {
+    expect(fieldNames("events", patch)).toStrictEqual(["time zone"]);
+  });
+
+  it('Block 7\'s patch, { startsAt, endsAt, startTz, endTz }, reads "start time", "end time", "time zone" - the name once', () => {
+    expect(
+      fieldNames("events", {
+        startsAt: at(10, 1),
+        endsAt: at(10, 2),
+        startTz: "Asia/Tokyo",
+        endTz: "Asia/Tokyo",
+      }),
+    ).toStrictEqual(["start time", "end time", "time zone"]);
+  });
+
+  it("the zone sorts after the end time and before all day, whatever the key order", () => {
+    expect(
+      fieldNames("events", {
+        recurrence: null,
+        allDay: true,
+        endTz: "Asia/Tokyo",
+        title: "t",
+        endDate: "2026-03-08",
+      }),
+    ).toStrictEqual(["title", "end time", "time zone", "all day", "repeat"]);
+  });
+
+  it("the toast for a zone change alone reads 'your change to time zone'; an override's zone key is not named (OVERRIDE_FIELDS unchanged)", () => {
+    expect(
+      conflictCopy(
+        fieldNames("events", { startTz: "Asia/Tokyo", endTz: "Asia/Tokyo" }),
+      ),
+    ).toBe("Edited elsewhere; your change to time zone was not applied.");
+    expect(
+      fieldNames("event_overrides", { startTz: "Asia/Tokyo" }),
+    ).toStrictEqual(["startTz"]);
   });
 });

@@ -3294,3 +3294,93 @@ describe("CAL-115 the sheet's field order (AC-2, Block 5)", () => {
     },
   );
 });
+
+// CAL-123 Contract, Block 6 (time-zones.md "Locked"; the owner's "Lock it",
+// 2026-12-08): an edit of an occurrence of a series passes `zonesLocked` to
+// the form; a one-off event and a new event given a repeat rule do not. And
+// the layering the zone combobox promises: Escape with a zone list open is
+// the list's, the next one the sheet's. MECHANICAL. The device is Chicago
+// (`zoned` asserts it took); the event is stored in Tokyo so the group opens
+// expanded. Budget: SCOPE_FLOW_TIMEOUT_MS, the sheet flows' measured budget
+// (above); each case opens at most one full zone list.
+
+describe("CAL-123 the Time zone group in the sheet (Block 6)", {
+  timeout: SCOPE_FLOW_TIMEOUT_MS,
+}, () => {
+  const LOCKED_TEXT = "A repeating event keeps its time zone.";
+  const startZone = () =>
+    screen.getByRole("combobox", { name: "Start time zone" });
+
+  /** 10 December 2026, 14:00 to 15:00 in Tokyo (05:00Z to 06:00Z). */
+  const inTokyo = (extra: Partial<Event> = {}): Event =>
+    event({
+      title: "Standup",
+      startsAt: new Date("2026-12-10T05:00:00.000Z"),
+      endsAt: new Date("2026-12-10T06:00:00.000Z"),
+      startTz: "Asia/Tokyo",
+      endTz: "Asia/Tokyo",
+      ...extra,
+    });
+
+  it("an occurrence of a series opens with its zones shown and locked (aria-disabled, described by the sentence); the same event as a one-off is not locked", async () => {
+    await zoned("America/Chicago", async () => {
+      const series = inTokyo({
+        recurrence: { freq: "weekly", until: null, tz: "Asia/Tokyo" },
+      });
+      const occurrence: Event = { ...series, occurrenceDate: "2026-12-10" };
+      await openSheet((opener) => ({
+        mode: "edit",
+        event: occurrence,
+        series,
+        opener,
+      }));
+      expect(startZone()).toHaveValue("Tokyo · GMT+9");
+      expect(startZone()).toHaveAttribute("aria-disabled", "true");
+      expect(startZone()).toHaveAccessibleDescription(LOCKED_TEXT);
+      expect(
+        screen.getByRole("checkbox", {
+          name: "Same time zone for start and end",
+        }),
+      ).toHaveAttribute("aria-disabled", "true");
+      cleanup();
+
+      await openSheet(edit(inTokyo()));
+      expect(startZone()).toHaveValue("Tokyo · GMT+9");
+      expect(startZone()).not.toHaveAttribute("aria-disabled");
+      expect(screen.queryByText(LOCKED_TEXT)).toBeNull();
+    });
+  });
+
+  it("a new event given a repeat rule in the form is not locked", async () => {
+    await zoned("America/Chicago", async () => {
+      const { user } = await openSheet(createTimed(oct(15, 14), oct(15, 15)));
+      await user.selectOptions(
+        screen.getByRole("combobox", { name: "Repeat" }),
+        "weekly",
+      );
+      await user.click(screen.getByRole("button", { name: /^Time zone/ }));
+      expect(startZone()).not.toHaveAttribute("aria-disabled");
+      expect(screen.queryByText(LOCKED_TEXT)).toBeNull();
+    });
+  });
+
+  it("Escape with a zone list open closes the list and leaves the sheet open with no Discard changes? dialog; a second Escape reaches the sheet", async () => {
+    await zoned("America/Chicago", async () => {
+      const { user, onClose } = await openSheet(edit(DENTIST));
+      await user.click(screen.getByRole("button", { name: /^Time zone/ }));
+      await user.tab();
+      expect(startZone()).toHaveFocus();
+      expect(startZone()).toHaveAttribute("aria-expanded", "true");
+      await user.keyboard("{Escape}");
+      expect(startZone()).toHaveAttribute("aria-expanded", "false");
+      expect(sheet("Edit event: Dentist")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("dialog", { name: "Discard changes?" }),
+      ).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      await user.keyboard("{Escape}");
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+});

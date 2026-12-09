@@ -341,6 +341,9 @@ const EVENT_FIELDS: [key: string, name: string][] = [
   ["endsAt", "end time"],
   ["startDate", "start time"],
   ["endDate", "end time"],
+  // CAL-123 Block 7: voice.md's word for either zone.
+  ["startTz", "time zone"],
+  ["endTz", "time zone"],
   ["allDay", "all day"],
   ["location", "location"],
   ["notes", "notes"],

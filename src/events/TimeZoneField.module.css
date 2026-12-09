@@ -1,0 +1,81 @@
+/* time-zones.md, "The Time zone group in the event form" and "Locked". Its
+   own row of the form, directly under Ends (components.md "Field order"). */
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A ghost button, full row width, left-aligned, 14px, a chevron on the
+   right. Expanded and refusing to collapse, the chevron is not rendered. */
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--size-touch);
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.toggle[aria-disabled="true"] {
+  cursor: default;
+}
+
+.chevron {
+  flex: none;
+}
+
+.chevron[data-open="true"] {
+  transform: rotate(180deg);
+}
+
+.region {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.same {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--size-touch);
+  color: var(--color-text);
+  font-size: var(--font-size-md);
+}
+
+.box {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+/* Locked: the label is muted, the box is not dimmed. */
+.same:has(.box[aria-disabled="true"]) {
+  color: var(--color-text-muted);
+}
+
+.same:has(.box[aria-disabled="true"]),
+.box[aria-disabled="true"] {
+  cursor: default;
+}
+
+.sentence {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+}

@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type JSX, useState } from "react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import type { Kind } from "../data/rows";
 import {
   END_ERROR,
@@ -906,6 +906,9 @@ describe("CAL-115 the form's rows (AC-1 DOM half, AC-2, AC-5; Block 2)", () => {
       ["All day", allDaySwitch()],
       ["Starts", field("Start date")],
       ["Ends", field("End date")],
+      // CAL-123 Block 5 (components.md "Field order", row 6): the Time zone
+      // group is its own row, directly after Ends, on a timed event.
+      ["Time zone", screen.getByRole("button", { name: /^Time zone/ })],
       ["Repeat", screen.getByRole("combobox", { name: "Repeat" })],
       ...(withReminder
         ? ([
@@ -925,7 +928,7 @@ describe("CAL-115 the form's rows (AC-1 DOM half, AC-2, AC-5; Block 2)", () => {
     });
   }
 
-  it("CAL-115 AC-2: with the reminder prop the form's rows are exactly Title, Kind, All day, Starts, Ends, Repeat, Reminder, Location, Notes", () => {
+  it("CAL-115 AC-2, CAL-123 Block 5: with the reminder prop a timed form's rows are exactly Title, Kind, All day, Starts, Ends, Time zone, Repeat, Reminder, Location, Notes", () => {
     const root = renderRows({ withReminder: true });
     expect(rowNames(root, true)).toEqual([
       "Title",
@@ -933,6 +936,7 @@ describe("CAL-115 the form's rows (AC-1 DOM half, AC-2, AC-5; Block 2)", () => {
       "All day",
       "Starts",
       "Ends",
+      "Time zone",
       "Repeat",
       "Reminder",
       "Location",
@@ -940,7 +944,7 @@ describe("CAL-115 the form's rows (AC-1 DOM half, AC-2, AC-5; Block 2)", () => {
     ]);
   });
 
-  it("CAL-115 AC-2: without the reminder prop the rows are the same eight, with no Reminder", () => {
+  it("CAL-115 AC-2, CAL-123 Block 5: without the reminder prop the rows are the same nine, with no Reminder", () => {
     const root = renderRows();
     expect(screen.queryByRole("combobox", { name: "Reminder" })).toBeNull();
     expect(rowNames(root, false)).toEqual([
@@ -949,6 +953,7 @@ describe("CAL-115 the form's rows (AC-1 DOM half, AC-2, AC-5; Block 2)", () => {
       "All day",
       "Starts",
       "Ends",
+      "Time zone",
       "Repeat",
       "Location",
       "Notes",
@@ -1009,5 +1014,287 @@ describe("CAL-115 the form's rows (AC-1 DOM half, AC-2, AC-5; Block 2)", () => {
         date,
       ]);
     }
+  });
+});
+
+// CAL-123 Contract, Block 5 (AC-1, AC-2, AC-3, AC-4; components.md "Field
+// order", rows 4 to 6; time-zones.md "Row helpers"). SETTLED: every label and
+// helper string is read out of Blocks 4 and 5 ("Time zone: Chicago · GMT-6",
+// "12:05 your time", "17:40 your time · Lasts 5 h 35 min") or CAL-165's
+// Block 1 (the Mexico City pair), never derived here. The device zone is set
+// per test with `onDevice`, which asserts the switch took, and restored to
+// the NAME in force before after each test. Budget: these cases open at most
+// two full zone lists; TZ_TIMEOUT_MS is generous for the instrumented run,
+// and the afterEach is a synchronous assignment.
+
+// 15 s at the 418 ids of Node 24.19.0 (ICU 78.3), scaled with the zone list
+// each opened field builds, never below 15 s.
+const TZ_TIMEOUT_MS =
+  15_000 * Math.max(1, Intl.supportedValuesOf("timeZone").length / 418);
+const CHICAGO = "America/Chicago";
+const LA = "America/Los_Angeles";
+const NEW_YORK = "America/New_York";
+const MEXICO_CITY = "America/Mexico_City";
+const TOKYO = "Asia/Tokyo";
+const ZONE_BEFORE =
+  process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** Put the process (the device) in `tz` and assert it took. */
+function onDevice(tz: string): void {
+  process.env.TZ = tz;
+  expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+}
+
+/** 10 December 2026, 10:05 to 18:40, both zones Chicago (Block 5). */
+const FLIGHT_DAY: EventFormValue = {
+  ...TIMED,
+  title: "Flight",
+  startDate: "2026-12-10",
+  startTime: "10:05",
+  endDate: "2026-12-10",
+  endTime: "18:40",
+  startTz: CHICAGO,
+  endTz: CHICAGO,
+};
+
+function ZoneHost(props: {
+  initial: EventFormValue;
+  errors: FormErrors;
+  fieldStates?: FieldStatesProp;
+  zonesLocked?: boolean;
+  onChange: (value: EventFormValue) => void;
+}): JSX.Element {
+  const [value, setValue] = useState(props.initial);
+  return (
+    <EventForm
+      value={value}
+      onChange={(next) => {
+        props.onChange(next);
+        setValue(next);
+      }}
+      errors={props.errors}
+      kinds={[GYM, MOVIES]}
+      kindRemoved={false}
+      titleId="the-title"
+      fieldStates={props.fieldStates}
+      zonesLocked={props.zonesLocked}
+    />
+  );
+}
+
+function renderZoned(
+  value: EventFormValue,
+  options: {
+    errors?: FormErrors;
+    fieldStates?: FieldStatesProp;
+    zonesLocked?: boolean;
+  } = {},
+) {
+  const user = userEvent.setup();
+  const onChange: Mock<(value: EventFormValue) => void> = vi.fn();
+  render(
+    <MemoryRouter>
+      <ZoneHost
+        initial={value}
+        errors={options.errors ?? {}}
+        fieldStates={options.fieldStates}
+        zonesLocked={options.zonesLocked}
+        onChange={onChange}
+      />
+    </MemoryRouter>,
+  );
+  return { user, onChange };
+}
+
+const zoneButtons = () =>
+  screen.queryAllByRole("button", { name: /^Time zone/ });
+const startZone = () =>
+  screen.getByRole("combobox", { name: "Start time zone" });
+const endZone = () => screen.getByRole("combobox", { name: "End time zone" });
+
+describe("CAL-123 the Time zone group in the form (AC-1, Block 5)", {
+  timeout: TZ_TIMEOUT_MS,
+}, () => {
+  afterEach(() => {
+    process.env.TZ = ZONE_BEFORE;
+  }, TZ_TIMEOUT_MS);
+
+  it('AC-1: a timed value on the device\'s zone has one collapsed button "Time zone: Chicago · GMT-6" after the Ends group and before Repeat, and no Start time zone field; All day on removes it, off brings it back', async () => {
+    onDevice(CHICAGO);
+    const { user } = renderZoned(FLIGHT_DAY);
+    expect(zoneButtons()).toHaveLength(1);
+    const button = zoneButtons()[0] as HTMLElement;
+    expect(button).toHaveAccessibleName("Time zone: Chicago · GMT-6");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("combobox", { name: "Start time zone" }),
+    ).toBeNull();
+    const ends = screen.getByRole("group", { name: "Ends" });
+    const repeat = screen.getByRole("combobox", { name: "Repeat" });
+    expect(ends.contains(button), "not inside the Ends fieldset").toBe(false);
+    expect(
+      ends.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "the button follows the Ends group",
+    ).toBeTruthy();
+    expect(
+      button.compareDocumentPosition(repeat) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "Repeat follows the button",
+    ).toBeTruthy();
+
+    await user.click(allDaySwitch());
+    expect(zoneButtons()).toHaveLength(0);
+    await user.click(allDaySwitch());
+    expect(zoneButtons()).toHaveLength(1);
+    expect(zoneButtons()[0]).toHaveAccessibleName("Time zone: Chicago · GMT-6");
+  });
+
+  it("a value with no zones of its own (as the form had before CAL-121) is collapsed on the device's zone", () => {
+    onDevice(CHICAGO);
+    renderZoned({ ...FLIGHT_DAY, startTz: undefined, endTz: undefined });
+    expect(zoneButtons()).toHaveLength(1);
+    expect(zoneButtons()[0]).toHaveAccessibleName("Time zone: Chicago · GMT-6");
+    expect(zoneButtons()[0]).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("zonesLocked reaches the group: the start field is aria-disabled and described by the sentence; without it, the same value's field is not", () => {
+    onDevice(CHICAGO);
+    const locked = { ...FLIGHT_DAY, startTz: TOKYO, endTz: TOKYO };
+    renderZoned(locked);
+    expect(startZone()).not.toHaveAttribute("aria-disabled");
+    expect(
+      screen.queryByText("A repeating event keeps its time zone."),
+    ).toBeNull();
+    cleanup();
+    renderZoned(locked, { zonesLocked: true });
+    expect(startZone()).toHaveAttribute("aria-disabled", "true");
+    expect(startZone()).toHaveAccessibleDescription(
+      "A repeating event keeps its time zone.",
+    );
+  });
+});
+
+describe("CAL-123 AC-2 and AC-3 through the form (Block 5)", {
+  timeout: TZ_TIMEOUT_MS,
+}, () => {
+  afterEach(() => {
+    process.env.TZ = ZONE_BEFORE;
+  }, TZ_TIMEOUT_MS);
+
+  it("expand; Los Angeles chosen in Start time zone: both zones LA, the four strings unchanged; untick, New York chosen in End time zone: only the end zone; the rows then read 12:05 your time and 17:40 your time · Lasts 5 h 35 min", async () => {
+    onDevice(CHICAGO);
+    const { user, onChange } = renderZoned(FLIGHT_DAY);
+    await user.click(screen.getByRole("button", { name: /^Time zone/ }));
+    await user.tab();
+    expect(startZone()).toHaveFocus();
+    await user.keyboard("los a{Enter}");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...FLIGHT_DAY,
+      startTz: LA,
+      endTz: LA,
+    });
+    // AC-2: the displayed wall times are unchanged.
+    expect(field("Start date")).toHaveValue("2026-12-10");
+    expect(field("Start time")).toHaveValue("10:05");
+    expect(field("End date")).toHaveValue("2026-12-10");
+    expect(field("End time")).toHaveValue("18:40");
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Same time zone for start and end",
+      }),
+    );
+    expect(onChange).toHaveBeenCalledTimes(1);
+    await user.tab();
+    expect(endZone()).toHaveFocus();
+    await user.keyboard("new y{Enter}");
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...FLIGHT_DAY,
+      startTz: LA,
+      endTz: NEW_YORK,
+    });
+    for (const label of ["Start date", "Start time"])
+      expect(field(label)).toHaveAccessibleDescription("12:05 your time");
+    for (const label of ["End date", "End time"])
+      expect(field(label)).toHaveAccessibleDescription(
+        "17:40 your time · Lasts 5 h 35 min",
+      );
+  });
+});
+
+describe('CAL-123 AC-4: the Starts row\'s "your time" helper (Block 5)', {
+  timeout: TZ_TIMEOUT_MS,
+}, () => {
+  afterEach(() => {
+    process.env.TZ = ZONE_BEFORE;
+  }, TZ_TIMEOUT_MS);
+
+  /** Mexico City, 12:00 to 13:00, on the given day of 2026. */
+  const mexicoCity = (date: string): EventFormValue => ({
+    ...TIMED,
+    startDate: date,
+    startTime: "12:00",
+    endDate: date,
+    endTime: "13:00",
+    startTz: MEXICO_CITY,
+    endTz: MEXICO_CITY,
+  });
+
+  it('device Chicago, start zone Mexico City: in July (offsets differ) the Starts row carries "13:00 your time" on both inputs, a <p> inside the fieldset after the inputs; in December (both UTC-6, ids differ) there is no helper and no aria-describedby', () => {
+    onDevice(CHICAGO);
+    renderZoned(mexicoCity("2026-07-10"));
+    const starts = screen.getByRole("group", { name: "Starts" });
+    const { el, id } = helper("13:00 your time");
+    expect(starts).toContainElement(el);
+    expect(
+      field("Start time").compareDocumentPosition(el) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      "the helper follows the inputs",
+    ).toBeTruthy();
+    for (const label of ["Start date", "Start time"]) {
+      expect(field(label)).toHaveAttribute("aria-describedby", id);
+      expect(field(label)).toHaveAccessibleDescription("13:00 your time");
+    }
+    cleanup();
+
+    renderZoned(mexicoCity("2026-12-10"));
+    expect(screen.queryByText(/your time/)).toBeNull();
+    for (const label of ["Start date", "Start time", "End date", "End time"])
+      expect(field(label)).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("the row helpers order with the confirm state and the error: Starts is {state} {row helper}; Ends is {state} {row helper} {error}, rendered in that order", () => {
+    onDevice(CHICAGO);
+    const value = { ...FLIGHT_DAY, startTz: LA, endTz: NEW_YORK };
+    renderZoned(value, {
+      fieldStates: { start: "low", end: "missing" },
+      errors: { end: END_ERROR },
+    });
+    const low = helper(LOW);
+    const missing = helper(MISSING);
+    const startRow = helper("12:05 your time");
+    const endRow = helper("17:40 your time · Lasts 5 h 35 min");
+    const error = screen.getByText(END_ERROR);
+    const errorId = error.getAttribute("id") ?? "";
+    expect(errorId).not.toBe("");
+    for (const label of ["Start date", "Start time"])
+      expect(describedBy(field(label))).toStrictEqual([low.id, startRow.id]);
+    for (const label of ["End date", "End time"])
+      expect(describedBy(field(label))).toStrictEqual([
+        missing.id,
+        endRow.id,
+        errorId,
+      ]);
+    const following = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(following(low.el, startRow.el), "state, then row helper").toBe(true);
+    expect(following(missing.el, endRow.el), "state, then row helper").toBe(
+      true,
+    );
+    expect(following(endRow.el, error), "row helper, then error").toBe(true);
+    expect(screen.getByRole("group", { name: "Ends" })).toContainElement(
+      endRow.el,
+    );
   });
 });

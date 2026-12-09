@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Event, Kind } from "../data/rows";
 import {
   defaultKindId,
+  deviceZone,
   END_ERROR,
   type EventFormValue,
   LAST_KIND_KEY,
@@ -12,6 +13,8 @@ import {
   readLastKind,
   repeatHelper,
   setAllDay,
+  setEndZone,
+  setStartZone,
   storeLastKind,
   TITLE_ERROR,
   TITLE_MAX,
@@ -1896,6 +1899,294 @@ describe("CAL-121 AC-6: an existing all-day event opened and saved unchanged giv
         return patchOf(occurrence, valueFromEvent(occurrence));
       });
       expect(patch).toStrictEqual({});
+    },
+  );
+});
+
+// CAL-123 Contract, Block 1 (AC-2, AC-3, AC-6). SETTLED, computed: every
+// instant below is the one Block 1 lists, written out in UTC by hand, and
+// every case that depends on the device zone sets it with `zoned`, which
+// asserts the switch took. Block 9: the 33 existing patchOf call sites above
+// were read in RED; each builds its value with valueFromEvent(original) or
+// timedValue(), so none has a string zone the original lacks.
+
+const NEW_YORK = "America/New_York";
+
+/** Block 1's AC-2 example: 10 December 2026, 14:00 to 15:00 in Chicago. */
+const chicagoAfternoon = (extra: Partial<Event> = {}) =>
+  event({
+    title: "Call",
+    location: null,
+    notes: null,
+    startsAt: iso("2026-12-10T20:00:00.000Z"),
+    endsAt: iso("2026-12-10T21:00:00.000Z"),
+    startTz: CHICAGO,
+    endTz: CHICAGO,
+    ...extra,
+  });
+
+/** The four date and time strings of a value. */
+const wall = (v: EventFormValue) => [
+  v.startDate,
+  v.startTime,
+  v.endDate,
+  v.endTime,
+];
+
+describe("CAL-123 deviceZone is exported and read per call (Block 1)", () => {
+  it.each([CHICAGO, TOKYO])("on a device in %s it is that zone", (zone) => {
+    expect(zoned(zone, () => deviceZone())).toBe(zone);
+  });
+});
+
+describe("CAL-123 AC-2: changing the start zone keeps the wall time and moves the instants (Block 1)", () => {
+  it("Chicago 14:00 to 15:00 on 10 December, start zone set to Tokyo with Same ticked: both zones Tokyo, the same four strings, instants 05:00Z and 06:00Z", () => {
+    zoned(CHICAGO, () => {
+      const opened = valueFromEvent(chicagoAfternoon());
+      expect(wall(opened)).toStrictEqual([
+        "2026-12-10",
+        "14:00",
+        "2026-12-10",
+        "15:00",
+      ]);
+      const changed = setStartZone(opened, TOKYO, true);
+      expect(changed).toStrictEqual({
+        ...opened,
+        startTz: TOKYO,
+        endTz: TOKYO,
+      });
+      expect(toInstants(changed)).toStrictEqual({
+        startsAt: iso("2026-12-10T05:00:00.000Z"),
+        endsAt: iso("2026-12-10T06:00:00.000Z"),
+      });
+    });
+  });
+
+  it("with Same unticked only startTz changes; endTz and every other field stay", () => {
+    zoned(CHICAGO, () => {
+      const opened = valueFromEvent(chicagoAfternoon());
+      expect(setStartZone(opened, TOKYO, false)).toStrictEqual({
+        ...opened,
+        startTz: TOKYO,
+      });
+    });
+  });
+
+  it("a value with no zones of its own gets the chosen zone on both sides with Same ticked", () => {
+    const changed = setStartZone(timedValue(), TOKYO, true);
+    expect(changed).toStrictEqual({
+      ...timedValue(),
+      startTz: TOKYO,
+      endTz: TOKYO,
+    });
+  });
+
+  it("AC-2's save: patchOf(original, changed) is exactly the two Tokyo instants and both zone keys", () => {
+    const patch = zoned(CHICAGO, () => {
+      const original = chicagoAfternoon();
+      return patchOf(
+        original,
+        setStartZone(valueFromEvent(original), TOKYO, true),
+      );
+    });
+    expect(patch).toStrictEqual({
+      startsAt: iso("2026-12-10T05:00:00.000Z"),
+      endsAt: iso("2026-12-10T06:00:00.000Z"),
+      startTz: TOKYO,
+      endTz: TOKYO,
+    });
+  });
+});
+
+describe("CAL-123 AC-3: changing the end zone changes only the end zone (Block 1)", () => {
+  it("setEndZone on the Tokyo value with New York: endTz New York, startTz still Tokyo, nothing else", () => {
+    zoned(CHICAGO, () => {
+      const tokyo = setStartZone(
+        valueFromEvent(chicagoAfternoon()),
+        TOKYO,
+        true,
+      );
+      expect(setEndZone(tokyo, NEW_YORK)).toStrictEqual({
+        ...tokyo,
+        endTz: NEW_YORK,
+      });
+    });
+  });
+
+  it("saved: the end zone alone changed writes endsAt (15:00 New York, 20:00Z) and endTz, and no start key", () => {
+    const patch = zoned(CHICAGO, () => {
+      const original = chicagoAfternoon();
+      return patchOf(original, setEndZone(valueFromEvent(original), NEW_YORK));
+    });
+    expect(patch).toStrictEqual({
+      endsAt: iso("2026-12-10T20:00:00.000Z"),
+      endTz: NEW_YORK,
+    });
+  });
+});
+
+describe("CAL-123 patchOf: when a zone key is written (Block 1)", () => {
+  it("a string value zone different from the original's makes a key; a null value zone never does", () => {
+    zoned(CHICAGO, () => {
+      const original = chicagoAfternoon();
+      const opened = valueFromEvent(original);
+      // The presence: a string zone the original does not have.
+      expect(
+        patchOf(original, { ...opened, startTz: CHICAGO, endTz: TOKYO }),
+      ).toStrictEqual({
+        endsAt: iso("2026-12-10T06:00:00.000Z"),
+        endTz: TOKYO,
+      });
+      // The absence: null zones read on the device's clock (Chicago), so the
+      // instants are unchanged and no zone key appears.
+      expect(
+        patchOf(original, { ...opened, startTz: null, endTz: null }),
+      ).toStrictEqual({});
+    });
+  });
+
+  it("an original stored with no zone, given the device's zone in the value: the key is written, the instants are not", () => {
+    const patch = zoned(CHICAGO, () => {
+      // As a row saved before CAL-118 reads: no zone key at all.
+      const original = event({
+        title: "Call",
+        location: null,
+        notes: null,
+        startsAt: iso("2026-12-10T20:00:00.000Z"),
+        endsAt: iso("2026-12-10T21:00:00.000Z"),
+      });
+      expect("startTz" in original).toBe(false);
+      return patchOf(original, {
+        ...valueFromEvent(original),
+        startTz: CHICAGO,
+        endTz: CHICAGO,
+      });
+    });
+    expect(patch).toStrictEqual({ startTz: CHICAGO, endTz: CHICAGO });
+  });
+
+  it("allDay is not read: a zone changed and then hidden by All day is still saved", () => {
+    const patch = zoned(CHICAGO, () => {
+      const original = chicagoAfternoon();
+      return patchOf(
+        original,
+        setAllDay(setStartZone(valueFromEvent(original), TOKYO, true), true),
+      );
+    });
+    expect(patch).toStrictEqual({
+      allDay: true,
+      startsAt: iso("2026-12-10T00:00:00.000Z"),
+      endsAt: iso("2026-12-11T00:00:00.000Z"),
+      startDate: "2026-12-10",
+      endDate: "2026-12-10",
+      startTz: TOKYO,
+      endTz: TOKYO,
+    });
+  });
+
+  it("never for an occurrence: the same zone change on an occurrence of a series writes no zone key, where the one-off writes both", () => {
+    zoned(CHICAGO, () => {
+      const oneOff = chicagoAfternoon();
+      const occurrence = chicagoAfternoon({
+        recurrence: { freq: "weekly", until: null, tz: CHICAGO },
+        occurrenceDate: "2026-12-10",
+      });
+      const oneOffPatch = patchOf(
+        oneOff,
+        setStartZone(valueFromEvent(oneOff), TOKYO, true),
+      );
+      expect([oneOffPatch.startTz, oneOffPatch.endTz]).toStrictEqual([
+        TOKYO,
+        TOKYO,
+      ]);
+      const occurrencePatch = patchOf(
+        occurrence,
+        setStartZone(valueFromEvent(occurrence), TOKYO, true),
+      );
+      expect("startTz" in occurrencePatch).toBe(false);
+      expect("endTz" in occurrencePatch).toBe(false);
+    });
+  });
+});
+
+describe("CAL-123 moveStart works on instants in the value's own zones (Block 1)", () => {
+  it("device Tokyo, both zones Chicago, 7 March 22:00 to 8 March 01:00 (three real hours across Chicago's spring-forward), start moved to 8 March 00:00: the end is 04:00, not the device clock's 03:00", () => {
+    const value = timedValue({
+      startDate: "2026-03-07",
+      startTime: "22:00",
+      endDate: "2026-03-08",
+      endTime: "01:00",
+      startTz: CHICAGO,
+      endTz: CHICAGO,
+    });
+    const moved = zoned(TOKYO, () => moveStart(value, "2026-03-08", "00:00"));
+    expect(moved).toStrictEqual({
+      ...value,
+      startDate: "2026-03-08",
+      startTime: "00:00",
+      endDate: "2026-03-08",
+      endTime: "04:00",
+    });
+  });
+
+  // Statement of intent, not a control (Block 1): today's device-clock
+  // arithmetic gives the same 19:40, so this passes on arrival. Earned in
+  // GATES by writing the new end back in the START zone (it then reads
+  // 16:40) - see the handoff.
+  it("the flight, 10:05 Los Angeles to 18:40 New York on 10 December, moved to an 11:05 start ends at 19:40 New York", () => {
+    const value = timedValue({
+      startDate: "2026-12-10",
+      startTime: "10:05",
+      endDate: "2026-12-10",
+      endTime: "18:40",
+      startTz: LA,
+      endTz: NEW_YORK,
+    });
+    const moved = zoned(CHICAGO, () => moveStart(value, "2026-12-10", "11:05"));
+    expect(moved).toStrictEqual({
+      ...value,
+      startTime: "11:05",
+      endDate: "2026-12-10",
+      endTime: "19:40",
+    });
+  });
+});
+
+describe("CAL-123 AC-6: the end error is judged on instants, each side in its zone (Block 1; passes on arrival, DV-2)", () => {
+  const flight = (
+    start: [string, string],
+    end: [string, string],
+  ): EventFormValue =>
+    timedValue({
+      startDate: "2026-12-10",
+      startTime: start[0],
+      startTz: start[1],
+      endDate: "2026-12-10",
+      endTime: end[0],
+      endTz: end[1],
+    });
+
+  it.each([CHICAGO, TOKYO])(
+    "on a device in %s: 10:05 Los Angeles to 18:40 New York has no end error (the criterion's example)",
+    (zone) => {
+      const value = flight(["10:05", LA], ["18:40", NEW_YORK]);
+      expect(zoned(zone, () => validate(value).end)).toBeUndefined();
+    },
+  );
+
+  it.each([CHICAGO, TOKYO])(
+    "on a device in %s: 23:00 Tokyo (14:00Z) to 10:00 Los Angeles (18:00Z) has no end error, though the end's wall time is before the start's",
+    (zone) => {
+      const value = flight(["23:00", TOKYO], ["10:00", LA]);
+      expect(zoned(zone, () => validate(value).end)).toBeUndefined();
+    },
+  );
+
+  it.each([CHICAGO, TOKYO])(
+    "on a device in %s: 10:00 Los Angeles (18:00Z) to 12:00 New York (17:00Z) is the end error, though the end's wall time is after the start's",
+    (zone) => {
+      const value = flight(["10:00", LA], ["12:00", NEW_YORK]);
+      expect(zoned(zone, () => validate(value).end)).toBe(END_ERROR);
     },
   );
 });
