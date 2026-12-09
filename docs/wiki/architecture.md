@@ -362,6 +362,22 @@ beyond them; no story makes those edits name their dates yet.
   uses the device zone and says so. Each has a confidence (CAL-126). The
   instruction "without inventing a time zone" in the v1 prompt is replaced by
   this rule, not removed.
+- **Limit: a repeating event's zone cannot be changed in the form.** Once a
+  repeating event is saved, the form shows its zones and locks them, with
+  "A repeating event keeps its time zone." (CAL-123; owner, 2026-12-08). A
+  new event can be made repeating in any zone before it is first saved.
+  Neither save path can carry a changed zone yet: "This event only" writes
+  an override with no zone field, and "All events" shifts the series by a
+  delta on the device's clock. CAL-166 makes it changeable and deletes this
+  line.
+- **Limit: a stored zone this browser does not know is shown on the
+  device's clock.** `valueFromEvent` reads an id `isZone` rejects as no
+  zone, so the form shows that side at the device's wall time and names the
+  device's zone, and an edit saves no zone key for it unless the owner
+  picks a zone. The stored id is left as it is. The design's error for this
+  case ("This device doesn't know this time zone. Pick another.", Save
+  blocked, `design/time-zones.md`) is not built by any story yet (CAL-123,
+  `## Out of scope`).
 
 ### Recurrence (EPIC-11)
 

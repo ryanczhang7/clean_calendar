@@ -200,13 +200,13 @@ Details live with each component (`time-zones.md`, `repeat-rules.md`,
 
 | Control | Pattern | Tab stops | Keys | Must not |
 |---|---|---|---|---|
-| **Zone combobox** | ARIA 1.2 editable combobox, list autocomplete: `input[role=combobox]` + `aria-expanded`, `aria-controls`, `aria-autocomplete="list"`, `aria-activedescendant`; popup `listbox` of `option`s in labelled `group`s | 1 | `↓`/`↑` open and move; `Enter` chooses; `Escape` closes the list only; `Tab` restores the old value and moves on; typing filters | let `Escape` with the list open close the sheet; let `Enter` submit the sheet; trap `Tab` |
+| **Zone combobox** | ARIA 1.2 editable combobox, list autocomplete: `input[role=combobox]` + `aria-expanded`, `aria-controls`, `aria-autocomplete="list"`, `aria-activedescendant`; popup `listbox` of `option`s in labelled `group`s | 1 | `↓`/`↑` open and move; `Enter` chooses; `Escape` closes the list only; `Tab` restores the old value and moves on; typing filters | let `Escape` with the list open close the sheet; let `Enter` submit the sheet; trap `Tab`; make an option active on focus alone; take a locked field (a repeating event, 2026-12-08) out of the tab order — it is `aria-disabled` and read-only, never `disabled`, and is described by its sentence |
 | **Disclosure** (Time zone) | a `button` with `aria-expanded` and `aria-controls`; the region is `role="group"` with a label | 1 + its contents when open | `Enter`/`Space` toggle | hide a zone that differs from the device's (the button is `aria-disabled` when collapse is not allowed, never removed) |
 | **Toggle-button group** (weekdays) | `role="group"` + label; each day a `button` with `aria-pressed` and a full-name `aria-label` | 7 | `Enter`/`Space` toggle | use a visible single letter as the only name ("T" twice); remove the locked day from the tab order (`aria-disabled`, not `disabled`) |
 | **Icon radiogroup grid** | `role="radiogroup"` + label; cells `button[role=radio]` with `aria-checked`, roving `tabindex` | 1 | arrows in two dimensions, `Home`/`End`; focus selects | name a cell by its key or leave it unnamed — plain names only ("Plane") |
 | **Detail line** | `<label>` + text input + icon-only Remove with `aria-label="Remove {label}"` | 2 per line | — | drop focus to `<body>` on Remove (it moves to the next line, the previous, or Add a detail) |
 | **Native radios with a revealed input** (Repeat ends; Each month) | a `fieldset`/`legend` with native radios; the revealed input follows its radio in DOM order | 1 for the radios + 1 for the input | native | reveal an input above the radio that reveals it |
-| **Stacked modal** (zone picker sheet, Custom repeat, screenshot viewer) | `dialog`, `aria-modal="true"`, `aria-labelledby`, focus trapped | — | `Escape` closes the top one only | return focus anywhere but the control that opened it |
+| **Stacked modal** (zone picker sheet — deferred 2026-12-08, `time-zones.md` "Layout"; Custom repeat; screenshot viewer) | `dialog`, `aria-modal="true"`, `aria-labelledby`, focus trapped | — | `Escape` closes the top one only | return focus anywhere but the control that opened it |
 | **Checkbox list with a row action** (proposal list) | `<ul>`; each row a native checkbox "Include {title}" and a button "Review {title}" | 2 per row | native | make the row itself the only target |
 | **Badge on a navigation control** (To review) | the count is part of the control's accessible name ("Capture, 3 to review"); the badge element is `aria-hidden` | — | — | announce the count through a live region on every sync |
 
@@ -223,7 +223,8 @@ day switch; `Shift+Tab` lands on the Kind trigger.**
 | Time zone disclosure | `button` (`aria-expanded`) | collapsed: "Time zone: Los Angeles · GMT-8"; expanded: "Time zone" |
 | Zone fields | `combobox` | "Start time zone", "End time zone"; for a Flight kind "Departure time zone", "Arrival time zone" |
 | Same-zone checkbox | `checkbox` | "Same time zone for start and end" |
-| Zone picker sheet (phone) | `dialog` | "Time zone" |
+| Zone picker sheet (phone; deferred 2026-12-08, not in the first build) | `dialog` | "Time zone" |
+| Zone controls of a repeating event (2026-12-08) | `combobox`, `checkbox`, each `aria-disabled="true"` | names as above; description "A repeating event keeps its time zone." |
 | Repeat | `combobox` (native select) | "Repeat" — options are the summary sentences |
 | Repeat ends | `group` | "Repeat ends"; radios "Never", "On date", "After"; inputs "Repeat until", "Number of times" |
 | Custom repeat | `dialog` | "Custom repeat"; "Interval" (`spinbutton`), "Unit" (`combobox`), group "Repeat on", group "Each month" |
@@ -239,7 +240,8 @@ day switch; `Shift+Tab` lands on the Kind trigger.**
 
 Colour is never the only carrier, v2 additions: kind → **icon shape** or
 initial + name; a pressed weekday → `aria-pressed` + filled shape; a locked
-weekday → `aria-disabled` + its helper sentence; a low or assumed zone →
+weekday → `aria-disabled` + its helper sentence; a locked zone (a repeating
+event, 2026-12-08) → `aria-disabled` + its sentence; a low or assumed zone →
 glyph + helper; a proposal that needs a look → glyph + "Check this one".
 
 ## Live regions (v2 additions)
@@ -249,7 +251,11 @@ glyph + helper; a proposal that needs a look → glyph + "Check this one".
   notices ("This was the event's Location.", "From (SFO) is kept but not
   shown for this kind.", "Added to notes.").
 - The zone combobox announces nothing itself beyond what
-  `aria-activedescendant` gives; the "no match" row is a `status`.
+  `aria-activedescendant` gives; the "no match" row is a `status`. The cap
+  row ("Keep typing to narrow the list." / "Type a city or an offset to see
+  more time zones.", `time-zones.md` "The cap", 2026-12-08) is
+  `role="presentation"` and is not announced. The locked sentence is a
+  description, not a live region.
 
 ## Targets (v2 additions)
 
@@ -288,7 +294,9 @@ foot of `time-zones.md`, `repeat-rules.md`, `kind-templates.md` and
   and unit month; the kind editor with the icon picker; a Flight event's
   sheet; the confirm screen with detail lines, one low; the proposal list —
   each in both colour schemes.
-- **Narrow viewport (375×812):** the zone field opens the picker sheet;
+- **Narrow viewport (375×812):** the zone field opens the popup list with
+  48px option rows (2026-12-08; "opens the picker sheet" returns with the
+  deferred sheet's story);
   Custom repeat is a bottom sheet; weekday toggles and icon cells are
   ≥ 44×44; no horizontal scroll in any of them.
 - **Escape layering:** with a zone list open, one `Escape` closes the list
