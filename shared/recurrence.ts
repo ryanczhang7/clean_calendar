@@ -1,8 +1,14 @@
 // CAL-023. Recurrence expansion, pure and import-free: it runs in the browser
 // (Vite) and in Deno by relative path. Zone arithmetic uses Intl only.
 
-export type Freq = "daily" | "weekly" | "yearly";
-export type Recurrence = { freq: Freq; until: string | null; tz: string };
+export type Freq = "daily" | "weekly" | "monthly" | "yearly";
+export type Recurrence = {
+  freq: Freq;
+  /** Whole units between occurrences, 1 to 99. Absent is 1 (CAL-127). */
+  interval?: number;
+  until: string | null;
+  tz: string;
+};
 
 export type Series = {
   id: string;
@@ -118,21 +124,45 @@ function dateOf(wall: Wall): string {
   return new Date(wall).toISOString().slice(0, 10);
 }
 
-// Shift a wall time by k calendar steps, keeping h:m:s.ms. A yearly shift
-// onto a date that does not exist (29 Feb) gives null.
+// Shift a wall time by k calendar units, keeping h:m:s.ms. A monthly or
+// yearly shift onto a date that does not exist (31 Apr, 29 Feb) gives null:
+// that unit has no occurrence (CAL-127 Block 3).
 function shift(wall: Wall, freq: Freq, k: number): Wall | null {
   const d = new Date(wall);
   const y = d.getUTCFullYear();
   const m = d.getUTCMonth();
   const day = d.getUTCDate();
   const time = wall - Date.UTC(y, m, day);
+  if (freq === "monthly") {
+    const shifted = Date.UTC(y, m + k, day);
+    if (new Date(shifted).getUTCDate() !== day) return null; // no such day: skip, never clamp
+    return shifted + time;
+  }
   if (freq === "yearly") {
     const shifted = Date.UTC(y + k, m, day);
     if (new Date(shifted).getUTCDate() !== day) return null;
     return shifted + time;
   }
-  const days = freq === "weekly" ? 7 * k : k;
-  return Date.UTC(y, m, day + days) + time;
+  return Date.UTC(y, m, day + k * (stepDays(freq) ?? 1)) + time;
+}
+
+// Days per unit for the fixed-length frequencies, which a far range may skip
+// ahead in; null for monthly and yearly, which walk (Block 5).
+function stepDays(freq: Freq): number | null {
+  if (freq === "daily") return 1;
+  if (freq === "weekly") return 7;
+  return null;
+}
+
+// CAL-127 Block 2: absent is 1; anything but a whole number 1 to 99 throws.
+function intervalOf(recurrence: Recurrence): number {
+  const interval = recurrence.interval ?? 1;
+  if (!Number.isInteger(interval) || interval < 1 || interval > 99) {
+    throw new RangeError(
+      `interval must be a whole number from 1 to 99, got ${String(interval)}`,
+    );
+  }
+  return interval;
 }
 
 // `YYYY-MM-DD` to its UTC midnight, calendar arithmetic only.
@@ -206,15 +236,29 @@ function expandDated(
   endDate: string,
   byDate: ReadonlyMap<string, Override>,
   range: Range,
+  interval: number,
 ): Occurrence[] {
   const { freq, until } = series.recurrence;
   const first = dateMs(startDate);
   const span = (dateMs(endDate) - first) / DAY_MS; // n - 1 days
   const rangeStart = range.start.getTime();
   const rangeEnd = range.end.getTime();
+  // Block 5: dates step by whole UTC days, so the first occurrence that ends
+  // after the range start is computed, not walked to.
+  const days = stepDays(freq);
+  const from =
+    days === null
+      ? 0
+      : Math.max(
+          0,
+          Math.floor(
+            (rangeStart - first - (span + 1) * DAY_MS) /
+              (days * interval * DAY_MS),
+          ) + 1,
+        );
   const out: Occurrence[] = [];
-  for (let k = 0; ; k++) {
-    const start = shift(first, freq, k);
+  for (let k = from; ; k++) {
+    const start = shift(first, freq, k * interval);
     if (start === null) continue;
     const occurrenceDate = dateOf(start);
     if (until !== null && occurrenceDate > until) break;
@@ -255,10 +299,18 @@ export function expand(
   overrides: readonly Override[],
   range: Range,
 ): Occurrence[] {
+  const interval = intervalOf(series.recurrence);
   const byDate = new Map<string, Override>();
   for (const o of overrides) byDate.set(o.occurrenceDate, o);
   if (isDated(series)) {
-    return expandDated(series, series.startDate, series.endDate, byDate, range);
+    return expandDated(
+      series,
+      series.startDate,
+      series.endDate,
+      byDate,
+      range,
+      interval,
+    );
   }
 
   const { freq, until } = series.recurrence;
@@ -282,35 +334,67 @@ export function expand(
     firstInstant(series.endsAt.getTime());
   const days = (dayStart(endWall) - dayStart(startWall)) / DAY_MS;
 
-  const out: Occurrence[] = [];
-  for (let k = 0; ; k++) {
-    const sWall = shift(startWall, freq, k);
-    if (sWall === null) continue;
+  // Occurrence k: the start moved k * interval units on the wall clock of
+  // `tz`, always counted from the start. Null when that unit has no such day.
+  const at = (
+    k: number,
+  ): { occurrenceDate: string; start: number; end: number } | null => {
+    const sWall = shift(startWall, freq, k * interval);
+    if (sWall === null) return null;
     const occurrenceDate = dateOf(sWall);
-    if (until !== null && occurrenceDate > until) break;
-    let start: number;
-    let end: number;
     if (k === 0) {
-      start = series.startsAt.getTime();
-      end = series.endsAt.getTime();
-    } else if (wholeDays) {
-      start = fromWall(dayStart(sWall), f);
-      end = fromWall(dayStart(sWall) + days * DAY_MS, f);
-    } else {
-      start = fromWall(sWall, f);
-      if (!series.allDay && toWall(start, f) !== sWall) {
-        // A timed start that does not exist on the clock (a spring-forward
-        // gap) moves the whole occurrence by the gap: it keeps its length
-        // in elapsed time, so it cannot end at or before its start.
-        end = start + (endWall - startWall);
-      } else {
-        // The end keeps the row's length on the wall clock of `tz`, not in
-        // elapsed ms (an all-day event still ends at local midnight on a DST
-        // day) and not re-anchored on the row's end month and day (28 Feb to
-        // 1 Mar is one day in 2026 and two in 2028).
-        end = fromWall(sWall + (endWall - startWall), f);
-      }
+      return {
+        occurrenceDate,
+        start: series.startsAt.getTime(),
+        end: series.endsAt.getTime(),
+      };
     }
+    if (wholeDays) {
+      return {
+        occurrenceDate,
+        start: fromWall(dayStart(sWall), f),
+        end: fromWall(dayStart(sWall) + days * DAY_MS, f),
+      };
+    }
+    const start = fromWall(sWall, f);
+    if (!series.allDay && toWall(start, f) !== sWall) {
+      // A timed start that does not exist on the clock (a spring-forward
+      // gap) moves the whole occurrence by the gap: it keeps its length
+      // in elapsed time, so it cannot end at or before its start.
+      return { occurrenceDate, start, end: start + (endWall - startWall) };
+    }
+    // The end keeps the row's length on the wall clock of `tz`, not in
+    // elapsed ms (an all-day event still ends at local midnight on a DST
+    // day) and not re-anchored on the row's end month and day (28 Feb to
+    // 1 Mar is one day in 2026 and two in 2028).
+    return {
+      occurrenceDate,
+      start,
+      end: fromWall(sWall + endWall - startWall, f),
+    };
+  };
+
+  // CAL-127 Block 5: a far range does not walk from the start. Daily and
+  // weekly units are a fixed number of wall days, so occurrence k's end is
+  // `endWall + k * step` on the wall clock, give or take a gap. An occurrence whose end
+  // is three days of wall time before the range start cannot reach it (no
+  // UTC offset or gap makes that up), so the search starts at the last such
+  // k and steps to the first occurrence that ends after the range start.
+  // Monthly and yearly walk: at most twelve steps a year.
+  let first = 0;
+  const unitDays = stepDays(freq);
+  if (unitDays !== null) {
+    const step = unitDays * interval * DAY_MS;
+    first = Math.max(0, Math.floor((rangeStart - 3 * DAY_MS - endWall) / step));
+    while ((at(first) as { end: number }).end <= rangeStart) first++;
+  }
+
+  const out: Occurrence[] = [];
+  for (let k = first; ; k++) {
+    const occurrence = at(k);
+    if (occurrence === null) continue;
+    const { occurrenceDate, start, end } = occurrence;
+    if (until !== null && occurrenceDate > until) break;
     if (start >= rangeEnd) break;
     if (!(end > rangeStart)) continue;
 
