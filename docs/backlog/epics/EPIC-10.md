@@ -17,6 +17,8 @@ Brief section 5, "Robust time zones" (owner, 2026-12-03). It precedes custom rep
 
 With the laptop's zone changed to Tokyo, every all-day event created under v1 is on the day it was on before; a timed event shows its own zone when that differs from the device's; a 10:05 Los Angeles to 18:40 New York flight reads 5 h 35 min; its reminder fires 30 minutes before 10:05 Pacific; and a captured booking that says "PST" arrives with Los Angeles time, not the device's.
 
+Verification note (owner, 2026-12-09): the captured-booking clause depends on a real model reply, which no gate calls. It is checked by hand on the hosted app once CAL-126 and CAL-158 are both done: capture a booking that says "PST" and confirm the review shows America/Los_Angeles and the event lands at Los Angeles time.
+
 ## Stories
 
 - CAL-117 - Events gain plain dates and zones in the database, and every existing event is backfilled
