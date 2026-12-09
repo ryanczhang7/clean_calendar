@@ -79,7 +79,9 @@ Deno.test("the request is one user turn carrying the prompt, asking for JSON aga
   assertEquals(req.generationConfig.responseSchema, geminiResponseSchema);
 });
 
-Deno.test("the response schema requires proposal, confidence and missing", () => {
+// CAL-126 Contract Block 7: corrected in place - the response schema gains
+// `zones` as a property and as a required key (Block 2).
+Deno.test("the response schema requires proposal, confidence, missing and zones", () => {
   const s = geminiResponseSchema as {
     type: string;
     properties: Record<string, unknown>;
@@ -90,8 +92,14 @@ Deno.test("the response schema requires proposal, confidence and missing", () =>
     "confidence",
     "missing",
     "proposal",
+    "zones",
   ]);
-  assertEquals([...s.required].sort(), ["confidence", "missing", "proposal"]);
+  assertEquals([...s.required].sort(), [
+    "confidence",
+    "missing",
+    "proposal",
+    "zones",
+  ]);
 });
 
 Deno.test("the response schema's proposal has exactly the six proposal fields", () => {
@@ -613,6 +621,215 @@ for (const [which, build] of CAL101_PROMPTS) {
       build(["Work"]),
       CAL101_AC4,
       `the ${which} prompt never says an all-day event is date-only with allDay true`,
+    );
+  });
+}
+
+// ================================================================ CAL-126
+//
+// CAL-126 Contract Blocks 2 and 4: the zone fields of the response schema
+// (AC-5) and the prompt's zone rule lines (AC-4). Both are MECHANICAL.
+//
+// AC-5's expectation is derived from the shared zod schema - the keys of
+// `replyZonesSchema.shape` and `ZONE_FIELDS` - never from a second typed list.
+// The new shared exports are read through a namespace import, cast at run
+// time: Deno type-checks the whole test graph first, so a named import of an
+// export GREEN has not written yet would take every test in this file dark.
+// Read this way, the absence fails exactly the tests that need it.
+//
+// AC-4's lines are SETTLED: read out of Contract Block 4 verbatim, and asserted
+// as whole lines (`split("\n").includes`), so a reworded line fails.
+
+import * as sharedCaptureSchema from "../../../shared/captureSchema.ts";
+
+type ZodLike = { safeParse(v: unknown): { success: boolean } };
+
+/** An export of shared/captureSchema.ts that CAL-126 adds, or a failed assertion naming it. */
+function sharedExport<T>(name: string): T {
+  const value = (sharedCaptureSchema as Record<string, unknown>)[name];
+  assert(
+    value !== undefined,
+    `shared/captureSchema.ts does not export ${name}`,
+  );
+  return value as T;
+}
+
+function zoneFields(): readonly string[] {
+  return sharedExport<readonly string[]>("ZONE_FIELDS");
+}
+
+function replyZonesShape(): Record<string, ZodLike> {
+  return sharedExport<{ shape: Record<string, ZodLike> }>("replyZonesSchema")
+    .shape;
+}
+
+type ZonesSchemaProp = {
+  type?: string;
+  properties?: Record<string, SchemaProp & { properties?: object }>;
+  required?: string[];
+};
+
+/** The response schema's `zones` property, or a failed assertion saying it is absent. */
+function zonesProp(): ZonesSchemaProp {
+  const props = (geminiResponseSchema as {
+    properties: Record<string, unknown>;
+  }).properties;
+  const zones = props.zones as ZonesSchemaProp | undefined;
+  assert(
+    zones !== undefined,
+    "the Gemini response schema has no zones property, so the model is never asked for a zone",
+  );
+  return zones;
+}
+
+Deno.test("CAL-126 AC-5: the response schema's zones is an OBJECT whose properties are exactly the keys of the shared replyZonesSchema", () => {
+  const zones = zonesProp();
+  assertEquals(lower(zones.type), "object");
+  assertEquals(
+    Object.keys(zones.properties ?? {}).sort(),
+    Object.keys(replyZonesShape()).sort(),
+    "the response schema's zones keys differ from replyZonesSchema's",
+  );
+});
+
+Deno.test("CAL-126 AC-5: the response schema's zones.confidence is an OBJECT keyed by exactly ZONE_FIELDS, each a NUMBER bounded to 0..1", () => {
+  const confidence = zonesProp().properties?.confidence as
+    | { type?: string; properties?: Record<string, SchemaProp> }
+    | undefined;
+  assert(confidence !== undefined, "zones has no confidence property");
+  assertEquals(lower(confidence.type), "object");
+  const fields = zoneFields();
+  assertEquals(
+    Object.keys(confidence.properties ?? {}).sort(),
+    [...fields].sort(),
+    "zones.confidence is not keyed by ZONE_FIELDS",
+  );
+  for (const key of fields) {
+    const p = confidence.properties?.[key];
+    assertEquals(
+      { key, type: p?.type, minimum: p?.minimum, maximum: p?.maximum },
+      { key, type: "NUMBER", minimum: 0, maximum: 1 },
+      `zones.confidence.${key} must be a NUMBER with minimum 0 and maximum 1`,
+    );
+  }
+});
+
+Deno.test("CAL-126 AC-5: each zone field is a STRING marked nullable exactly as the shared replyZonesSchema accepts null for it", () => {
+  const zones = zonesProp();
+  const shape = replyZonesShape();
+  const fields = zoneFields();
+  assert(fields.length === 2, `ZONE_FIELDS is ${JSON.stringify(fields)}`);
+  const expected = Object.fromEntries(
+    fields.map((k) => [
+      k,
+      { type: "STRING", nullable: shape[k]?.safeParse(null).success === true },
+    ]),
+  );
+  // The mirror only means something if the zod side really accepts null; a
+  // replyZonesSchema that refused null would make "nullable: false" match.
+  for (const k of fields) {
+    assert(
+      expected[k]!.nullable,
+      `replyZonesSchema.${k} does not accept null (Contract Block 1 says it does)`,
+    );
+  }
+  const actual = Object.fromEntries(
+    fields.map((k) => [
+      k,
+      {
+        type: zones.properties?.[k]?.type,
+        nullable: zones.properties?.[k]?.nullable === true,
+      },
+    ]),
+  );
+  assertEquals(
+    actual,
+    expected,
+    "response-schema zone fields (actual) do not mirror replyZonesSchema (expected)",
+  );
+});
+
+Deno.test("CAL-126 AC-5: the response schema's zones object requires exactly ZONE_FIELDS, so the model is asked for both keys every time", () => {
+  assertEquals(
+    [...(zonesProp().required ?? [])].sort(),
+    [...zoneFields()].sort(),
+  );
+});
+
+// AC-4: Contract Block 4, verbatim. Each is one whole line of both prompts.
+const CAL126_STARTS_AT_LINE =
+  "- startsAt and endsAt are ISO-8601 date-times as written or implied by the message, without inventing a time zone: give the clock time the message writes, with no UTC offset and never converted to another zone; for an all-day event use the date only and set allDay to true.";
+const CAL126_ZONES_LINE =
+  "- zones.startTz and zones.endTz are the IANA time zone ids of startsAt and endsAt, like America/Los_Angeles. Give one only when the message states a time zone (PST is America/Los_Angeles) or names a place that fixes it (an airport, a city, an address); otherwise null.";
+const CAL126_ZONE_CONFIDENCE_LINE =
+  "- zones.confidence rates startTz and endTz from 0 to 1, for each one you gave.";
+/** The line Block 4 replaces; it must be gone. */
+const CAL126_OLD_STARTS_AT_LINE =
+  "- startsAt and endsAt are ISO-8601 date-times as written or implied by the message, without inventing a time zone; for an all-day event use the date only and set allDay to true.";
+/** The unchanged `missing` rule, which the zone-confidence line follows. */
+const CAL126_MISSING_LINE =
+  "- missing lists every one of title, startsAt, endsAt, location and kind that you could not find.";
+
+const CAL126_PROMPTS: [string, () => string][] = [
+  ["text prompt with kinds", () => buildPrompt(CAL101_TEXT, ["Work", "Gym"])],
+  ["text prompt with no kinds", () => buildPrompt(CAL101_TEXT, [])],
+  ["image prompt with kinds", () => buildImagePrompt(["Work", "Gym"])],
+  ["image prompt with no kinds", () => buildImagePrompt([])],
+];
+
+for (const [which, build] of CAL126_PROMPTS) {
+  Deno.test(`CAL-126 AC-4: the ${which} tells the model to give the clock time as written, with no UTC offset, still without inventing a time zone`, () => {
+    const lines = build().split("\n");
+    assert(
+      lines.includes(CAL126_STARTS_AT_LINE),
+      `the ${which} has no line, exactly:\n${CAL126_STARTS_AT_LINE}\n---\n${
+        lines.join("\n")
+      }`,
+    );
+    assert(
+      lines.some((line) => line.includes("without inventing a time zone")),
+      `the ${which} lost the sentence forbidding an invented zone`,
+    );
+    assert(
+      !lines.includes(CAL126_OLD_STARTS_AT_LINE),
+      `the ${which} still carries the pre-CAL-126 startsAt line`,
+    );
+  });
+
+  Deno.test(`CAL-126 AC-4: the ${which} asks for an IANA zone only when the message states one or names a place, otherwise null, directly after the startsAt line`, () => {
+    const lines = build().split("\n");
+    const at = lines.indexOf(CAL126_ZONES_LINE);
+    assert(
+      at >= 0,
+      `the ${which} has no line, exactly:\n${CAL126_ZONES_LINE}\n---\n${
+        lines.join("\n")
+      }`,
+    );
+    assertEquals(
+      lines[at - 1],
+      CAL126_STARTS_AT_LINE,
+      `the ${which}'s zones line does not directly follow the startsAt line`,
+    );
+  });
+
+  Deno.test(`CAL-126 AC-4: the ${which} asks for a confidence for each zone given, as the rule directly after missing`, () => {
+    const lines = build().split("\n");
+    const at = lines.indexOf(CAL126_ZONE_CONFIDENCE_LINE);
+    assert(
+      at >= 0,
+      `the ${which} has no line, exactly:\n${CAL126_ZONE_CONFIDENCE_LINE}\n---\n${
+        lines.join("\n")
+      }`,
+    );
+    assertEquals(
+      lines[at - 1],
+      CAL126_MISSING_LINE,
+      `the ${which}'s zone-confidence line does not directly follow the missing line`,
+    );
+    assertEquals(
+      lines[at + 1],
+      "",
+      `the ${which}'s zone-confidence line is not the last of the rules`,
     );
   });
 }
