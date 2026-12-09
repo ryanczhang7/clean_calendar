@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   expand,
+  type Freq,
   isDated,
   type Occurrence,
   type Override,
@@ -1354,5 +1355,861 @@ describe("CAL-121: isDated(row) - an all-day row with both dates (Block 1)", () 
     ["both absent", {}],
   ])("an all-day row with %s is not dated", (_label, dates) => {
     expect(isDated({ allDay: true, ...dates })).toBe(false);
+  });
+});
+
+// --- CAL-127: every N days, weeks, months or years -------------------------
+//
+// Contract Blocks 1-6 (story docs/backlog/stories/CAL-127.md). Every expected
+// value is read out of the Contract (computed by hand from the published
+// offsets of London and New York), or, where the Contract states only the
+// rule, written out in UTC so no offset has to be derived. Nothing reads the
+// host zone.
+
+// Block 1: `Freq` gains "monthly" and `Recurrence` gains an optional
+// `interval`. Both are pinned at compile time: this line and the object
+// literal in `rule` below.
+const MONTHLY: Freq = "monthly";
+const NEW_YORK = "America/New_York";
+
+function rule(
+  freq: Freq,
+  interval?: number,
+  opts: { until?: string | null; tz?: string } = {},
+): Recurrence {
+  const until = opts.until ?? null;
+  const tz = opts.tz ?? LONDON;
+  // "No interval" omits the key, never sets it to undefined (Block 6).
+  return interval === undefined
+    ? { freq, until, tz }
+    : { freq, interval, until, tz };
+}
+
+function timed(startsAt: string, endsAt: string, recurrence: Recurrence) {
+  const s: Series = {
+    id: "s1",
+    title: "T",
+    kindId: "k1",
+    startsAt: at(startsAt),
+    endsAt: at(endsAt),
+    allDay: false,
+    location: null,
+    notes: null,
+    recurrence,
+  };
+  return s;
+}
+
+/** A dated all-day series (CAL-120): its instants are never read. */
+function datedSeries(
+  startDate: string,
+  endDate: string,
+  recurrence: Recurrence,
+) {
+  const s: Series = {
+    id: "s1",
+    title: "T",
+    kindId: "k1",
+    startsAt: at(`${startDate}T05:00:00.000Z`),
+    endsAt: at(`${endDate}T05:00:00.000Z`),
+    allDay: true,
+    location: null,
+    notes: null,
+    recurrence,
+    startDate,
+    endDate,
+  };
+  return s;
+}
+
+/** The wire form of a timed occurrence of `timed(...)`. */
+function timedAt(
+  occurrenceDate: string,
+  startsAt: string,
+  endsAt: string,
+  title = "T",
+): Wire<Occurrence> {
+  return {
+    seriesId: "s1",
+    occurrenceDate,
+    title,
+    kindId: "k1",
+    startsAt,
+    endsAt,
+    allDay: false,
+    location: null,
+    notes: null,
+  };
+}
+
+/** The wire form of an occurrence placed by dates: UTC midnight of its first
+ *  date to UTC midnight of the day after its last (CAL-120). */
+function datedAt(startDate: string, endDate: string): Wire<Occurrence> {
+  const next = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000);
+  return {
+    seriesId: "s1",
+    occurrenceDate: startDate,
+    title: "T",
+    kindId: "k1",
+    startsAt: `${startDate}T00:00:00.000Z`,
+    endsAt: next.toISOString(),
+    allDay: true,
+    location: null,
+    notes: null,
+    startDate,
+    endDate,
+  };
+}
+
+const run = (s: Series, r: Range, os: Override[] = []) =>
+  serialise(expand(s, os, r));
+
+describe("CAL-127: the interval counts whole units from the series start (Block 2, AC-1)", () => {
+  it("a daily interval 2 series started 10 November, over a range opening on the off day 11 November, gives 12, 14 and 16 November: counted from the start, never from the range", () => {
+    const s = timed(
+      "2026-11-10T09:00:00.000Z",
+      "2026-11-10T09:15:00.000Z",
+      rule("daily", 2),
+    );
+    expect(
+      run(s, range("2026-11-11T00:00:00.000Z", "2026-11-17T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-11-12",
+        "2026-11-12T09:00:00.000Z",
+        "2026-11-12T09:15:00.000Z",
+      ),
+      timedAt(
+        "2026-11-14",
+        "2026-11-14T09:00:00.000Z",
+        "2026-11-14T09:15:00.000Z",
+      ),
+      timedAt(
+        "2026-11-16",
+        "2026-11-16T09:00:00.000Z",
+        "2026-11-16T09:15:00.000Z",
+      ),
+    ]);
+  });
+
+  it("a weekly interval 3 series started Monday 12 October, over a range opening 3 November, gives 23 November and 14 December: every 21 days from the start, not from the range", () => {
+    const s = timed(
+      "2026-10-12T08:00:00.000Z",
+      "2026-10-12T09:00:00.000Z",
+      rule("weekly", 3),
+    );
+    expect(
+      run(s, range("2026-11-03T00:00:00.000Z", "2027-01-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-11-23",
+        "2026-11-23T09:00:00.000Z",
+        "2026-11-23T10:00:00.000Z",
+      ),
+      timedAt(
+        "2026-12-14",
+        "2026-12-14T09:00:00.000Z",
+        "2026-12-14T10:00:00.000Z",
+      ),
+    ]);
+  });
+
+  it("a dated all-day daily series with interval 3 (dated 1 November 2026) gives 1, 4, 7 and 10 November and no day between", () => {
+    const s = datedSeries("2026-11-01", "2026-11-01", rule("daily", 3));
+    expect(
+      run(s, range("2026-11-01T00:00:00.000Z", "2026-11-11T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2026-11-01", "2026-11-01"),
+      datedAt("2026-11-04", "2026-11-04"),
+      datedAt("2026-11-07", "2026-11-07"),
+      datedAt("2026-11-10", "2026-11-10"),
+    ]);
+  });
+
+  it("interval 99 is accepted: a daily UTC series gives its start and the day 99 days later, and nothing between", () => {
+    const s = timed(
+      "2026-01-01T12:00:00.000Z",
+      "2026-01-01T13:00:00.000Z",
+      rule("daily", 99, { tz: "UTC" }),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2026-05-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-01-01",
+        "2026-01-01T12:00:00.000Z",
+        "2026-01-01T13:00:00.000Z",
+      ),
+      timedAt(
+        "2026-04-10",
+        "2026-04-10T12:00:00.000Z",
+        "2026-04-10T13:00:00.000Z",
+      ),
+    ]);
+  });
+});
+
+describe("CAL-127: an interval that is not a whole number from 1 to 99 throws a RangeError (Block 2, PO decision 2)", () => {
+  const bad: [string, number][] = [
+    ["0", 0],
+    ["-1", -1],
+    ["100", 100],
+    ["1.5", 1.5],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ['the string "2"', "2" as unknown as number],
+  ];
+
+  it.each(bad)(
+    "interval %s on a timed daily series throws RangeError",
+    (_label, interval) => {
+      const s = timed(
+        "2026-11-10T09:00:00.000Z",
+        "2026-11-10T09:15:00.000Z",
+        rule("daily", interval),
+      );
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2026-11-10T00:00:00.000Z", "2026-11-17T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  it.each(bad)(
+    "interval %s throws before generating anything: over a range wholly before the series too",
+    (_label, interval) => {
+      const s = timed(
+        "2026-11-10T09:00:00.000Z",
+        "2026-11-10T09:15:00.000Z",
+        rule("weekly", interval),
+      );
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2025-01-01T00:00:00.000Z", "2025-02-01T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  it.each(bad)(
+    "interval %s on a dated all-day monthly series throws RangeError",
+    (_label, interval) => {
+      const s = datedSeries(
+        "2026-01-15",
+        "2026-01-15",
+        rule(MONTHLY, interval),
+      );
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  it("interval 1 and interval 99 do not throw", () => {
+    for (const interval of [1, 99]) {
+      const s = timed(
+        "2026-11-10T09:00:00.000Z",
+        "2026-11-10T09:15:00.000Z",
+        rule("daily", interval),
+      );
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2026-11-10T00:00:00.000Z", "2026-11-17T00:00:00.000Z"),
+        ),
+      ).not.toThrow();
+    }
+  });
+});
+
+describe("CAL-127: a monthly series is the start's day of the month, and a month without that day has no occurrence (Block 3, AC-2, AC-3)", () => {
+  it("AC-3: a series on 31 January 2026 has occurrences in 2026 on exactly the seven 31sts - never a 28th, 29th or 30th, never carried into the next month", () => {
+    const s = timed(
+      "2026-01-31T09:00:00.000Z",
+      "2026-01-31T10:00:00.000Z",
+      rule(MONTHLY),
+    );
+    const got = expand(
+      s,
+      [],
+      range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+    );
+    expect(dates(got)).toStrictEqual([
+      "2026-01-31",
+      "2026-03-31",
+      "2026-05-31",
+      "2026-07-31",
+      "2026-08-31",
+      "2026-10-31",
+      "2026-12-31",
+    ]);
+    expect(starts(got)).toStrictEqual([
+      "2026-01-31T09:00:00.000Z",
+      "2026-03-31T08:00:00.000Z",
+      "2026-05-31T08:00:00.000Z",
+      "2026-07-31T08:00:00.000Z",
+      "2026-08-31T08:00:00.000Z",
+      "2026-10-31T09:00:00.000Z",
+      "2026-12-31T09:00:00.000Z",
+    ]);
+  });
+
+  it("the 31 January 2026 series with interval 2 over January 2026 to February 2027 is January, March, May, July 2026 and January 2027: September and November are skipped, not replaced, and the step is not re-anchored", () => {
+    const s = timed(
+      "2026-01-31T09:00:00.000Z",
+      "2026-01-31T10:00:00.000Z",
+      rule(MONTHLY, 2),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2027-03-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-01-31",
+        "2026-01-31T09:00:00.000Z",
+        "2026-01-31T10:00:00.000Z",
+      ),
+      timedAt(
+        "2026-03-31",
+        "2026-03-31T08:00:00.000Z",
+        "2026-03-31T09:00:00.000Z",
+      ),
+      timedAt(
+        "2026-05-31",
+        "2026-05-31T08:00:00.000Z",
+        "2026-05-31T09:00:00.000Z",
+      ),
+      timedAt(
+        "2026-07-31",
+        "2026-07-31T08:00:00.000Z",
+        "2026-07-31T09:00:00.000Z",
+      ),
+      timedAt(
+        "2027-01-31",
+        "2027-01-31T09:00:00.000Z",
+        "2027-01-31T10:00:00.000Z",
+      ),
+    ]);
+  });
+
+  it("a UTC series on the 30th (30 January 2026) has no February occurrence: 30 January, 30 March, 30 April", () => {
+    const s = timed(
+      "2026-01-30T12:00:00.000Z",
+      "2026-01-30T13:00:00.000Z",
+      rule(MONTHLY, undefined, { tz: "UTC" }),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2026-05-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-01-30",
+        "2026-01-30T12:00:00.000Z",
+        "2026-01-30T13:00:00.000Z",
+      ),
+      timedAt(
+        "2026-03-30",
+        "2026-03-30T12:00:00.000Z",
+        "2026-03-30T13:00:00.000Z",
+      ),
+      timedAt(
+        "2026-04-30",
+        "2026-04-30T12:00:00.000Z",
+        "2026-04-30T13:00:00.000Z",
+      ),
+    ]);
+  });
+
+  it("a UTC series on the 29th skips February in a common year (29 January 2027: January, March) and keeps it in a leap year (29 January 2028: January, 29 February, March)", () => {
+    const common = timed(
+      "2027-01-29T12:00:00.000Z",
+      "2027-01-29T13:00:00.000Z",
+      rule(MONTHLY, undefined, { tz: "UTC" }),
+    );
+    const leap = timed(
+      "2028-01-29T12:00:00.000Z",
+      "2028-01-29T13:00:00.000Z",
+      rule(MONTHLY, undefined, { tz: "UTC" }),
+    );
+    expect(
+      dates(
+        expand(
+          common,
+          [],
+          range("2027-01-01T00:00:00.000Z", "2027-04-01T00:00:00.000Z"),
+        ),
+      ),
+    ).toStrictEqual(["2027-01-29", "2027-03-29"]);
+    expect(
+      dates(
+        expand(
+          leap,
+          [],
+          range("2028-01-01T00:00:00.000Z", "2028-04-01T00:00:00.000Z"),
+        ),
+      ),
+    ).toStrictEqual(["2028-01-29", "2028-02-29", "2028-03-29"]);
+  });
+
+  it("the day is read in the series' own zone: stored 1 February 04:30Z, New York, it is a day-31 series (23:30 on 31 January) with occurrences 31 January and 31 March only, over January to April 2026", () => {
+    const s = timed(
+      "2026-02-01T04:30:00.000Z",
+      "2026-02-01T05:30:00.000Z",
+      rule(MONTHLY, undefined, { tz: NEW_YORK }),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2026-05-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-01-31",
+        "2026-02-01T04:30:00.000Z",
+        "2026-02-01T05:30:00.000Z",
+      ),
+      timedAt(
+        "2026-03-31",
+        "2026-04-01T03:30:00.000Z",
+        "2026-04-01T04:30:00.000Z",
+      ),
+    ]);
+  });
+
+  it("a yearly series on 29 February 2028 with interval 3 occurs in 2028, 2040 and 2052 and in no year between: the step is counted from the start", () => {
+    const s = timed(
+      "2028-02-29T12:00:00.000Z",
+      "2028-02-29T13:00:00.000Z",
+      rule("yearly", 3, { tz: "UTC" }),
+    );
+    expect(
+      dates(
+        expand(
+          s,
+          [],
+          range("2028-01-01T00:00:00.000Z", "2053-01-01T00:00:00.000Z"),
+        ),
+      ),
+    ).toStrictEqual(["2028-02-29", "2040-02-29", "2052-02-29"]);
+  });
+
+  it("a dated three-day monthly series (30 January to 1 February 2026) keeps its length - 30 March to 1 April, 30 April to 2 May - and February, which has no 30th, is skipped", () => {
+    const s = datedSeries("2026-01-30", "2026-02-01", rule(MONTHLY));
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2026-05-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2026-01-30", "2026-02-01"),
+      datedAt("2026-03-30", "2026-04-01"),
+      datedAt("2026-04-30", "2026-05-02"),
+    ]);
+  });
+
+  it("until is inclusive on occurrenceDate: the 31st series until 31 July gives January, March, May and July; until 30 July drops July", () => {
+    const r = range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z");
+    const on = timed(
+      "2026-01-31T09:00:00.000Z",
+      "2026-01-31T10:00:00.000Z",
+      rule(MONTHLY, undefined, { until: "2026-07-31" }),
+    );
+    const before = timed(
+      "2026-01-31T09:00:00.000Z",
+      "2026-01-31T10:00:00.000Z",
+      rule(MONTHLY, undefined, { until: "2026-07-30" }),
+    );
+    expect(dates(expand(on, [], r))).toStrictEqual([
+      "2026-01-31",
+      "2026-03-31",
+      "2026-05-31",
+      "2026-07-31",
+    ]);
+    expect(dates(expand(before, [], r))).toStrictEqual([
+      "2026-01-31",
+      "2026-03-31",
+      "2026-05-31",
+    ]);
+  });
+
+  it("the search ends at the range and at until, not at finding a date: a range holding only skipped months, and an until inside one, both give [] and return", () => {
+    const s = (until: string | null, interval?: number) =>
+      timed(
+        "2026-01-31T09:00:00.000Z",
+        "2026-01-31T10:00:00.000Z",
+        rule(MONTHLY, interval, { until }),
+      );
+    // February only: no 31st.
+    expect(
+      run(
+        s(null),
+        range("2026-02-01T00:00:00.000Z", "2026-03-01T00:00:00.000Z"),
+      ),
+    ).toStrictEqual([]);
+    // Interval 2: September and November are the candidates, both skipped.
+    expect(
+      run(
+        s(null, 2),
+        range("2026-09-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z"),
+      ),
+    ).toStrictEqual([]);
+    // until in February, range open far beyond it.
+    expect(
+      run(
+        s("2026-02-15"),
+        range("2026-02-01T00:00:00.000Z", "2030-01-01T00:00:00.000Z"),
+      ),
+    ).toStrictEqual([]);
+  });
+});
+
+describe("CAL-127: a monthly series keeps its wall time across a clock change (Block 4, AC-6)", () => {
+  it("the 15th-of-the-month London series is 09:00 local in every month of 2026: 09:00Z on GMT, 08:00Z on BST", () => {
+    const s = timed(
+      "2026-01-15T09:00:00.000Z",
+      "2026-01-15T10:00:00.000Z",
+      rule(MONTHLY, 1),
+    );
+    expect(
+      starts(
+        expand(
+          s,
+          [],
+          range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+        ),
+      ),
+    ).toStrictEqual([
+      "2026-01-15T09:00:00.000Z",
+      "2026-02-15T09:00:00.000Z",
+      "2026-03-15T09:00:00.000Z",
+      "2026-04-15T08:00:00.000Z",
+      "2026-05-15T08:00:00.000Z",
+      "2026-06-15T08:00:00.000Z",
+      "2026-07-15T08:00:00.000Z",
+      "2026-08-15T08:00:00.000Z",
+      "2026-09-15T08:00:00.000Z",
+      "2026-10-15T08:00:00.000Z",
+      "2026-11-15T09:00:00.000Z",
+      "2026-12-15T09:00:00.000Z",
+    ]);
+  });
+
+  it("the gap rule of CAL-079: a New York series on day 8 at 02:30-03:00 is 07:30Z-08:00Z on 8 March 2026 (02:30 does not exist), still 30 minutes long, and back to 06:30Z on 8 April", () => {
+    const s = timed(
+      "2026-01-08T07:30:00.000Z",
+      "2026-01-08T08:00:00.000Z",
+      rule(MONTHLY, undefined, { tz: NEW_YORK }),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2026-05-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-01-08",
+        "2026-01-08T07:30:00.000Z",
+        "2026-01-08T08:00:00.000Z",
+      ),
+      timedAt(
+        "2026-02-08",
+        "2026-02-08T07:30:00.000Z",
+        "2026-02-08T08:00:00.000Z",
+      ),
+      timedAt(
+        "2026-03-08",
+        "2026-03-08T07:30:00.000Z",
+        "2026-03-08T08:00:00.000Z",
+      ),
+      timedAt(
+        "2026-04-08",
+        "2026-04-08T06:30:00.000Z",
+        "2026-04-08T07:00:00.000Z",
+      ),
+    ]);
+  });
+});
+
+describe("CAL-127: a rule with no interval key behaves as interval 1 (Block 2, AC-4)", () => {
+  // These compare the expander with itself and pass on arrival for every
+  // frequency today's code reads (DV-2 earns them in GATES). The AC-4
+  // fixture case is the value-level pin.
+  it.each<[string, Series, Range]>([
+    [
+      "daily",
+      timed(
+        "2026-11-10T09:00:00.000Z",
+        "2026-11-10T09:15:00.000Z",
+        rule("daily"),
+      ),
+      range("2026-11-10T00:00:00.000Z", "2026-11-20T00:00:00.000Z"),
+    ],
+    [
+      "weekly",
+      timed(
+        "2026-10-12T08:00:00.000Z",
+        "2026-10-12T09:00:00.000Z",
+        rule("weekly"),
+      ),
+      range("2026-10-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+    ],
+    [
+      "monthly",
+      timed(
+        "2026-01-31T09:00:00.000Z",
+        "2026-01-31T10:00:00.000Z",
+        rule(MONTHLY),
+      ),
+      range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+    ],
+    [
+      "yearly",
+      timed(
+        "2028-02-29T12:00:00.000Z",
+        "2028-02-29T13:00:00.000Z",
+        rule("yearly", undefined, { tz: "UTC" }),
+      ),
+      range("2028-01-01T00:00:00.000Z", "2037-01-01T00:00:00.000Z"),
+    ],
+    [
+      "dated all-day weekly",
+      datedSeries("2026-10-30", "2026-11-01", rule("weekly")),
+      range("2026-10-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+    ],
+  ])(
+    "a %s rule with no interval key expands exactly as the same rule with interval 1, and to more than one occurrence",
+    (_label, absent, r) => {
+      const one: Series = {
+        ...absent,
+        recurrence: rule(absent.recurrence.freq, 1, absent.recurrence),
+      };
+      expect("interval" in absent.recurrence).toBe(false);
+      const got = run(absent, r);
+      expect(got.length).toBeGreaterThan(1);
+      expect(got).toStrictEqual(run(one, r));
+    },
+  );
+});
+
+describe("CAL-127: a range ten years on gives what expanding from the start gives (Block 5, AC-5)", () => {
+  /** expand from the series start to far.end, then drop every occurrence
+   *  whose end is not after far.start (Block 5, "Same occurrences"). */
+  const fromStart = (s: Series, far: Range) =>
+    run(s, { start: s.startsAt, end: far.end }).filter(
+      (o) => Date.parse(o.endsAt) > far.start.getTime(),
+    );
+
+  // [label, series, far range, how many occurrences far must hold]
+  const property: [string, Series, Range, number | "some"][] = [
+    [
+      "daily, no interval (New York)",
+      timed(
+        "2026-01-15T15:00:00.000Z",
+        "2026-01-15T16:00:00.000Z",
+        rule("daily", undefined, { tz: NEW_YORK }),
+      ),
+      range("2036-01-01T00:00:00.000Z", "2036-02-01T00:00:00.000Z"),
+      31,
+    ],
+    [
+      "daily, interval 2 (New York)",
+      timed(
+        "2026-01-15T15:00:00.000Z",
+        "2026-01-15T16:00:00.000Z",
+        rule("daily", 2, { tz: NEW_YORK }),
+      ),
+      range("2036-01-10T00:00:00.000Z", "2036-01-17T00:00:00.000Z"),
+      3,
+    ],
+    [
+      "weekly, interval 3 (London)",
+      timed(
+        "2026-10-12T08:00:00.000Z",
+        "2026-10-12T09:00:00.000Z",
+        rule("weekly", 3),
+      ),
+      range("2036-10-12T00:00:00.000Z", "2037-01-12T00:00:00.000Z"),
+      "some",
+    ],
+    [
+      "monthly on the 31st (London)",
+      timed(
+        "2026-01-31T09:00:00.000Z",
+        "2026-01-31T10:00:00.000Z",
+        rule(MONTHLY),
+      ),
+      range("2036-02-01T00:00:00.000Z", "2037-02-01T00:00:00.000Z"),
+      7,
+    ],
+    [
+      "monthly, interval 3, on the 15th (London)",
+      timed(
+        "2026-01-15T09:00:00.000Z",
+        "2026-01-15T10:00:00.000Z",
+        rule(MONTHLY, 3),
+      ),
+      range("2036-01-20T00:00:00.000Z", "2037-01-20T00:00:00.000Z"),
+      4,
+    ],
+    [
+      "yearly, interval 4 (London)",
+      timed(
+        "2026-06-15T17:00:00.000Z",
+        "2026-06-15T18:00:00.000Z",
+        rule("yearly", 4),
+      ),
+      range("2036-06-15T00:00:00.000Z", "2046-07-01T00:00:00.000Z"),
+      3,
+    ],
+    [
+      "yearly on 29 February (UTC)",
+      timed(
+        "2028-02-29T12:00:00.000Z",
+        "2028-02-29T13:00:00.000Z",
+        rule("yearly", undefined, { tz: "UTC" }),
+      ),
+      range("2038-03-01T00:00:00.000Z", "2050-01-01T00:00:00.000Z"),
+      3,
+    ],
+    [
+      "a dated all-day weekly series (30 October to 1 November 2026)",
+      datedSeries("2026-10-30", "2026-11-01", rule("weekly")),
+      range("2036-11-01T00:00:00.000Z", "2036-12-01T00:00:00.000Z"),
+      "some",
+    ],
+    [
+      "a daily series 50 hours long, whose earlier occurrences straddle far.start",
+      timed(
+        "2026-01-15T15:00:00.000Z",
+        "2026-01-17T17:00:00.000Z",
+        rule("daily", undefined, { tz: NEW_YORK }),
+      ),
+      range("2036-01-15T16:00:00.000Z", "2036-01-20T00:00:00.000Z"),
+      "some",
+    ],
+    [
+      "a daily series whose until (20 January 2036) is inside the far range",
+      timed(
+        "2026-01-15T15:00:00.000Z",
+        "2026-01-15T16:00:00.000Z",
+        rule("daily", undefined, { tz: NEW_YORK, until: "2036-01-20" }),
+      ),
+      range("2036-01-15T00:00:00.000Z", "2036-02-01T00:00:00.000Z"),
+      6,
+    ],
+    [
+      "a daily series whose until (1 January 2030) is before the far range",
+      timed(
+        "2026-01-15T15:00:00.000Z",
+        "2026-01-15T16:00:00.000Z",
+        rule("daily", undefined, { tz: NEW_YORK, until: "2030-01-01" }),
+      ),
+      range("2036-01-01T00:00:00.000Z", "2036-02-01T00:00:00.000Z"),
+      0,
+    ],
+    [
+      "a daily series nine days long, whose occurrences from 6 January 2036 straddle far.start (beyond any three-day margin)",
+      timed(
+        "2026-01-15T15:00:00.000Z",
+        "2026-01-24T15:00:00.000Z",
+        rule("daily", undefined, { tz: NEW_YORK }),
+      ),
+      range("2036-01-15T00:00:00.000Z", "2036-01-16T00:00:00.000Z"),
+      10,
+    ],
+  ];
+
+  it.each(property)(
+    "%s: expanding the far range equals expanding from the start and filtering",
+    (_label, s, far, count) => {
+      const got = run(s, far);
+      // The instrument first: the property is not vacuous.
+      if (count === "some") expect(got.length).toBeGreaterThan(0);
+      else expect(got).toHaveLength(count);
+      expect(got).toStrictEqual(fromStart(s, far));
+    },
+  );
+
+  it("the 50-hour series really straddles: the far range returns occurrences that start before far.start (13 and 14 January 2036)", () => {
+    const [, s, far] = property[8] as (typeof property)[number];
+    const got = run(s, far);
+    expect(got.slice(0, 2).map((o) => o.occurrenceDate)).toStrictEqual([
+      "2036-01-13",
+      "2036-01-14",
+    ]);
+    expect(Date.parse(got[1]?.startsAt ?? "")).toBeLessThan(
+      far.start.getTime(),
+    );
+  });
+
+  it("overrides ten years on are looked up by occurrenceDate and judged on generated times: the daily interval 2 New York series, 13 January 2036 cancelled and 15 January retitled, gives 11 January and the retitled 15th", () => {
+    const s = timed(
+      "2026-01-15T15:00:00.000Z",
+      "2026-01-15T16:00:00.000Z",
+      rule("daily", 2, { tz: NEW_YORK }),
+    );
+    expect(
+      run(s, range("2036-01-10T00:00:00.000Z", "2036-01-17T00:00:00.000Z"), [
+        override("2036-01-13", { cancelled: true }),
+        override("2036-01-15", { title: "Moved" }),
+      ]),
+    ).toStrictEqual([
+      timedAt(
+        "2036-01-11",
+        "2036-01-11T15:00:00.000Z",
+        "2036-01-11T16:00:00.000Z",
+      ),
+      timedAt(
+        "2036-01-15",
+        "2036-01-15T15:00:00.000Z",
+        "2036-01-15T16:00:00.000Z",
+        "Moved",
+      ),
+    ]);
+  });
+
+  // PO decision 1. Settled: the series, the range, one untimed warm-up, the
+  // median of nine, 20 ms. Walking from the start measured 72 ms here at
+  // 42e2b46 (Block 5); not to be tuned.
+  it("a month of a daily New York series ten years after its start returns in a median of under 20 ms over nine calls, after one warm-up", () => {
+    const s = timed(
+      "2026-01-15T15:00:00.000Z",
+      "2026-01-15T16:00:00.000Z",
+      rule("daily", undefined, { tz: NEW_YORK }),
+    );
+    const r = range("2036-01-01T00:00:00.000Z", "2036-02-01T00:00:00.000Z");
+    // Warm-up, and the instrument: the timed call does the whole month.
+    expect(expand(s, [], r)).toHaveLength(31);
+    const ms: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      const t0 = performance.now();
+      expand(s, [], r);
+      ms.push(performance.now() - t0);
+    }
+    ms.sort((a, b) => a - b);
+    const median = ms[4] ?? Number.POSITIVE_INFINITY;
+    expect(
+      median,
+      `median ${median.toFixed(2)} ms of [${ms.map((x) => x.toFixed(2)).join(", ")}]`,
+    ).toBeLessThan(20);
+  });
+
+  it("a dated all-day daily series with interval 3 (from 1 November 2026), over 1 to 10 December 2026, gives 1, 4 and 7 December: the far jump steps by the interval, not by single days", () => {
+    const s = datedSeries("2026-11-01", "2026-11-01", rule("daily", 3));
+    expect(
+      run(s, range("2026-12-01T00:00:00.000Z", "2026-12-10T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2026-12-01", "2026-12-01"),
+      datedAt("2026-12-04", "2026-12-04"),
+      datedAt("2026-12-07", "2026-12-07"),
+    ]);
+  });
+});
+
+describe("CAL-127: the fixture carries the story's own cases (Block 6, AC-7)", () => {
+  it("carries a case whose name starts with each of CAL-127 AC-1 to CAL-127 AC-6", () => {
+    const missing = ["AC-1", "AC-2", "AC-3", "AC-4", "AC-5", "AC-6"]
+      .map((ac) => `CAL-127 ${ac}`)
+      .filter((prefix) => !cases.some((c) => c.name.startsWith(prefix)));
+    expect(missing).toStrictEqual([]);
   });
 });

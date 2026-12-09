@@ -1726,6 +1726,743 @@
           "endDate": "2026-11-08"
         }
       ]
+    },
+    {
+      "name": "CAL-127 AC-1: a daily London series with interval 2, started 10 November 2026 09:00-09:15, falls on 10, 12, 14 and 16 November and on no other day",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-11-10T09:00:00.000Z",
+        "endsAt": "2026-11-10T09:15:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "daily",
+          "interval": 2,
+          "until": null,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-11-10T00:00:00.000Z",
+        "end": "2026-11-17T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-10",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-10T09:00:00.000Z",
+          "endsAt": "2026-11-10T09:15:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-12T09:00:00.000Z",
+          "endsAt": "2026-11-12T09:15:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-14",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-14T09:00:00.000Z",
+          "endsAt": "2026-11-14T09:15:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-16",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-16T09:00:00.000Z",
+          "endsAt": "2026-11-16T09:15:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-127 AC-1: a weekly London series with interval 3, started Monday 12 October 2026 09:00-10:00, falls on 12 October, 2 November, 23 November and 14 December (every 21 days) and on no other day",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "interval": 3,
+          "until": null,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-01T00:00:00.000Z",
+        "end": "2027-01-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T08:00:00.000Z",
+          "endsAt": "2026-10-12T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-02",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-02T09:00:00.000Z",
+          "endsAt": "2026-11-02T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-23",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-23T09:00:00.000Z",
+          "endsAt": "2026-11-23T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-14",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-14T09:00:00.000Z",
+          "endsAt": "2026-12-14T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-127 AC-1: a yearly London series with interval 4, started 15 June 2026 18:00-19:00, falls in 2026, 2030, 2034 and 2038 and in no other year to the end of 2038",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-06-15T17:00:00.000Z",
+        "endsAt": "2026-06-15T18:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "yearly",
+          "interval": 4,
+          "until": null,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-01-01T00:00:00.000Z",
+        "end": "2039-01-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-06-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-06-15T17:00:00.000Z",
+          "endsAt": "2026-06-15T18:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2030-06-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2030-06-15T17:00:00.000Z",
+          "endsAt": "2030-06-15T18:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2034-06-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2034-06-15T17:00:00.000Z",
+          "endsAt": "2034-06-15T18:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2038-06-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2038-06-15T17:00:00.000Z",
+          "endsAt": "2038-06-15T18:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-127 AC-2 and AC-6: a monthly London series with interval 1, started 15 January 2026 09:00-10:00, is 09:00 local on the 15th of every month of 2026 (09:00Z on GMT, 08:00Z on BST)",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-01-15T09:00:00.000Z",
+        "endsAt": "2026-01-15T10:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "monthly",
+          "interval": 1,
+          "until": null,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-01-01T00:00:00.000Z",
+        "end": "2027-01-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-01-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-01-15T09:00:00.000Z",
+          "endsAt": "2026-01-15T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-02-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-02-15T09:00:00.000Z",
+          "endsAt": "2026-02-15T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-03-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-03-15T09:00:00.000Z",
+          "endsAt": "2026-03-15T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-04-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-04-15T08:00:00.000Z",
+          "endsAt": "2026-04-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-05-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-05-15T08:00:00.000Z",
+          "endsAt": "2026-05-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-06-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-06-15T08:00:00.000Z",
+          "endsAt": "2026-06-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-07-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-07-15T08:00:00.000Z",
+          "endsAt": "2026-07-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-08-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-08-15T08:00:00.000Z",
+          "endsAt": "2026-08-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-09-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-09-15T08:00:00.000Z",
+          "endsAt": "2026-09-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-15T08:00:00.000Z",
+          "endsAt": "2026-10-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-15T09:00:00.000Z",
+          "endsAt": "2026-11-15T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-15T09:00:00.000Z",
+          "endsAt": "2026-12-15T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-127 AC-2: the same monthly London series with interval 3 falls on 15 January, 15 April, 15 July and 15 October 2026 and in no other month",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-01-15T09:00:00.000Z",
+        "endsAt": "2026-01-15T10:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "monthly",
+          "interval": 3,
+          "until": null,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-01-01T00:00:00.000Z",
+        "end": "2027-01-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-01-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-01-15T09:00:00.000Z",
+          "endsAt": "2026-01-15T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-04-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-04-15T08:00:00.000Z",
+          "endsAt": "2026-04-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-07-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-07-15T08:00:00.000Z",
+          "endsAt": "2026-07-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-15T08:00:00.000Z",
+          "endsAt": "2026-10-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-127 AC-3: a monthly London series started 31 January 2026 09:00-10:00, with no interval key, gives seven occurrences in 2026, on the 31st of the months that have one, and none on a 30th or a 28th",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-01-31T09:00:00.000Z",
+        "endsAt": "2026-01-31T10:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "monthly",
+          "until": null,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-01-01T00:00:00.000Z",
+        "end": "2027-01-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-01-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-01-31T09:00:00.000Z",
+          "endsAt": "2026-01-31T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-03-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-03-31T08:00:00.000Z",
+          "endsAt": "2026-03-31T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-05-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-05-31T08:00:00.000Z",
+          "endsAt": "2026-05-31T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-07-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-07-31T08:00:00.000Z",
+          "endsAt": "2026-07-31T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-08-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-08-31T08:00:00.000Z",
+          "endsAt": "2026-08-31T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-31T09:00:00.000Z",
+          "endsAt": "2026-10-31T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-31T09:00:00.000Z",
+          "endsAt": "2026-12-31T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-127 AC-4: a monthly London series on the 15th with no interval key is interval 1: 15 January, February, March and April 2026, the same instants as its interval 1 twin",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-01-15T09:00:00.000Z",
+        "endsAt": "2026-01-15T10:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "monthly",
+          "until": null,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-01-01T00:00:00.000Z",
+        "end": "2026-05-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-01-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-01-15T09:00:00.000Z",
+          "endsAt": "2026-01-15T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-02-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-02-15T09:00:00.000Z",
+          "endsAt": "2026-02-15T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-03-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-03-15T09:00:00.000Z",
+          "endsAt": "2026-03-15T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-04-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-04-15T08:00:00.000Z",
+          "endsAt": "2026-04-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-127 AC-5: a daily New York series with interval 2, started 15 January 2026 10:00-11:00, gives 11, 13 and 15 January 2036 at 15:00Z over a range ten years on",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-01-15T15:00:00.000Z",
+        "endsAt": "2026-01-15T16:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "daily",
+          "interval": 2,
+          "until": null,
+          "tz": "America/New_York"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2036-01-10T00:00:00.000Z",
+        "end": "2036-01-17T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2036-01-11",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2036-01-11T15:00:00.000Z",
+          "endsAt": "2036-01-11T16:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2036-01-13",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2036-01-13T15:00:00.000Z",
+          "endsAt": "2036-01-13T16:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2036-01-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2036-01-15T15:00:00.000Z",
+          "endsAt": "2036-01-15T16:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-127 AC-6: a monthly New York series on day 8 at 02:30-03:00 keeps 02:30 local, and on 8 March 2026 (02:30 does not exist) is read at the pre-transition offset, 07:30Z to 08:00Z, then 06:30Z again in April",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-01-08T07:30:00.000Z",
+        "endsAt": "2026-01-08T08:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "monthly",
+          "until": null,
+          "tz": "America/New_York"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-01-01T00:00:00.000Z",
+        "end": "2026-05-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-01-08",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-01-08T07:30:00.000Z",
+          "endsAt": "2026-01-08T08:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-02-08",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-02-08T07:30:00.000Z",
+          "endsAt": "2026-02-08T08:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-03-08",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-03-08T07:30:00.000Z",
+          "endsAt": "2026-03-08T08:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-04-08",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-04-08T06:30:00.000Z",
+          "endsAt": "2026-04-08T07:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
     }
   ]
 }

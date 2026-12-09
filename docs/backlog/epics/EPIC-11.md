@@ -2,7 +2,7 @@
 id: EPIC-11
 title: Repeat any way Google can
 status: todo
-stories: [CAL-127, CAL-128, CAL-129, CAL-130, CAL-131, CAL-132, CAL-133, CAL-134]
+stories: [CAL-127, CAL-128, CAL-129, CAL-130, CAL-131, CAL-132, CAL-133, CAL-134, CAL-169, CAL-170]
 ---
 
 ## Goal
@@ -27,6 +27,8 @@ The owner can make "every 2 weeks on Monday and Thursday, 10 times" and "the las
 - CAL-132 - Repeat offers sentence presets, and a series can end never, on a date or after N times
 - CAL-133 - "Custom…" opens a dialog that builds any supported rule
 - CAL-134 - A repeating event's name on the calendar says how it repeats
+- CAL-169 - Moving a monthly series changes its day of the month (after CAL-127 and CAL-130; owner, 2026-12-09)
+- CAL-170 - A series moved on the calendar keeps its weekday rule true to its new start (after CAL-128, CAL-130 and CAL-169; owner, 2026-12-09)
 
 ## Deliberately not in this epic
 
