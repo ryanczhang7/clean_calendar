@@ -81,3 +81,13 @@ for (const c of fixture.cases) {
     assertEquals(serialise(got), c.expected);
   });
 }
+
+// CAL-127 Contract, Block 6 (AC-7): the story's own cases, anchored on the
+// start of the name. Every case above, these included, runs under both
+// runners from the one file.
+Deno.test("recurrence fixture carries a case whose name starts with each of CAL-127 AC-1 to CAL-127 AC-6", () => {
+  const missing = ["AC-1", "AC-2", "AC-3", "AC-4", "AC-5", "AC-6"]
+    .map((ac) => `CAL-127 ${ac}`)
+    .filter((prefix) => !fixture.cases.some((c) => c.name.startsWith(prefix)));
+  assertEquals(missing, []);
+});
