@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
+import type { Event } from "../data/rows";
 import type { EventFormValue } from "./eventForm";
-import { lastsText, rowHelpers, yourTime, zoneShortLabel } from "./zoneText";
+import {
+  foreignZoneTime,
+  lastsText,
+  rowHelpers,
+  yourTime,
+  zoneShortLabel,
+} from "./zoneText";
 
 // CAL-165 Contract, Block 1 (AC-2, AC-3, AC-4). SETTLED: every string and
 // every worked example below is read out of Block 1 (time-zones.md "Zone
@@ -200,5 +207,89 @@ describe("rowHelpers (AC-4): the Starts and Ends helpers of a form value", () =>
       ["2026-12-10", "18:40", NY],
     );
     expect(rowHelpers(deviceStart, runtime).start).toBeNull();
+  });
+});
+
+// CAL-124 Contract, Block 1 (AC-1, AC-3). SETTLED: every row below is read
+// out of Block 1's worked-examples table, never derived (checked outside the
+// framework on Node 24.19.0, ICU 78.3, against shared/zone.ts). The device
+// zone is an argument, so no case here sets process.env.TZ. The Vancouver
+// and January-Reykjavik rows are AC-3's negative controls and DV-1's target:
+// an id comparison gives "03:05 Vancouver time" and "12:00 Reykjavik time"
+// for them; a comparison made at one fixed instant gets one of the two
+// Reykjavik rows wrong.
+describe("foreignZoneTime (CAL-124 AC-1, AC-3): the start time in the event's zone, when its offset is not the device's", () => {
+  const LONDON = "Europe/London";
+  const REYKJAVIK = "Atlantic/Reykjavik";
+  const VANCOUVER = "America/Vancouver";
+  const DINNER_AT = "2026-10-13T10:05:00Z";
+
+  const at = (
+    iso: string,
+    startTz: string | null | undefined,
+    allDay = false,
+  ): Pick<Event, "allDay" | "startsAt" | "startTz"> =>
+    startTz === undefined
+      ? { allDay, startsAt: new Date(iso) }
+      : { allDay, startsAt: new Date(iso), startTz };
+
+  it('says "19:05 Tokyo time" for an event at 03:05 on a Los Angeles device that starts at 19:05 in Tokyo', () => {
+    expect(foreignZoneTime(at(DINNER_AT, TOKYO), LA)).toBe("19:05 Tokyo time");
+  });
+
+  it('writes a half-hour zone\'s time with a zero-padded hour: "09:00 Kolkata time" on a Chicago device', () => {
+    expect(
+      foreignZoneTime(at("2026-12-10T03:30:00Z", "Asia/Kolkata"), CHICAGO),
+    ).toBe("09:00 Kolkata time");
+  });
+
+  it('names a three-segment zone by its last segment with "_" as a space, and writes midnight as "00": "00:30 Buenos Aires time"', () => {
+    expect(
+      foreignZoneTime(
+        at("2026-12-10T03:30:00Z", "America/Argentina/Buenos_Aires"),
+        CHICAGO,
+      ),
+    ).toBe("00:30 Buenos Aires time");
+  });
+
+  it("says nothing for Vancouver on a Los Angeles device: the ids differ, the offsets (both GMT-7) do not (AC-3)", () => {
+    expect(foreignZoneTime(at(DINNER_AT, VANCOUVER), LA)).toBeNull();
+  });
+
+  it("says nothing when the event's zone is the device's own", () => {
+    expect(foreignZoneTime(at(DINNER_AT, LA), LA)).toBeNull();
+  });
+
+  it('compares offsets at the event\'s start: Reykjavik on a London device says nothing in January (both GMT+0) and "12:00 Reykjavik time" in July (London GMT+1) (AC-3)', () => {
+    expect(
+      foreignZoneTime(at("2026-01-15T12:00:00Z", REYKJAVIK), LONDON),
+    ).toBeNull();
+    expect(foreignZoneTime(at("2026-07-15T12:00:00Z", REYKJAVIK), LONDON)).toBe(
+      "12:00 Reykjavik time",
+    );
+  });
+
+  it("says nothing for an all-day event, whatever its zone", () => {
+    expect(foreignZoneTime(at(DINNER_AT, TOKYO, true), LA)).toBeNull();
+  });
+
+  it("says nothing for an event with no zone: null, and the key absent", () => {
+    expect(foreignZoneTime(at(DINNER_AT, null), LA)).toBeNull();
+    expect(foreignZoneTime(at(DINNER_AT, undefined), LA)).toBeNull();
+  });
+
+  it("says nothing, and does not throw, for a zone id the runtime does not know", () => {
+    expect(() =>
+      foreignZoneTime(at(DINNER_AT, "Mars/Olympus"), LA),
+    ).not.toThrow();
+    expect(foreignZoneTime(at(DINNER_AT, "Mars/Olympus"), LA)).toBeNull();
+  });
+
+  it("says nothing when the device zone is unknown", () => {
+    expect(foreignZoneTime(at(DINNER_AT, TOKYO), null)).toBeNull();
+  });
+
+  it("says nothing for an invalid start instant", () => {
+    expect(foreignZoneTime(at("not a date", TOKYO), LA)).toBeNull();
   });
 });
