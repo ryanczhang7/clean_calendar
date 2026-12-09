@@ -6,7 +6,10 @@
 import {
   type GeminiReply,
   geminiReplySchema,
+  ZONE_FIELDS,
+  type Zones,
 } from "../../../shared/captureSchema.ts";
+import { isZone } from "../../../shared/zone.ts";
 import { preflight } from "../_shared/cors.ts";
 import { bearer, jsonResponse, requireOwner } from "../_shared/owner.ts";
 import { callGemini, DEFAULT_GEMINI_API_BASE, GEMINI_MODEL } from "./gemini.ts";
@@ -170,6 +173,39 @@ function mapKind(
   return { ...reply, proposal: { ...reply.proposal, kindName: null }, missing };
 }
 
+/**
+ * CAL-126 PO decision 2: a region id the runtime knows. `isZone` alone also
+ * keeps ICU's legacy short names (`PST`, `EST`), which are not IANA ids.
+ */
+function isRegionZone(said: unknown): said is string {
+  return isZone(said) && (said.includes("/") || said === "UTC");
+}
+
+/**
+ * CAL-126 Block 3: each side judged on its own. A kept zone is spelled as the
+ * model wrote it, with the model's confidence when it gave one; anything else
+ * is null, listed in `missing`, and has no confidence key.
+ */
+function replyZones(reply: GeminiReply): Zones {
+  const zones: Zones = {
+    startTz: null,
+    endTz: null,
+    confidence: {},
+    missing: [],
+  };
+  for (const side of ZONE_FIELDS) {
+    const said = reply.zones?.[side] ?? null;
+    if (isRegionZone(said)) {
+      zones[side] = said;
+      const rated = reply.zones?.confidence?.[side];
+      if (rated !== undefined) zones.confidence[side] = rated;
+    } else {
+      zones.missing.push(side);
+    }
+  }
+  return zones;
+}
+
 function unreadableReason(replyText: string): string | GeminiReply {
   let parsed: unknown;
   try {
@@ -314,6 +350,11 @@ export async function handleCapture(
   if (failure !== null) return failure;
   if (typeof jobId !== "string" || reply === null) return upstream();
 
-  // 9. The proposal.
-  return jsonResponse({ ...reply, jobId }, 200);
+  // 9. The proposal, with the zones built here rather than the model's
+  // `zones` (which `mapKind`'s spread carries) passed through.
+  const { proposal, confidence, missing } = reply;
+  return jsonResponse(
+    { proposal, confidence, missing, zones: replyZones(reply), jobId },
+    200,
+  );
 }

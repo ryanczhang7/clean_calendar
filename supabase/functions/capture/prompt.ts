@@ -15,10 +15,12 @@ function rules(kindNames: readonly string[]): string[] {
     "Rules:",
     "- Today's date is not known to you. Do not guess a year, month or day the message does not state or imply.",
     "- Return null for any field the message does not state. Never invent a value.",
-    "- startsAt and endsAt are ISO-8601 date-times as written or implied by the message, without inventing a time zone; for an all-day event use the date only and set allDay to true.",
+    "- startsAt and endsAt are ISO-8601 date-times as written or implied by the message, without inventing a time zone: give the clock time the message writes, with no UTC offset and never converted to another zone; for an all-day event use the date only and set allDay to true.",
+    "- zones.startTz and zones.endTz are the IANA time zone ids of startsAt and endsAt, like America/Los_Angeles. Give one only when the message states a time zone (PST is America/Los_Angeles) or names a place that fixes it (an airport, a city, an address); otherwise null.",
     `- ${kinds}`,
     "- confidence rates each field you filled from 0 to 1, keyed by title, startsAt, endsAt, location and kind.",
     "- missing lists every one of title, startsAt, endsAt, location and kind that you could not find.",
+    "- zones.confidence rates startTz and endTz from 0 to 1, for each one you gave.",
   ];
 }
 
