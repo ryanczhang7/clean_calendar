@@ -263,6 +263,48 @@ describe("TimeZoneField: the disclosure (CAL-123 AC-1, Block 4)", {
   });
 });
 
+// R-1 (story ## Regressions): the instant the End time zone field's label is
+// read at. Labels are read out (Block 5, CAL-165's rows; R-1's "New York ·
+// GMT-4" for 9 March 2026), never derived here.
+describe("TimeZoneField: the End time zone field is labelled at the end instant (CAL-123 AC-1, Block 4; R-1)", {
+  timeout: TIMEOUT_MS,
+}, () => {
+  it("zones that differ and a cleared end date: the End time zone field still renders, labelled with the end zone at the current time (GMT-4 in July), and nothing throws", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-07-15T17:00:00.000Z"));
+    onDevice(CHICAGO);
+    setup(
+      value({
+        startTime: "10:05",
+        endDate: "",
+        endTime: "18:40",
+        startTz: LA,
+        endTz: NEW_YORK,
+      }),
+    );
+    expect(sameBox()).not.toBeChecked();
+    expect(endField()).toHaveValue("New York · GMT-4");
+    expect(startField()).toHaveValue("Los Angeles · GMT-8");
+  });
+
+  it("an event from 7 to 9 March 2026 (clocks change on 8 March) reads the end zone at the end instant, New York · GMT-4, and the start zone at the start instant, Los Angeles · GMT-8", () => {
+    onDevice(CHICAGO);
+    setup(
+      value({
+        startDate: "2026-03-07",
+        startTime: "10:05",
+        endDate: "2026-03-09",
+        endTime: "18:40",
+        startTz: LA,
+        endTz: NEW_YORK,
+      }),
+    );
+    expect(sameBox()).not.toBeChecked();
+    expect(endField()).toHaveValue("New York · GMT-4");
+    expect(startField()).toHaveValue("Los Angeles · GMT-8");
+  });
+});
+
 describe("TimeZoneField: changing the zones (CAL-123 AC-2, AC-3, Block 4)", {
   timeout: TIMEOUT_MS,
 }, () => {
