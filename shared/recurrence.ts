@@ -6,6 +6,10 @@ export type Recurrence = {
   freq: Freq;
   /** Whole units between occurrences, 1 to 99. Absent is 1 (CAL-127). */
   interval?: number;
+  /** Weekly only. Weekdays 0 (Sunday) to 6 (Saturday). */
+  byWeekday?: readonly number[];
+  /** Monthly only. Absent is "date". */
+  monthly?: "date" | "nth" | "last";
   until: string | null;
   tz: string;
 };
@@ -124,10 +128,19 @@ function dateOf(wall: Wall): string {
   return new Date(wall).toISOString().slice(0, 10);
 }
 
-// Shift a wall time by k calendar units, keeping h:m:s.ms. A monthly or
-// yearly shift onto a date that does not exist (31 Apr, 29 Feb) gives null:
-// that unit has no occurrence (CAL-127 Block 3).
-function shift(wall: Wall, freq: Freq, k: number): Wall | null {
+type Monthly = "date" | "nth" | "last";
+
+// Shift a wall time by k months or years, keeping h:m:s.ms. A shift onto a
+// date that does not exist (31 Apr, 29 Feb) gives null: that unit has no
+// occurrence (CAL-127 Block 3). Daily and weekly step by their cycle instead.
+function shift(
+  wall: Wall,
+  freq: Freq,
+  k: number,
+  monthly: Monthly,
+): Wall | null {
+  if (freq === "monthly" && monthly !== "date")
+    return weekdayOfMonth(wall, k, monthly);
   const d = new Date(wall);
   const y = d.getUTCFullYear();
   const m = d.getUTCMonth();
@@ -138,20 +151,82 @@ function shift(wall: Wall, freq: Freq, k: number): Wall | null {
     if (new Date(shifted).getUTCDate() !== day) return null; // no such day: skip, never clamp
     return shifted + time;
   }
-  if (freq === "yearly") {
-    const shifted = Date.UTC(y + k, m, day);
-    if (new Date(shifted).getUTCDate() !== day) return null;
-    return shifted + time;
-  }
-  return Date.UTC(y, m, day + k * (stepDays(freq) ?? 1)) + time;
+  const shifted = Date.UTC(y + k, m, day); // yearly
+  if (new Date(shifted).getUTCDate() !== day) return null;
+  return shifted + time;
 }
 
-// Days per unit for the fixed-length frequencies, which a far range may skip
-// ahead in; null for monthly and yearly, which walk (Block 5).
-function stepDays(freq: Freq): number | null {
-  if (freq === "daily") return 1;
-  if (freq === "weekly") return 7;
-  return null;
+// CAL-128 Block 3: the start's weekday k months on - its ordinal ("nth",
+// ceil(day / 7), 29-31 the fifth) or the last such weekday ("last"). A month
+// with no fifth gives null: skipped, never moved to the fourth or the next
+// month. The start is occurrence 0 even where a "last" rule's start is not
+// the last such weekday of its month (PO decision 3).
+function weekdayOfMonth(
+  wall: Wall,
+  k: number,
+  monthly: "nth" | "last",
+): Wall | null {
+  if (k === 0) return wall;
+  const d = new Date(wall);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  const day = d.getUTCDate();
+  const time = wall - Date.UTC(y, m, day);
+  const firstOfMonth = new Date(Date.UTC(y, m + k, 1)).getUTCDay();
+  const first = 1 + ((d.getUTCDay() - firstOfMonth + 7) % 7);
+  const length = new Date(Date.UTC(y, m + k + 1, 0)).getUTCDate();
+  const date =
+    monthly === "last"
+      ? first + 7 * Math.floor((length - first) / 7)
+      : first + 7 * (Math.ceil(day / 7) - 1);
+  if (date > length) return null;
+  return Date.UTC(y, m + k, date) + time;
+}
+
+// Day 0 of a week is Monday: a rule's week runs Monday to Sunday
+// (design/layout.md), a constant of the expander (CAL-128 PO decision 6).
+function weekPosition(weekday: number): number {
+  return (weekday + 6) % 7;
+}
+
+// The days a daily or weekly rule occurs on, as whole wall days from the
+// start: every `period` days, on each of `days` (ascending, 0 first) within
+// it. Occurrence k is on day floor(k / n) * period + days[k % n]. A weekly
+// rule occurs on its start's weekday and on each of `byWeekday`, in the
+// weeks 0, interval, 2 * interval, ... counted from the start's week; days of
+// that first week before the start are not occurrences (CAL-128 Block 2).
+// Null for monthly and yearly, which walk (CAL-127 Block 5).
+type Cycle = { period: number; days: readonly number[] };
+
+function cycleOf(
+  freq: Freq,
+  interval: number,
+  byWeekday: readonly number[],
+  startWeekday: number,
+): Cycle | null {
+  if (freq === "daily") return { period: interval, days: [0] };
+  if (freq !== "weekly") return null;
+  const period = 7 * interval;
+  const start = weekPosition(startWeekday);
+  const days = new Set([0]);
+  for (const w of byWeekday) {
+    days.add((weekPosition(w) - start + period) % period);
+  }
+  return { period, days: [...days].sort((a, b) => a - b) };
+}
+
+function dayOf(cycle: Cycle, k: number): number {
+  const n = cycle.days.length;
+  return Math.floor(k / n) * cycle.period + (cycle.days[k % n] as number);
+}
+
+// The last k whose day is at or before `day` (-1 if none): where a far range
+// starts, computed rather than walked to (CAL-127 Block 5, CAL-128 Block 5).
+function lastIndexBy(cycle: Cycle, day: number): number {
+  const j = Math.floor(day / cycle.period);
+  const r = day - j * cycle.period;
+  const within = cycle.days.filter((d) => d <= r).length;
+  return j * cycle.days.length + within - 1;
 }
 
 // CAL-127 Block 2: absent is 1; anything but a whole number 1 to 99 throws.
@@ -163,6 +238,39 @@ function intervalOf(recurrence: Recurrence): number {
     );
   }
   return interval;
+}
+
+// CAL-128 Block 4: a key is read only on its own frequency. On a weekly rule
+// `byWeekday`, when present, is an array of whole numbers 0 to 6 ([] is
+// valid); anything else throws (PO decisions 2 and 4).
+function byWeekdayOf(recurrence: Recurrence): readonly number[] {
+  if (recurrence.freq !== "weekly" || recurrence.byWeekday === undefined) {
+    return [];
+  }
+  const days: unknown = recurrence.byWeekday;
+  if (
+    !Array.isArray(days) ||
+    !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+  ) {
+    throw new RangeError(
+      `byWeekday must be whole numbers from 0 to 6, got ${JSON.stringify(days)}`,
+    );
+  }
+  return days as readonly number[];
+}
+
+// On a monthly rule `monthly`, when present, is "date", "nth" or "last".
+function monthlyOf(recurrence: Recurrence): Monthly {
+  if (recurrence.freq !== "monthly" || recurrence.monthly === undefined) {
+    return "date";
+  }
+  const monthly: unknown = recurrence.monthly;
+  if (monthly !== "date" && monthly !== "nth" && monthly !== "last") {
+    throw new RangeError(
+      `monthly must be "date", "nth" or "last", got ${JSON.stringify(monthly)}`,
+    );
+  }
+  return monthly;
 }
 
 // `YYYY-MM-DD` to its UTC midnight, calendar arithmetic only.
@@ -237,28 +345,34 @@ function expandDated(
   byDate: ReadonlyMap<string, Override>,
   range: Range,
   interval: number,
+  byWeekday: readonly number[],
+  monthly: Monthly,
 ): Occurrence[] {
   const { freq, until } = series.recurrence;
   const first = dateMs(startDate);
   const span = (dateMs(endDate) - first) / DAY_MS; // n - 1 days
   const rangeStart = range.start.getTime();
   const rangeEnd = range.end.getTime();
+  // The weekday and the ordinal come from `startDate`: no zone is read.
+  const cycle = cycleOf(freq, interval, byWeekday, new Date(first).getUTCDay());
   // Block 5: dates step by whole UTC days, so the first occurrence that ends
   // after the range start is computed, not walked to.
-  const days = stepDays(freq);
   const from =
-    days === null
+    cycle === null
       ? 0
       : Math.max(
           0,
-          Math.floor(
-            (rangeStart - first - (span + 1) * DAY_MS) /
-              (days * interval * DAY_MS),
+          lastIndexBy(
+            cycle,
+            Math.floor((rangeStart - first - (span + 1) * DAY_MS) / DAY_MS),
           ) + 1,
         );
   const out: Occurrence[] = [];
   for (let k = from; ; k++) {
-    const start = shift(first, freq, k * interval);
+    const start =
+      cycle === null
+        ? shift(first, freq, k * interval, monthly)
+        : first + dayOf(cycle, k) * DAY_MS;
     if (start === null) continue;
     const occurrenceDate = dateOf(start);
     if (until !== null && occurrenceDate > until) break;
@@ -300,6 +414,8 @@ export function expand(
   range: Range,
 ): Occurrence[] {
   const interval = intervalOf(series.recurrence);
+  const byWeekday = byWeekdayOf(series.recurrence);
+  const monthly = monthlyOf(series.recurrence);
   const byDate = new Map<string, Override>();
   for (const o of overrides) byDate.set(o.occurrenceDate, o);
   if (isDated(series)) {
@@ -310,6 +426,8 @@ export function expand(
       byDate,
       range,
       interval,
+      byWeekday,
+      monthly,
     );
   }
 
@@ -333,13 +451,24 @@ export function expand(
     firstInstant(series.startsAt.getTime()) &&
     firstInstant(series.endsAt.getTime());
   const days = (dayStart(endWall) - dayStart(startWall)) / DAY_MS;
+  // The start's weekday on the series' own clock, never the UTC instant's.
+  const cycle = cycleOf(
+    freq,
+    interval,
+    byWeekday,
+    new Date(startWall).getUTCDay(),
+  );
 
-  // Occurrence k: the start moved k * interval units on the wall clock of
-  // `tz`, always counted from the start. Null when that unit has no such day.
+  // Occurrence k: the start moved whole days (daily, weekly) or k * interval
+  // months or years on the wall clock of `tz`, always counted from the
+  // start. Null when that unit has no such day.
   const at = (
     k: number,
   ): { occurrenceDate: string; start: number; end: number } | null => {
-    const sWall = shift(startWall, freq, k * interval);
+    const sWall =
+      cycle === null
+        ? shift(startWall, freq, k * interval, monthly)
+        : startWall + dayOf(cycle, k) * DAY_MS;
     if (sWall === null) return null;
     const occurrenceDate = dateOf(sWall);
     if (k === 0) {
@@ -375,17 +504,18 @@ export function expand(
   };
 
   // CAL-127 Block 5: a far range does not walk from the start. Daily and
-  // weekly units are a fixed number of wall days, so occurrence k's end is
-  // `endWall + k * step` on the wall clock, give or take a gap. An occurrence whose end
-  // is three days of wall time before the range start cannot reach it (no
-  // UTC offset or gap makes that up), so the search starts at the last such
-  // k and steps to the first occurrence that ends after the range start.
-  // Monthly and yearly walk: at most twelve steps a year.
+  // weekly occurrences are whole wall days from the start, so occurrence k's
+  // end is `endWall + dayOf(cycle, k)` days on the wall clock, give or take a
+  // gap. An occurrence whose end is three days of wall time before the range
+  // start cannot reach it (no UTC offset or gap makes that up), so the search
+  // starts at the last such k and steps to the first occurrence that ends
+  // after the range start. This holds for a weekly rule on several weekdays
+  // too (CAL-128 Block 5). Monthly and yearly walk: at most twelve steps a
+  // year.
   let first = 0;
-  const unitDays = stepDays(freq);
-  if (unitDays !== null) {
-    const step = unitDays * interval * DAY_MS;
-    first = Math.max(0, Math.floor((rangeStart - 3 * DAY_MS - endWall) / step));
+  if (cycle !== null) {
+    const day = Math.floor((rangeStart - 3 * DAY_MS - endWall) / DAY_MS);
+    first = Math.max(0, lastIndexBy(cycle, day));
     while ((at(first) as { end: number }).end <= rangeStart) first++;
   }
 
