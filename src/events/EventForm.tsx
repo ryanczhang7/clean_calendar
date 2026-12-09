@@ -9,15 +9,18 @@ import type { Kind } from "../data/rows";
 import {
   type EventFormValue,
   type FormErrors,
+  deviceZone,
   moveStart,
   setAllDay,
   TITLE_MAX,
 } from "../domain/eventForm";
 import type { ReminderChoice } from "../domain/reminder";
+import { rowHelpers } from "../domain/zoneText";
 import styles from "./EventForm.module.css";
 import { KindPicker } from "./KindPicker";
 import { ReminderField } from "./ReminderField";
 import { RepeatField } from "./RepeatField";
+import { TimeZoneField } from "./TimeZoneField";
 
 // CAL-012 Contract, Block 4 (components.md "Event sheet", fields in order).
 // Controlled, with no <form> of its own: the sheet owns submit, and the
@@ -82,6 +85,8 @@ export function EventForm(props: {
     allDay?: boolean;
     onChange: (c: ReminderChoice) => void;
   };
+  /** CAL-123 Block 6: an occurrence of a series; its zones are locked. */
+  zonesLocked?: boolean;
 }): JSX.Element {
   const {
     value,
@@ -92,12 +97,17 @@ export function EventForm(props: {
     titleId,
     fieldStates,
     reminder,
+    zonesLocked,
   } = props;
   const ids = useId();
   const titleErrorId = `${ids}-title-error`;
   const endErrorId = `${ids}-end-error`;
   const locationId = `${ids}-location`;
   const notesId = `${ids}-notes`;
+  const startRowId = `${ids}-start-row`;
+  const endRowId = `${ids}-end-row`;
+  // CAL-123 Block 5: the "your time" helpers, the device zone read per render.
+  const rows = rowHelpers(value, deviceZone());
 
   const set = (patch: Partial<EventFormValue>) =>
     onChange({ ...value, ...patch });
@@ -124,10 +134,14 @@ export function EventForm(props: {
     helperIdOf("title"),
     errors.title === undefined ? undefined : titleErrorId,
   );
-  const startDescribedBy = helperIdOf("start");
+  const startDescribedBy = joinIds(
+    helperIdOf("start"),
+    rows.start === null ? undefined : startRowId,
+  );
   const endInvalid = errors.end === undefined ? undefined : "true";
   const endDescribedBy = joinIds(
     helperIdOf("end"),
+    rows.end === null ? undefined : endRowId,
     errors.end === undefined ? undefined : endErrorId,
   );
 
@@ -217,6 +231,11 @@ export function EventForm(props: {
           )}
         </div>
         {helper("start")}
+        {rows.start === null ? null : (
+          <p id={startRowId} className={styles.helper}>
+            {rows.start}
+          </p>
+        )}
       </fieldset>
 
       <fieldset className={styles.group} data-state={stateOf("end")}>
@@ -248,12 +267,19 @@ export function EventForm(props: {
           )}
         </div>
         {helper("end")}
+        {rows.end === null ? null : (
+          <p id={endRowId} className={styles.helper}>
+            {rows.end}
+          </p>
+        )}
         {errors.end === undefined ? null : (
           <p id={endErrorId} className={styles.error}>
             {errors.end}
           </p>
         )}
       </fieldset>
+
+      <TimeZoneField value={value} onChange={onChange} locked={zonesLocked} />
 
       <RepeatField
         value={value}

@@ -105,7 +105,7 @@ const valid = (d: Date) => !Number.isNaN(d.getTime());
 
 /** The runtime's zone when `isZone` accepts it, else null; read per call
  *  (the rule of `deviceZone()` in src/sync/cacheUpgrade.ts). */
-function deviceZone(): string | null {
+export function deviceZone(): string | null {
   const zone: unknown = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return isZone(zone) ? zone : null;
 }
@@ -286,19 +286,38 @@ export function moveStart(
     const days = differenceInCalendarDays(newStart, oldStart);
     return { ...moved, endDate: format(addDays(oldEnd, days), DATE) };
   }
-  const oldStart = local(value.startDate, value.startTime);
-  const oldEnd = local(value.endDate, value.endTime);
-  const newStart = local(startDate, startTime);
+  // CAL-123 Block 1: instants in the value's own zones, as toInstants reads
+  // them; the end is written back as wall time in the end zone.
+  const oldStart = wallAt(value.startDate, value.startTime, value.startTz);
+  const oldEnd = wallAt(value.endDate, value.endTime, value.endTz);
+  const newStart = wallAt(startDate, startTime, value.startTz);
   if (!valid(oldStart) || !valid(oldEnd) || !valid(newStart)) return moved;
   if (oldEnd.getTime() <= oldStart.getTime()) return moved;
   const newEnd = new Date(
     newStart.getTime() + (oldEnd.getTime() - oldStart.getTime()),
   );
-  return {
-    ...moved,
-    endDate: format(newEnd, DATE),
-    endTime: format(newEnd, TIME),
-  };
+  const [endDate, endTime] = shownAt(newEnd, zoneOrNull(value.endTz));
+  return { ...moved, endDate, endTime };
+}
+
+/** CAL-123 Block 1: `startTz` becomes `zone`; with `same`, `endTz` too. No
+ *  date, time or other field changes (the wall time is kept). */
+export function setStartZone(
+  value: EventFormValue,
+  zone: string,
+  same: boolean,
+): EventFormValue {
+  return same
+    ? { ...value, startTz: zone, endTz: zone }
+    : { ...value, startTz: zone };
+}
+
+/** CAL-123 Block 1: `endTz` becomes `zone`. Nothing else changes. */
+export function setEndZone(
+  value: EventFormValue,
+  zone: string,
+): EventFormValue {
+  return { ...value, endTz: zone };
 }
 
 /** All-day toggled: times are kept in the value (hidden by the form), dates untouched. */
@@ -394,6 +413,17 @@ export function toNewEvent(value: EventFormValue, kindId: string): NewEvent {
 const sameDates = (original: Event, value: EventFormValue) =>
   original.startDate === value.startDate && original.endDate === value.endDate;
 
+/** CAL-123 Block 1: `startTz` (and `endTz`) when the value's is a string the
+ *  original does not have; a null or absent value zone never makes a key. */
+function zoneKeys(original: Event, value: EventFormValue): EventPatch {
+  const keys: EventPatch = {};
+  if (typeof value.startTz === "string" && value.startTz !== original.startTz)
+    keys.startTz = value.startTz;
+  if (typeof value.endTz === "string" && value.endTz !== original.endTz)
+    keys.endTz = value.endTz;
+  return keys;
+}
+
 /** Only the fields whose stored value would differ from `original`; {} when
  *  nothing changed. CAL-121 Block 5: a dated all-day row is compared by its
  *  dates and written by them; an occurrence never names a date. */
@@ -432,6 +462,9 @@ export function patchOf(original: Event, value: EventFormValue): EventPatch {
     if (endsAt.getTime() !== original.endsAt.getTime()) patch.endsAt = endsAt;
   }
   if (value.allDay !== original.allDay) patch.allDay = value.allDay;
+  // CAL-123 Block 1: a changed zone is saved, whatever allDay says; never for
+  // an occurrence (Block 6 locks the control; this is the second lock).
+  if (!occurrence) Object.assign(patch, zoneKeys(original, value)); // CAL-123 zone keys
   if (location !== original.location) patch.location = location;
   if (notes !== original.notes) patch.notes = notes;
   const recurrence = recurrenceOf(value);

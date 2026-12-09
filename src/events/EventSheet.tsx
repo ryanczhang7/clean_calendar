@@ -597,6 +597,7 @@ function OpenSheet(props: {
               kinds={kinds.kinds}
               kindRemoved={kindRemoved}
               titleId={titleId}
+              zonesLocked={occurrence}
               reminder={{
                 choice: shownChoice,
                 allDay: sheetAllDay,
