@@ -1577,6 +1577,27 @@ Deno.test('CAL-126 AC-2: "EST", a legacy id with no slash that the runtime resol
   );
 });
 
+Deno.test('CAL-126 AC-2: "America/San_Francisco", shaped like a region id but unknown to the runtime, is null and listed as missing, its confidence dropped; the end zone, its confidence and the proposal are kept', async () => {
+  // R-1: the slash half of the rule alone would keep this; only the
+  // runtime-known half rejects it. Deno 2.9.7 throws "Invalid time zone
+  // specified: America/San_Francisco" for it.
+  const { status, body } = await captureWithZones({
+    startTz: "America/San_Francisco",
+    endTz: "America/New_York",
+    confidence: { startTz: 0.85, endTz: 0.7 },
+  });
+  assertEquals(status, 200);
+  assertEquals(
+    body,
+    bodyWithZones({
+      startTz: null,
+      endTz: "America/New_York",
+      confidence: { endTz: 0.7 },
+      missing: ["startTz"],
+    }),
+  );
+});
+
 Deno.test("CAL-126 AC-2: a nulled zone leaves the kind mapping alone - an unknown kind still becomes null with kind missing, beside the zone's own missing", async () => {
   const reply = {
     ...GOOD_REPLY,
