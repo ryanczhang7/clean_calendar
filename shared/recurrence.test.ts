@@ -2106,6 +2106,16 @@ describe("CAL-127: a range ten years on gives what expanding from the start give
       range("2036-01-01T00:00:00.000Z", "2036-02-01T00:00:00.000Z"),
       0,
     ],
+    [
+      "a daily series nine days long, whose occurrences from 6 January 2036 straddle far.start (beyond any three-day margin)",
+      timed(
+        "2026-01-15T15:00:00.000Z",
+        "2026-01-24T15:00:00.000Z",
+        rule("daily", undefined, { tz: NEW_YORK }),
+      ),
+      range("2036-01-15T00:00:00.000Z", "2036-01-16T00:00:00.000Z"),
+      10,
+    ],
   ];
 
   it.each(property)(
@@ -2181,6 +2191,17 @@ describe("CAL-127: a range ten years on gives what expanding from the start give
       median,
       `median ${median.toFixed(2)} ms of [${ms.map((x) => x.toFixed(2)).join(", ")}]`,
     ).toBeLessThan(20);
+  });
+
+  it("a dated all-day daily series with interval 3 (from 1 November 2026), over 1 to 10 December 2026, gives 1, 4 and 7 December: the far jump steps by the interval, not by single days", () => {
+    const s = datedSeries("2026-11-01", "2026-11-01", rule("daily", 3));
+    expect(
+      run(s, range("2026-12-01T00:00:00.000Z", "2026-12-10T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2026-12-01", "2026-12-01"),
+      datedAt("2026-12-04", "2026-12-04"),
+      datedAt("2026-12-07", "2026-12-07"),
+    ]);
   });
 });
 
