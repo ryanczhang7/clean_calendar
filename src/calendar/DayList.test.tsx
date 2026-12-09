@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Event, Kind } from "../data/rows";
@@ -245,5 +245,146 @@ describe("opening an event from the list (CAL-012 Block 6)", () => {
     chip.focus();
     await user.keyboard("{Enter}");
     expect(onOpenEvent).toHaveBeenCalledWith(swim, chip);
+  });
+});
+
+// CAL-124 Contract, Block 4 (AC-2, AC-3), and Block 5 for the day an event
+// is listed under (AC-4). MECHANICAL: the zone line is drawn by the ROW, as a
+// `span[data-zone-time="true"][aria-hidden="true"]` sibling right after the
+// chip's button in the same <li>; with nothing to show the <li> holds the
+// button alone, as v1. SETTLED: the strings are Block 1's and Block 2's,
+// read out. The list reads the device zone, so each case puts the process in
+// a zone with process.env.TZ (EventForm.test.tsx's onDevice) and builds its
+// local dates AFTER that; the afterEach restores the zone in force before.
+describe("CAL-124 the day list's zone line (AC-2, AC-3, AC-4)", () => {
+  const LA_TZ = "America/Los_Angeles";
+  const ZONE_BEFORE =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  /** Put the process (the device) in `tz` and assert it took. */
+  function onDevice(tz: string): void {
+    process.env.TZ = tz;
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+  }
+
+  afterEach(() => {
+    process.env.TZ = ZONE_BEFORE;
+  });
+
+  const zoned = (
+    title: string,
+    start: string,
+    end: string,
+    startTz: string | null,
+  ): Event => ({
+    ...event(title, MOVIES, new Date(start), new Date(end)),
+    startTz,
+  });
+
+  /** The <li> whose chip is named `name`. */
+  function rowOf(name: string): HTMLElement {
+    const button = screen.getByRole("button", { name });
+    const li = button.closest("li");
+    expect(li, `no <li> holds "${name}"`).not.toBeNull();
+    return li as HTMLElement;
+  }
+
+  const zoneLines = () =>
+    document.querySelectorAll<HTMLElement>("[data-zone-time]");
+
+  it('shows "19:05 Tokyo time" beside the Tokyo dinner: a sibling right after its button, aria-hidden, and the button is named with it (AC-1, AC-2)', () => {
+    onDevice(LA_TZ);
+    renderList(new Date(2026, 9, 13), [
+      zoned(
+        "Dinner in Ginza",
+        "2026-10-13T10:05:00Z",
+        "2026-10-13T12:05:00Z",
+        "Asia/Tokyo",
+      ),
+    ]);
+    const name = "Dinner in Ginza, Movies, 03:05 to 05:05, 19:05 Tokyo time";
+    const li = rowOf(name);
+    const button = screen.getByRole("button", { name });
+    expect([...li.children]).toHaveLength(2);
+    expect(li.firstElementChild).toBe(button);
+    const line = button.nextElementSibling as HTMLElement | null;
+    expect(line).not.toBeNull();
+    expect(line?.tagName).toBe("SPAN");
+    expect(line).toHaveAttribute("data-zone-time", "true");
+    expect(line).toHaveAttribute("aria-hidden", "true");
+    expect(line?.textContent).toBe("19:05 Tokyo time");
+    expect(button.querySelector("[data-zone-time]")).toBeNull();
+    expect(zoneLines()).toHaveLength(1);
+  });
+
+  it("only the foreign event's row has the line: a Vancouver event and one with no zone are their v1 rows, the button alone (AC-3)", () => {
+    onDevice(LA_TZ);
+    renderList(new Date(2026, 9, 13), [
+      zoned(
+        "Dinner in Ginza",
+        "2026-10-13T10:05:00Z",
+        "2026-10-13T12:05:00Z",
+        "Asia/Tokyo",
+      ),
+      zoned(
+        "Ferry",
+        "2026-10-13T16:00:00Z",
+        "2026-10-13T17:00:00Z",
+        "America/Vancouver",
+      ),
+      zoned("Film", "2026-10-14T03:00:00Z", "2026-10-14T05:00:00Z", null),
+    ]);
+    for (const name of [
+      "Ferry, Movies, 09:00 to 10:00",
+      "Film, Movies, 20:00 to 22:00",
+    ]) {
+      const li = rowOf(name);
+      expect([...li.children], name).toHaveLength(1);
+      expect(li.querySelector("[data-zone-time]"), name).toBeNull();
+    }
+    expect([...zoneLines()].map((l) => l.textContent)).toStrictEqual([
+      "19:05 Tokyo time",
+    ]);
+  });
+
+  it.each([
+    ["January (both GMT+0): no line", 0, null],
+    ["July (London GMT+1): '12:00 Reykjavik time'", 6, "12:00 Reykjavik time"],
+  ] as const)(
+    "a Reykjavik event on a London device, %s (AC-3)",
+    (_c, month, line) => {
+      onDevice("Europe/London");
+      const mm = String(month + 1).padStart(2, "0");
+      renderList(new Date(2026, month, 15), [
+        zoned(
+          "Lunch",
+          `2026-${mm}-15T12:00:00Z`,
+          `2026-${mm}-15T13:00:00Z`,
+          "Atlantic/Reykjavik",
+        ),
+      ]);
+      expect([...zoneLines()].map((l) => l.textContent)).toStrictEqual(
+        line === null ? [] : [line],
+      );
+    },
+  );
+
+  it("lists an event under the device's date, not its zone's: 09:00 Tue 13 in Los Angeles is 01:00 Wed 14 in Tokyo (AC-4)", () => {
+    onDevice(LA_TZ);
+    const breakfast = zoned(
+      "Breakfast",
+      "2026-10-13T16:00:00Z",
+      "2026-10-13T17:00:00Z",
+      "Asia/Tokyo",
+    );
+    renderList(new Date(2026, 9, 13), [breakfast]);
+    expect(
+      screen.getByRole("button", {
+        name: "Breakfast, Movies, 09:00 to 10:00, 01:00 Tokyo time",
+      }),
+    ).toBeInTheDocument();
+    cleanup();
+    renderList(new Date(2026, 9, 14), [breakfast]);
+    expect(screen.getByText("No events on Wed 14 Oct")).toBeInTheDocument();
   });
 });

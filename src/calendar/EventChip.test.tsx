@@ -1298,3 +1298,301 @@ describe("CAL-074 the chip carries its occurrence's key (Block 3)", () => {
     },
   );
 });
+
+// CAL-124 Contract, Blocks 2 and 3 (AC-1, AC-2, AC-3). SETTLED: every name
+// below is read out of Block 2's worked list ("Dinner in Ginza, Restaurant
+// reservations, 03:05 to 05:05, 19:05 Tokyo time"), not derived; the 60px
+// threshold is Block 3's (3 x MIN_BLOCK_HEIGHT, `>=`), pinned at 60 and 59.
+// MECHANICAL: the line is `[data-zone-time="true"]`, aria-hidden, the
+// button's last child. The chip reads the device zone itself, so each case
+// puts the process in a zone with process.env.TZ (as EventForm.test.tsx's
+// onDevice) and the afterEach puts back the zone in force before; no case
+// relies on the machine's zone. Instants are UTC literals for the same
+// reason. AC-3's negative controls are exact names (`toBe`) and the absence
+// of any data-zone-time element: "the v1 name", not "no Tokyo in it".
+describe("CAL-124 a chip whose event is in another zone (AC-1, AC-2, AC-3)", () => {
+  const LA_TZ = "America/Los_Angeles";
+  const LONDON_TZ = "Europe/London";
+  const ZONE_BEFORE =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  /** Put the process (the device) in `tz` and assert it took. */
+  function onDevice(tz: string): void {
+    process.env.TZ = tz;
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+  }
+
+  afterEach(() => {
+    process.env.TZ = ZONE_BEFORE;
+  });
+
+  const RESTAURANTS: Kind = {
+    ...GYM,
+    id: "00000000-0000-4000-8000-000000000002",
+    name: "Restaurant reservations",
+  };
+  const DINING: ChipKind = { status: "live", kind: RESTAURANTS, initial: "Re" };
+
+  /** Block 2's event: 10:05Z to 12:05Z, 03:05 to 05:05 in Los Angeles. */
+  const dinner = (extra: Partial<Event> = {}): Event =>
+    ev({
+      title: "Dinner in Ginza",
+      kindId: RESTAURANTS.id,
+      startsAt: new Date("2026-10-13T10:05:00Z"),
+      endsAt: new Date("2026-10-13T12:05:00Z"),
+      startTz: "Asia/Tokyo",
+      ...extra,
+    });
+
+  const V1_NAME = "Dinner in Ginza, Restaurant reservations, 03:05 to 05:05";
+  const TOKYO_NAME = `${V1_NAME}, 19:05 Tokyo time`;
+
+  function renderZoned(
+    event: Event,
+    kind: ChipKind,
+    options: {
+      variant?: "chip" | "block";
+      height?: number;
+      zoneLine?: boolean;
+    },
+  ): HTMLElement {
+    media = installMatchMedia({ colorScheme: "light", width: 1280 });
+    render(
+      <MemoryRouter>
+        <EventChip
+          event={event}
+          kind={kind}
+          variant={options.variant}
+          height={options.height}
+          zoneLine={options.zoneLine}
+        />
+      </MemoryRouter>,
+    );
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(1);
+    return buttons[0] as HTMLElement;
+  }
+
+  const zoneLines = () =>
+    document.querySelectorAll<HTMLElement>("[data-zone-time]");
+
+  describe("the accessible name (AC-1, AC-3, Block 2)", () => {
+    it("puts the start time in the event's zone and its city directly after the time part", () => {
+      onDevice(LA_TZ);
+      expect(chipName(dinner(), DINING)).toBe(TOKYO_NAME);
+    });
+
+    it("keeps the repeat, the reminder and the sync marker after the zone part, in that order", () => {
+      onDevice(LA_TZ);
+      const weekly = dinner({
+        recurrence: { freq: "weekly", until: null, tz: LA_TZ },
+        sync: "saving",
+      });
+      expect(chipName(weekly, DINING, 30)).toBe(
+        "Dinner in Ginza, Restaurant reservations, 03:05 to 05:05, 19:05 Tokyo time, repeats weekly, reminder 30 minutes before, saving",
+      );
+    });
+
+    it("with its kind removed, keeps the zone part next to the time, before 'kind removed' (PO decision 1)", () => {
+      onDevice(LA_TZ);
+      expect(chipName(dinner(), REMOVED)).toBe(
+        "Dinner in Ginza, 03:05 to 05:05, 19:05 Tokyo time, kind removed",
+      );
+    });
+
+    it("is exactly the v1 name for Vancouver on a Los Angeles device: different ids, same offset (AC-3)", () => {
+      onDevice(LA_TZ);
+      expect(chipName(dinner({ startTz: "America/Vancouver" }), DINING)).toBe(
+        V1_NAME,
+      );
+    });
+
+    it("is exactly the v1 name for an event in the device's own zone, and for one with no zone", () => {
+      onDevice(LA_TZ);
+      expect(chipName(dinner({ startTz: LA_TZ }), DINING)).toBe(V1_NAME);
+      expect(chipName(dinner({ startTz: null }), DINING)).toBe(V1_NAME);
+    });
+
+    it("compares offsets at the event's start: Reykjavik on a London device is the v1 name in January and gains '12:00 Reykjavik time' in July (AC-3)", () => {
+      onDevice(LONDON_TZ);
+      const reykjavik = (start: string, end: string) =>
+        dinner({
+          title: "Lunch",
+          startsAt: new Date(start),
+          endsAt: new Date(end),
+          startTz: "Atlantic/Reykjavik",
+        });
+      expect(
+        chipName(
+          reykjavik("2026-01-15T12:00:00Z", "2026-01-15T13:00:00Z"),
+          DINING,
+        ),
+      ).toBe("Lunch, Restaurant reservations, 12:00 to 13:00");
+      expect(
+        chipName(
+          reykjavik("2026-07-15T12:00:00Z", "2026-07-15T13:00:00Z"),
+          DINING,
+        ),
+      ).toBe(
+        "Lunch, Restaurant reservations, 13:00 to 14:00, 12:00 Reykjavik time",
+      );
+    });
+
+    it("is the v1 name for an all-day event in another zone", () => {
+      onDevice(LA_TZ);
+      const hotel = ev({
+        title: "Hotel",
+        allDay: true,
+        startsAt: new Date("2026-10-13T00:00:00Z"),
+        endsAt: new Date("2026-10-14T00:00:00Z"),
+        startTz: "Asia/Tokyo",
+      });
+      expect(chipName(hotel, LIVE)).toBe("Hotel, Gym, all day");
+    });
+
+    it("reads the device zone on every call: the same event on a Tokyo device has no zone part", () => {
+      onDevice(LA_TZ);
+      expect(chipName(dinner(), DINING)).toBe(TOKYO_NAME);
+      onDevice("Asia/Tokyo");
+      expect(chipName(dinner(), DINING)).toBe(
+        "Dinner in Ginza, Restaurant reservations, 19:05 to 21:05",
+      );
+    });
+
+    it.each([
+      ["the month chip (default variant)", { variant: "chip" as const }],
+      ["a short week block", { variant: "block" as const, height: 24 }],
+      [
+        "a tall Day-view block",
+        { variant: "block" as const, height: 96, zoneLine: true },
+      ],
+    ])("is the button's name on %s", (_surface, options) => {
+      onDevice(LA_TZ);
+      expect(renderZoned(dinner(), DINING, options)).toHaveAccessibleName(
+        TOKYO_NAME,
+      );
+    });
+  });
+
+  describe("the visible zone line on a Day-view block (AC-2, AC-3, Block 3)", () => {
+    it('at 60px tall (3 x MIN_BLOCK_HEIGHT) shows "19:05 Tokyo time" as the button\'s last child, aria-hidden, after the time line', () => {
+      onDevice(LA_TZ);
+      const chip = renderZoned(dinner(), DINING, {
+        variant: "block",
+        height: 60,
+        zoneLine: true,
+      });
+      const lines = zoneLines();
+      expect(lines).toHaveLength(1);
+      const line = lines[0] as HTMLElement;
+      expect(line.tagName).toBe("SPAN");
+      expect(line).toHaveAttribute("data-zone-time", "true");
+      expect(line).toHaveAttribute("aria-hidden", "true");
+      expect(line.textContent).toBe("19:05 Tokyo time");
+      expect(chip.lastElementChild).toBe(line);
+      const time = within(chip).getByText("03:05 – 05:05");
+      expect(
+        time.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("at 59px tall shows no zone line, and its text is the v1 block's", () => {
+      onDevice(LA_TZ);
+      const chip = renderZoned(dinner(), DINING, {
+        variant: "block",
+        height: 59,
+        zoneLine: true,
+      });
+      expect(zoneLines()).toHaveLength(0);
+      within(chip).getByText("03:05 – 05:05");
+      const shown = chip.textContent;
+      cleanup();
+      const v1 = renderZoned(dinner({ startTz: null }), DINING, {
+        variant: "block",
+        height: 59,
+      });
+      expect(shown).toBe(v1.textContent);
+    });
+
+    it.each([
+      ["zoneLine absent", undefined],
+      ["zoneLine false", false],
+    ])(
+      "with %s shows no zone line even at 96px (a week block)",
+      (_c, zoneLine) => {
+        onDevice(LA_TZ);
+        renderZoned(dinner(), DINING, {
+          variant: "block",
+          height: 96,
+          zoneLine,
+        });
+        expect(zoneLines()).toHaveLength(0);
+      },
+    );
+
+    it("shows no zone line for Vancouver on a Los Angeles device, at 96px with zoneLine (AC-3)", () => {
+      onDevice(LA_TZ);
+      const chip = renderZoned(
+        dinner({ startTz: "America/Vancouver" }),
+        DINING,
+        {
+          variant: "block",
+          height: 96,
+          zoneLine: true,
+        },
+      );
+      expect(zoneLines()).toHaveLength(0);
+      expect(chip).toHaveAccessibleName(V1_NAME);
+    });
+
+    it("shows no zone line for Reykjavik on a London device in January, and shows '12:00 Reykjavik time' in July (AC-3)", () => {
+      onDevice(LONDON_TZ);
+      const lunch = (start: string, end: string) =>
+        dinner({
+          title: "Lunch",
+          startsAt: new Date(start),
+          endsAt: new Date(end),
+          startTz: "Atlantic/Reykjavik",
+        });
+      renderZoned(
+        lunch("2026-01-15T12:00:00Z", "2026-01-15T13:30:00Z"),
+        DINING,
+        {
+          variant: "block",
+          height: 72,
+          zoneLine: true,
+        },
+      );
+      expect(zoneLines()).toHaveLength(0);
+      cleanup();
+      renderZoned(
+        lunch("2026-07-15T12:00:00Z", "2026-07-15T13:30:00Z"),
+        DINING,
+        {
+          variant: "block",
+          height: 72,
+          zoneLine: true,
+        },
+      );
+      expect([...zoneLines()].map((l) => l.textContent)).toStrictEqual([
+        "12:00 Reykjavik time",
+      ]);
+    });
+
+    it("the default variant (month chip) never shows a zone line, whatever zoneLine and height say, and its text is v1's", () => {
+      onDevice(LA_TZ);
+      const chip = renderZoned(dinner(), DINING, {
+        variant: "chip",
+        height: 96,
+        zoneLine: true,
+      });
+      expect(zoneLines()).toHaveLength(0);
+      const shown = chip.textContent;
+      cleanup();
+      const v1 = renderZoned(dinner({ startTz: null }), DINING, {
+        variant: "chip",
+      });
+      expect(shown).toBe(v1.textContent);
+    });
+  });
+});

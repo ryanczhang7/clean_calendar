@@ -1110,3 +1110,255 @@ describe("two occurrences of one series on one day are two blocks (CAL-074 Block
     expectHorizontal(block(LATE_SHIFT_NAME), 0, 100);
   });
 });
+
+// CAL-124 Contract, Blocks 3 and 5 (AC-1 to AC-4). SETTLED: the 60px line
+// (3 x MIN_BLOCK_HEIGHT, `>=`) is pinned on both sides with Block 3's own
+// readings - 75 and 74 minutes at 48px an hour (60px, 59.2px), 65 and 64 at
+// the phone's 56px (60.67px, 59.73px) - and the position is Block 5's,
+// read out: 03:05 on a Los Angeles device is top 148px, height 96px (by the
+// event's own zone it would be 916px, by UTC 484px). MECHANICAL: only a
+// ONE-column grid (the Day view) passes zoneLine; three and seven columns
+// are week blocks and the all-day row's chips are default-variant chips.
+// The grid reads the device zone, so each case puts the process in a zone
+// with process.env.TZ (EventForm.test.tsx's onDevice) and builds its local
+// midnights AFTER that; the afterEach restores the zone in force before.
+// AC-4's position cases pass on arrival (the grid already places by the
+// device's clock); DV-2 earns them by mutation in GATES.
+describe("CAL-124 an event in another zone on the time grid (AC-1 to AC-4)", () => {
+  const LA_TZ = "America/Los_Angeles";
+  const TOKYO_TZ = "Asia/Tokyo";
+  const ZONE_BEFORE =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  /** Put the process (the device) in `tz` and assert it took. */
+  function onDevice(tz: string): void {
+    process.env.TZ = tz;
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+  }
+
+  afterEach(() => {
+    process.env.TZ = ZONE_BEFORE;
+  });
+
+  const MINUTE = 60_000;
+  /** Block 2's dinner starts at 10:05Z: 03:05 in Los Angeles, 19:05 in Tokyo. */
+  const DINNER_START = new Date("2026-10-13T10:05:00Z");
+  const V1_NAME = "Dinner in Ginza, Gym, 03:05 to 05:05";
+  const TOKYO_NAME = `${V1_NAME}, 19:05 Tokyo time`;
+
+  /** A timed event from `start`, `minutes` long, in `startTz`. */
+  const zoned = (
+    title: string,
+    start: Date,
+    minutes: number,
+    startTz: string | null,
+  ): Event => ({
+    ...event(title, start, new Date(start.getTime() + minutes * MINUTE)),
+    startTz,
+  });
+
+  const dinner = (startTz: string | null = TOKYO_TZ) =>
+    zoned("Dinner in Ginza", DINNER_START, 120, startTz);
+
+  /** The Day view of Tuesday 13 October, built on the CURRENT device zone. */
+  const dayView = (events: Event[], width = 1280, date = 13) =>
+    renderGrid({
+      days: [oct(date)],
+      label: `Day ${date} October 2026`,
+      events,
+      width,
+    });
+
+  const zoneLines = () =>
+    document.querySelectorAll<HTMLElement>("[data-zone-time]");
+
+  describe("the Day view's block (AC-1, AC-2, Block 3)", () => {
+    it('a 96px Tokyo block in the Day view shows "19:05 Tokyo time" as its last line and is named with it', () => {
+      onDevice(LA_TZ);
+      dayView([dinner()]);
+      const chip = screen.getByRole("button", { name: TOKYO_NAME });
+      const lines = zoneLines();
+      expect(lines).toHaveLength(1);
+      const line = lines[0] as HTMLElement;
+      expect(line.textContent).toBe("19:05 Tokyo time");
+      expect(line).toHaveAttribute("aria-hidden", "true");
+      expect(chip.lastElementChild).toBe(line);
+    });
+
+    it.each([
+      ["desktop, 48px/h: 75 minutes is 60px and shows the line", 1280, 75, 1],
+      ["desktop, 48px/h: 74 minutes is 59.2px and does not", 1280, 74, 0],
+      ["phone, 56px/h: 65 minutes is 60.67px and shows the line", 375, 65, 1],
+      ["phone, 56px/h: 64 minutes is 59.73px and does not", 375, 64, 0],
+    ])("the 60px threshold, %s", (_c, width, minutes, count) => {
+      onDevice(LA_TZ);
+      dayView(
+        [zoned("Dinner in Ginza", DINNER_START, minutes, TOKYO_TZ)],
+        width,
+      );
+      expect(
+        [...zoneLines()].map((l) => l.textContent),
+        `${minutes} minutes at ${width}px wide`,
+      ).toStrictEqual(count === 1 ? ["19:05 Tokyo time"] : []);
+    });
+
+    it("the threshold readings are the drawn heights: 75 minutes is a 60px block, 74 a 59.2px one", () => {
+      onDevice(LA_TZ);
+      dayView([
+        zoned("Long", DINNER_START, 75, TOKYO_TZ),
+        zoned("Short", new Date("2026-10-13T16:00:00Z"), 74, TOKYO_TZ),
+      ]);
+      const long = screen.getByRole("button", { name: /^Long, / });
+      const short = screen.getByRole("button", { name: /^Short, / });
+      expect(blockOf(long).style.height).toBe("60px");
+      expect(blockOf(short).style.height).toBe("59.2px");
+    });
+
+    it("an event crossing midnight is judged per drawn segment, and each segment shows the event's START time in its zone", () => {
+      onDevice(LA_TZ);
+      // 22:00 Tue 13 to 00:45 Wed 14 in Los Angeles; 14:00 Wed 14 in Tokyo.
+      // Tuesday's segment is 120 minutes (96px), Wednesday's 45 (36px).
+      const late = zoned(
+        "Late show",
+        new Date("2026-10-14T05:00:00Z"),
+        165,
+        TOKYO_TZ,
+      );
+      dayView([late], 1280, 13);
+      expect([...zoneLines()].map((l) => l.textContent)).toStrictEqual([
+        "14:00 Tokyo time",
+      ]);
+      cleanup();
+      dayView([late], 1280, 14);
+      expect(zoneLines()).toHaveLength(0);
+      expect(
+        screen.getByRole("button", {
+          name: "Late show, Gym, 22:00 to 00:45, 14:00 Tokyo time",
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it("a 24-hour clip of a long event shows the line with the event's start, not the clip's", () => {
+      onDevice(LA_TZ);
+      // 22:00 Tue 13 to 03:00 Thu 15 in Los Angeles: Wednesday is a full day.
+      const trip = zoned(
+        "Trip",
+        new Date("2026-10-14T05:00:00Z"),
+        29 * 60,
+        TOKYO_TZ,
+      );
+      dayView([trip], 1280, 14);
+      expect([...zoneLines()].map((l) => l.textContent)).toStrictEqual([
+        "14:00 Tokyo time",
+      ]);
+    });
+  });
+
+  describe("where the line is not drawn (AC-2, AC-3, Block 3)", () => {
+    it("a three-column grid (the phone's week) shows no line on a 96px+ Tokyo block, which is still named with the zone time", () => {
+      onDevice(LA_TZ);
+      renderGrid({
+        width: 375,
+        days: [12, 13, 14].map((d) => oct(d)),
+        label: "Three days",
+        events: [dinner()],
+      });
+      expect(screen.getByRole("button", { name: TOKYO_NAME })).toHaveAttribute(
+        "data-variant",
+        "block",
+      );
+      expect(zoneLines()).toHaveLength(0);
+    });
+
+    it("the seven-column week shows no line on a 96px Tokyo block, which is still named with the zone time", () => {
+      onDevice(LA_TZ);
+      renderGrid({
+        days: [12, 13, 14, 15, 16, 17, 18].map((d) => oct(d)),
+        events: [dinner()],
+      });
+      expect(screen.getByRole("button", { name: TOKYO_NAME })).toHaveAttribute(
+        "data-variant",
+        "block",
+      );
+      expect(zoneLines()).toHaveLength(0);
+    });
+
+    it("an all-day Tokyo event in the Day view's all-day row shows no line and keeps its v1 name", () => {
+      onDevice(LA_TZ);
+      const hotel: Event = {
+        ...event("Hotel", oct(13), oct(14), true),
+        startTz: TOKYO_TZ,
+      };
+      dayView([hotel]);
+      const chip = within(allDayCell("Tuesday 13 October")).getByRole("button");
+      expect(chip).toHaveAccessibleName("Hotel, Gym, all day");
+      expect(zoneLines()).toHaveLength(0);
+    });
+
+    it("a Vancouver block in the Day view, on a Los Angeles device, shows no line and has its exact v1 name (AC-3)", () => {
+      onDevice(LA_TZ);
+      dayView([dinner("America/Vancouver")]);
+      expect(
+        screen.getByRole("button", { name: V1_NAME }),
+      ).toHaveAccessibleName(V1_NAME);
+      expect(zoneLines()).toHaveLength(0);
+    });
+
+    it("a Reykjavik block on a London device shows no line in January and '12:00 Reykjavik time' in July (AC-3)", () => {
+      onDevice("Europe/London");
+      const lunch = (iso: string) =>
+        zoned("Lunch", new Date(iso), 90, "Atlantic/Reykjavik");
+      renderGrid({
+        days: [new Date(2026, 0, 15)],
+        label: "Day 15 January",
+        events: [lunch("2026-01-15T12:00:00Z")],
+      });
+      expect(zoneLines()).toHaveLength(0);
+      cleanup();
+      renderGrid({
+        days: [new Date(2026, 6, 15)],
+        label: "Day 15 July",
+        events: [lunch("2026-07-15T12:00:00Z")],
+      });
+      expect([...zoneLines()].map((l) => l.textContent)).toStrictEqual([
+        "12:00 Reykjavik time",
+      ]);
+    });
+  });
+
+  describe("the block's place is its instant on the device's clock (AC-4, Block 5)", () => {
+    it.each([
+      ["Asia/Tokyo", TOKYO_TZ],
+      ["no zone (null)", null],
+      ["the device's own zone", LA_TZ],
+    ])(
+      "an event at 03:05-05:05 Los Angeles time in %s sits at top 148px, height 96px, in Tuesday 13's column",
+      (_c, startTz) => {
+        onDevice(LA_TZ);
+        dayView([dinner(startTz)]);
+        const chip = screen.getByRole("button", {
+          name: /^Dinner in Ginza, Gym, 03:05 to 05:05/,
+        });
+        expect(column("2026-10-13").contains(chip)).toBe(true);
+        const block = blockOf(chip);
+        expect(block.style.top).toBe("148px");
+        expect(block.style.height).toBe("96px");
+      },
+    );
+
+    it("an event at 09:00 Tue 13 in Los Angeles (01:00 Wed 14 in Tokyo) is drawn in Tuesday's column of the week, at 09:00", () => {
+      onDevice(LA_TZ);
+      renderGrid({
+        days: [12, 13, 14, 15, 16, 17, 18].map((d) => oct(d)),
+        events: [
+          zoned("Breakfast", new Date("2026-10-13T16:00:00Z"), 60, TOKYO_TZ),
+        ],
+      });
+      const chip = screen.getByRole("button", {
+        name: /^Breakfast, Gym, 09:00 to 10:00/,
+      });
+      expect(column("2026-10-13").contains(chip)).toBe(true);
+      expect(blockOf(chip).style.top).toBe("432px");
+    });
+  });
+});

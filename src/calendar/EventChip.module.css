@@ -152,3 +152,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* CAL-124 Block 3: the Day view block's third line at 60px and over, the start
+   time in a foreign zone. 12px in the chip's text colour, one line. */
+.zoneTime {
+  flex-basis: 100%;
+  padding-left: calc(16px + var(--space-1));
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

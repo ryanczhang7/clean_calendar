@@ -10,8 +10,12 @@
   list-style: none;
 }
 
+/* CAL-124 Block 4: a row may wrap a secondary line under its chip; a row
+   without one keeps the chip vertically centred. */
 .row {
   display: flex;
+  flex-wrap: wrap;
+  align-content: center;
   align-items: center;
   min-height: 56px;
   border-bottom: 1px solid var(--color-border);
@@ -19,6 +23,19 @@
 
 .row > button {
   width: 100%;
+}
+
+/* CAL-124 Block 4: the foreign-zone line under the chip text. */
+.secondary {
+  flex-basis: 100%;
+  padding: 0 var(--space-2) var(--space-1)
+    calc(var(--space-2) + 16px + var(--space-1));
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .empty {
