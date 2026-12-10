@@ -3269,6 +3269,17 @@ describe("CAL-129: a month or year with no occurrence uses no slot (Block 2, PO 
       run(s, range("2028-01-01T00:00:00.000Z", "2037-01-01T00:00:00.000Z")),
     ).toStrictEqual([london("2028-02-29", false), london("2032-02-29", false)]);
   });
+
+  it("the count includes occurrences before the view: monthly on the 31st from 31 January 2026, 4 times, viewed from 1 April, is 31 May and 31 July only", () => {
+    const s = timed(
+      "2026-01-31T09:00:00.000Z",
+      "2026-01-31T10:00:00.000Z",
+      counted(rule(MONTHLY), 4),
+    );
+    expect(
+      run(s, range("2026-04-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")),
+    ).toStrictEqual([london("2026-05-31", true), london("2026-07-31", true)]);
+  });
 });
 
 describe("CAL-129: a dated all-day series is counted by its dates (Block 2)", () => {
@@ -3313,6 +3324,17 @@ describe("CAL-129: a dated all-day series is counted by its dates (Block 2)", ()
       datedAt("2026-10-19", "2026-10-19"),
       datedAt("2026-10-22", "2026-10-22"),
     ]);
+  });
+
+  it("the count includes occurrences before the view: dated 31 January 2026, monthly, 3 times, viewed from 1 April, is 31 May only", () => {
+    const s = datedSeries(
+      "2026-01-31",
+      "2026-01-31",
+      counted(rule(MONTHLY), 3),
+    );
+    expect(
+      run(s, range("2026-04-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")),
+    ).toStrictEqual([datedAt("2026-05-31", "2026-05-31")]);
   });
 });
 
