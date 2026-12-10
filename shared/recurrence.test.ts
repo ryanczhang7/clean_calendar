@@ -3300,6 +3300,20 @@ describe("CAL-129: a dated all-day series is counted by its dates (Block 2)", ()
       datedAt("2026-05-31", "2026-05-31"),
     ]);
   });
+
+  it("the count is from the series start, not from the range: dated 12 October 2026, Monday and Thursday, 4 times, viewed from 16 October, is 19 and 22 October only", () => {
+    const s = datedSeries(
+      "2026-10-12",
+      "2026-10-12",
+      counted(weekdays([1, 4]), 4),
+    );
+    expect(
+      run(s, range("2026-10-16T00:00:00.000Z", "2027-02-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2026-10-19", "2026-10-19"),
+      datedAt("2026-10-22", "2026-10-22"),
+    ]);
+  });
 });
 
 describe("CAL-129: the count is taken before overrides and never sees them (Block 3, AC-2, AC-3)", () => {
