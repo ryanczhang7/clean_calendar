@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Event, Kind } from "../data/rows";
+import {
+  type Event,
+  type EventRow,
+  fromEventPatch,
+  type Kind,
+  toEvent,
+} from "../data/rows";
+import { eventRowFull } from "../test/rows-fixtures";
 import {
   defaultKindId,
   deviceZone,
@@ -2189,4 +2196,83 @@ describe("CAL-123 AC-6: the end error is judged on instants, each side in its zo
       expect(zoned(zone, () => validate(value).end)).toBe(END_ERROR);
     },
   );
+});
+
+// CAL-130 Contract Block 4. The rule type widens to v2 (`"monthly"` and four
+// optional keys); the v1 form makes the smallest change that cannot destroy a
+// rule. Every event below is read from a stored row through `toEvent`, as the
+// app reads it, and every rule's tz is the row's start_tz (Europe/London), so
+// a title-only edit is the only change the form could see.
+
+/** Block 1's every-key rule. */
+const EVERY_KEY_RULE = {
+  freq: "weekly",
+  interval: 2,
+  byWeekday: [1, 4],
+  monthly: "last",
+  until: "2027-06-30",
+  count: 10,
+  tz: "Europe/London",
+};
+
+const LAST_FRIDAY_RULE = {
+  freq: "monthly",
+  monthly: "last",
+  until: null,
+  tz: "Europe/London",
+};
+
+/** Block 2's AC-3 list: rules the parser refuses. */
+const MALFORMED_RULES: [string, Record<string, unknown>][] = [
+  ['an unknown freq ("hourly")', { freq: "hourly", until: null, tz: "UTC" }],
+  ["an interval of 0", { freq: "weekly", interval: 0, until: null, tz: "UTC" }],
+  [
+    "a byWeekday entry of 9",
+    { freq: "weekly", byWeekday: [1, 9], until: null, tz: "UTC" },
+  ],
+  ["a count of 0", { freq: "weekly", count: 0, until: null, tz: "UTC" }],
+  ["a count of null", { freq: "weekly", count: null, until: null, tz: "UTC" }],
+  [
+    'a monthly value "first"',
+    { freq: "monthly", monthly: "first", until: null, tz: "UTC" },
+  ],
+];
+
+const stored = (recurrence: Record<string, unknown>): Event =>
+  toEvent({
+    ...eventRowFull,
+    recurrence: recurrence as EventRow["recurrence"],
+  });
+
+describe("CAL-130 Block 4: a monthly series in the v1 form", () => {
+  it('opens with repeat "monthly", and a title-only edit saves only the title', () => {
+    const event = stored(LAST_FRIDAY_RULE);
+    expect(valueFromEvent(event).repeat).toBe("monthly");
+    expect(
+      patchOf(event, { ...valueFromEvent(event), title: "x" }),
+    ).toStrictEqual({ title: "x" });
+  });
+
+  it('the Repeat helper for "monthly" reads "Every month"', () => {
+    expect(repeatHelper(timedValue({ repeat: "monthly" }))).toBe("Every month");
+  });
+});
+
+describe("CAL-130 AC-3: saving some other field does not overwrite a malformed stored rule (Block 4)", () => {
+  it.each(MALFORMED_RULES)(
+    "%s: a title-only edit patches only the title, and no recurrence column is sent",
+    (_, rule) => {
+      const event = stored(rule);
+      const patch = patchOf(event, { ...valueFromEvent(event), title: "x" });
+      expect(patch).toStrictEqual({ title: "x" });
+      expect(fromEventPatch(patch)).toStrictEqual({ title: "x" });
+    },
+  );
+
+  it("the every-key rule: a title-only edit patches only the title", () => {
+    const event = stored(EVERY_KEY_RULE);
+    const patch = patchOf(event, { ...valueFromEvent(event), title: "x" });
+    expect(patch).toStrictEqual({ title: "x" });
+    expect(fromEventPatch(patch)).toStrictEqual({ title: "x" });
+  });
 });

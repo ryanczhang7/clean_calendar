@@ -1,10 +1,11 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import { eventsOnDay } from "../calendar/MonthView";
-import type { Event, EventOverride } from "../data/rows";
+import { type Event, type EventOverride, toEvent } from "../data/rows";
 import { dayKey, monthGrid } from "../domain/monthGrid";
 import { clipToDay, daysFrom, weekStart } from "../domain/timeGrid";
 import { at, ev, freshDb, override } from "../test/cache-fixtures";
+import { eventRowNulls } from "../test/rows-fixtures";
 import {
   type EventsSnapshot,
   type EventsStore,
@@ -1519,4 +1520,52 @@ describe("CAL-121 Block 2: placed(event)", () => {
       });
     },
   );
+});
+
+// CAL-130 Contract Block 2, the client read path (AC-1's other half): a round
+// trip proves the mapping self-consistent, not that the calendar reads what was
+// stored. Timed, UTC, from Monday 2 November 2026 10:00Z; the dates are Block
+// 7's, read out. A rule narrowed to v1's keys gives nine Mondays instead.
+
+describe("CAL-130: the calendar shows a stored v2 rule as stored", () => {
+  const RANGE_START = new Date("2026-11-01T00:00:00.000Z");
+  const RANGE_END = new Date("2027-01-01T00:00:00.000Z");
+  const row = (recurrence: Record<string, unknown>) => ({
+    ...eventRowNulls,
+    starts_at: "2026-11-02T10:00:00+00:00",
+    ends_at: "2026-11-02T11:00:00+00:00",
+    recurrence: recurrence as typeof eventRowNulls.recurrence,
+  });
+
+  it("every 2 weeks on Monday and Thursday, 4 times: exactly 2, 5, 16 and 19 November", () => {
+    const event = toEvent(
+      row({
+        freq: "weekly",
+        interval: 2,
+        byWeekday: [1, 4],
+        count: 4,
+        until: null,
+        tz: "UTC",
+      }),
+    );
+    const got = occurrencesIn([event], [], RANGE_START, RANGE_END);
+    expect(got.map((o) => o.occurrenceDate)).toStrictEqual([
+      "2026-11-02",
+      "2026-11-05",
+      "2026-11-16",
+      "2026-11-19",
+    ]);
+  });
+
+  it("a rule with an interval of 0 shows the event once, not as a series, and does not throw", () => {
+    const event = toEvent(
+      row({ freq: "weekly", interval: 0, until: null, tz: "UTC" }),
+    );
+    const got = occurrencesIn([event], [], RANGE_START, RANGE_END);
+    expect(got).toHaveLength(1);
+    expect(got[0]?.occurrenceDate).toBeUndefined();
+    expect(got[0]?.startsAt).toStrictEqual(
+      new Date("2026-11-02T10:00:00.000Z"),
+    );
+  });
 });

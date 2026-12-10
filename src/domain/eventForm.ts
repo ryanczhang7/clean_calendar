@@ -47,7 +47,7 @@ export type EventFormValue = {
   endTz?: string | null;
 };
 
-export type RepeatFreq = "none" | "daily" | "weekly" | "yearly";
+export type RepeatFreq = "none" | "daily" | "weekly" | "monthly" | "yearly";
 
 export type FormErrors = { title?: string; end?: string; repeatUntil?: string };
 
@@ -261,6 +261,9 @@ export function repeatHelper(value: EventFormValue): string | null {
       return "Every day";
     case "weekly":
       return `Every ${format(start, "EEEE")}`;
+    case "monthly":
+      // Interim (CAL-130 Block 4); CAL-132 replaces this helper.
+      return "Every month";
     case "yearly":
       return `Every year on ${format(start, "d MMMM")}`;
   }

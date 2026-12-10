@@ -1,3 +1,4 @@
+import { parseRecurrence, type Recurrence } from "../../shared/recurrence";
 import type { Database, Json } from "./database.types";
 
 // Domain types and their mappers to and from PostgREST rows (CAL-005, AC-1).
@@ -25,12 +26,8 @@ export type Kind = {
   updatedAt: string;
 };
 
-export type Recurrence = {
-  freq: "daily" | "weekly" | "yearly";
-  /** `YYYY-MM-DD`, as stored. */
-  until: string | null;
-  tz: string;
-};
+// CAL-130 Block 2: the stored rule is the shared one, every v2 key.
+export type { Recurrence } from "../../shared/recurrence";
 
 export type Event = {
   id: string;
@@ -196,17 +193,20 @@ function fromDateZoneFull(value: DateZone): Required<DateZoneColumns> {
   };
 }
 
-// `recurrence` is a jsonb column, typed `Json`. Validated structurally; a
-// malformed value maps to null (the one lossy case the Contract states).
+// `recurrence` is a jsonb column, typed `Json`. A malformed value maps to
+// null (the one lossy case the Contract states); CAL-130 Block 1's parser
+// decides which, and keeps every key of a rule it accepts.
 function toRecurrence(value: Json | null): Recurrence | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return null;
-  }
-  const { freq, until, tz } = value;
-  if (freq !== "daily" && freq !== "weekly" && freq !== "yearly") return null;
-  if (typeof tz !== "string") return null;
-  if (until !== null && typeof until !== "string") return null;
-  return { freq, until, tz };
+  return parseRecurrence(value);
+}
+
+// The rule is written as it is (Block 2). A type-level step only: `byWeekday`
+// is `readonly number[]` and `Json`'s arrays are mutable; nothing is copied,
+// added, dropped or defaulted.
+function asJson<T extends Recurrence | null | undefined>(
+  rule: T,
+): Json | Exclude<T, Recurrence> {
+  return rule as Json | Exclude<T, Recurrence>;
 }
 
 // --- kinds -------------------------------------------------------------------
@@ -296,7 +296,7 @@ export function fromNewEvent(
     all_day: event.allDay,
     location: event.location,
     notes: event.notes,
-    recurrence: event.recurrence,
+    recurrence: asJson(event.recurrence),
     origin: event.origin,
     capture_job_id: event.captureJobId,
     ...fromDateZone(event),
@@ -324,7 +324,7 @@ export function fromEventPatch(patch: EventPatch): Partial<EventRow> {
   put(out, "all_day", patch.allDay);
   put(out, "location", patch.location);
   put(out, "notes", patch.notes);
-  put(out, "recurrence", patch.recurrence);
+  put(out, "recurrence", asJson(patch.recurrence));
   put(out, "origin", patch.origin);
   put(out, "capture_job_id", patch.captureJobId);
   Object.assign(out, fromDateZone(patch));

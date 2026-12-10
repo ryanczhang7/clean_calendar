@@ -1559,7 +1559,9 @@ Deno.test("CAL-029 step 6: a malformed recurrence and an unknown zone each log o
     id: "s-bad",
     starts_at: "2026-11-02T10:00:00+00:00",
     ends_at: "2026-11-02T11:00:00+00:00",
-    recurrence: { freq: "monthly", until: null, tz: "UTC" },
+    // CAL-130 AC-5: a rule the scheduler cannot read. "monthly" is a rule now;
+    // an interval of 0 is not (today's narrowing parser accepted it).
+    recurrence: { freq: "weekly", interval: 0, until: null, tz: "UTC" },
     reminders: [tmpl("t-bad", 30)],
   });
   const mars = seriesRow({
