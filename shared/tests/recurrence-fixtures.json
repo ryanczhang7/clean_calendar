@@ -3638,6 +3638,1186 @@
           "endDate": "2026-04-26"
         }
       ]
+    },
+    {
+      "name": "CAL-129 AC-1: a weekly London series started Monday 12 October 2026 09:00-10:00 with count 10 is exactly its first ten Mondays, 12 October to 14 December, across the clock change of 25 October, and nothing on 21 December or after",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "count": 10,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-01T00:00:00.000Z",
+        "end": "2027-02-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T08:00:00.000Z",
+          "endsAt": "2026-10-12T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-19",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-19T08:00:00.000Z",
+          "endsAt": "2026-10-19T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-26",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-26T09:00:00.000Z",
+          "endsAt": "2026-10-26T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-02",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-02T09:00:00.000Z",
+          "endsAt": "2026-11-02T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-09",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-09T09:00:00.000Z",
+          "endsAt": "2026-11-09T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-16",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-16T09:00:00.000Z",
+          "endsAt": "2026-11-16T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-23",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-23T09:00:00.000Z",
+          "endsAt": "2026-11-23T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-30",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-30T09:00:00.000Z",
+          "endsAt": "2026-11-30T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-07",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-07T09:00:00.000Z",
+          "endsAt": "2026-12-07T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-14",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-14T09:00:00.000Z",
+          "endsAt": "2026-12-14T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-1: the same count 10 series over a range opening at 10:00Z on 14 December, the end of its tenth occurrence, is empty",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "count": 10,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-12-14T10:00:00.000Z",
+        "end": "2027-06-01T00:00:00.000Z"
+      },
+      "expected": []
+    },
+    {
+      "name": "CAL-129 AC-1: a daily New York series started 15 January 2026 10:00 with count 999 ends on its 999th, Monday 9 October 2028: a range 7 to 21 October 2028 gives 7, 8 and 9 October at 14:00Z (EDT) and not 10 October",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-01-15T15:00:00.000Z",
+        "endsAt": "2026-01-15T16:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "daily",
+          "until": null,
+          "count": 999,
+          "tz": "America/New_York"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2028-10-07T00:00:00.000Z",
+        "end": "2028-10-21T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2028-10-07",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2028-10-07T14:00:00.000Z",
+          "endsAt": "2028-10-07T15:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2028-10-08",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2028-10-08T14:00:00.000Z",
+          "endsAt": "2028-10-08T15:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2028-10-09",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2028-10-09T14:00:00.000Z",
+          "endsAt": "2028-10-09T15:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-1: a London series every 2 weeks on Monday and Thursday with count 999, started Monday 12 October 2026, ends on Monday 27 November 2045: 13, 16 and 27 November 2045 at 09:00Z, and not Thursday 30 November, which would be the 1,000th",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "interval": 2,
+          "byWeekday": [1, 4],
+          "until": null,
+          "count": 999,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2045-11-10T00:00:00.000Z",
+        "end": "2045-12-15T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2045-11-13",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2045-11-13T09:00:00.000Z",
+          "endsAt": "2045-11-13T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2045-11-16",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2045-11-16T09:00:00.000Z",
+          "endsAt": "2045-11-16T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2045-11-27",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2045-11-27T09:00:00.000Z",
+          "endsAt": "2045-11-27T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-1: a monthly London series on the 31st started Saturday 31 January 2026 with count 4 is four events, 31 January, 31 March, 31 May, 31 July: February, April and June use no slot, and there is nothing on 31 August",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-01-31T09:00:00.000Z",
+        "endsAt": "2026-01-31T10:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "monthly",
+          "until": null,
+          "count": 4,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-01-01T00:00:00.000Z",
+        "end": "2027-01-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-01-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-01-31T09:00:00.000Z",
+          "endsAt": "2026-01-31T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-03-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-03-31T08:00:00.000Z",
+          "endsAt": "2026-03-31T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-05-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-05-31T08:00:00.000Z",
+          "endsAt": "2026-05-31T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-07-31",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-07-31T08:00:00.000Z",
+          "endsAt": "2026-07-31T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-1: a dated all-day weekly series on Monday and Thursday dated 12 October 2026 with count 4 gives 12, 15, 19 and 22 October by dates alone, and nothing after",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T00:00:00.000Z",
+        "endsAt": "2026-10-13T00:00:00.000Z",
+        "allDay": true,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "byWeekday": [1, 4],
+          "until": null,
+          "count": 4,
+          "tz": "Europe/London"
+        },
+        "startDate": "2026-10-12",
+        "endDate": "2026-10-12"
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-01T00:00:00.000Z",
+        "end": "2027-02-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T00:00:00.000Z",
+          "endsAt": "2026-10-13T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-10-12",
+          "endDate": "2026-10-12"
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-15T00:00:00.000Z",
+          "endsAt": "2026-10-16T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-10-15",
+          "endDate": "2026-10-15"
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-19",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-19T00:00:00.000Z",
+          "endsAt": "2026-10-20T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-10-19",
+          "endDate": "2026-10-19"
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-22",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-22T00:00:00.000Z",
+          "endsAt": "2026-10-23T00:00:00.000Z",
+          "allDay": true,
+          "location": null,
+          "notes": null,
+          "startDate": "2026-10-22",
+          "endDate": "2026-10-22"
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-2: the count 10 series with its third occurrence, 26 October, cancelled gives nine, and the last is still 14 December: a cancelled occurrence uses its slot and 21 December does not appear",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "count": 10,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [
+        {
+          "occurrenceDate": "2026-10-26",
+          "cancelled": true,
+          "title": null,
+          "kindId": null,
+          "startsAt": null,
+          "endsAt": null,
+          "allDay": null,
+          "location": null,
+          "notes": null
+        }
+      ],
+      "range": {
+        "start": "2026-10-01T00:00:00.000Z",
+        "end": "2027-02-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T08:00:00.000Z",
+          "endsAt": "2026-10-12T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-19",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-19T08:00:00.000Z",
+          "endsAt": "2026-10-19T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-02",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-02T09:00:00.000Z",
+          "endsAt": "2026-11-02T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-09",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-09T09:00:00.000Z",
+          "endsAt": "2026-11-09T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-16",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-16T09:00:00.000Z",
+          "endsAt": "2026-11-16T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-23",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-23T09:00:00.000Z",
+          "endsAt": "2026-11-23T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-30",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-30T09:00:00.000Z",
+          "endsAt": "2026-11-30T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-07",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-07T09:00:00.000Z",
+          "endsAt": "2026-12-07T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-14",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-14T09:00:00.000Z",
+          "endsAt": "2026-12-14T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-3: the count 10 series with 26 October moved to Wednesday 28 October 14:00-15:00Z gives ten, in generated order, the third keeping occurrenceDate 26 October",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "count": 10,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [
+        {
+          "occurrenceDate": "2026-10-26",
+          "cancelled": false,
+          "title": null,
+          "kindId": null,
+          "startsAt": "2026-10-28T14:00:00.000Z",
+          "endsAt": "2026-10-28T15:00:00.000Z",
+          "allDay": null,
+          "location": null,
+          "notes": null
+        }
+      ],
+      "range": {
+        "start": "2026-10-01T00:00:00.000Z",
+        "end": "2027-02-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T08:00:00.000Z",
+          "endsAt": "2026-10-12T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-19",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-19T08:00:00.000Z",
+          "endsAt": "2026-10-19T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-26",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-28T14:00:00.000Z",
+          "endsAt": "2026-10-28T15:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-02",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-02T09:00:00.000Z",
+          "endsAt": "2026-11-02T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-09",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-09T09:00:00.000Z",
+          "endsAt": "2026-11-09T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-16",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-16T09:00:00.000Z",
+          "endsAt": "2026-11-16T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-23",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-23T09:00:00.000Z",
+          "endsAt": "2026-11-23T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-30",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-30T09:00:00.000Z",
+          "endsAt": "2026-11-30T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-07",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-07T09:00:00.000Z",
+          "endsAt": "2026-12-07T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-14",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-14T09:00:00.000Z",
+          "endsAt": "2026-12-14T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-4: a weekly London series with count 1 is its start alone, Monday 12 October 2026",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "until": null,
+          "count": 1,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-01T00:00:00.000Z",
+        "end": "2027-02-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T08:00:00.000Z",
+          "endsAt": "2026-10-12T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-5: the count 10 series with until 2026-11-09 ends on the date first: exactly 12, 19, 26 October, 2 and 9 November",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "until": "2026-11-09",
+          "count": 10,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-01T00:00:00.000Z",
+        "end": "2027-02-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T08:00:00.000Z",
+          "endsAt": "2026-10-12T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-19",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-19T08:00:00.000Z",
+          "endsAt": "2026-10-19T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-26",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-26T09:00:00.000Z",
+          "endsAt": "2026-10-26T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-02",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-02T09:00:00.000Z",
+          "endsAt": "2026-11-02T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-09",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-09T09:00:00.000Z",
+          "endsAt": "2026-11-09T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-5: the count 10 series with until 2027-06-30 ends on the count first: exactly its ten, the last 14 December",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "until": "2027-06-30",
+          "count": 10,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-01T00:00:00.000Z",
+        "end": "2027-02-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T08:00:00.000Z",
+          "endsAt": "2026-10-12T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-19",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-19T08:00:00.000Z",
+          "endsAt": "2026-10-19T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-26",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-26T09:00:00.000Z",
+          "endsAt": "2026-10-26T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-02",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-02T09:00:00.000Z",
+          "endsAt": "2026-11-02T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-09",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-09T09:00:00.000Z",
+          "endsAt": "2026-11-09T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-16",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-16T09:00:00.000Z",
+          "endsAt": "2026-11-16T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-23",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-23T09:00:00.000Z",
+          "endsAt": "2026-11-23T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-30",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-30T09:00:00.000Z",
+          "endsAt": "2026-11-30T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-07",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-07T09:00:00.000Z",
+          "endsAt": "2026-12-07T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-14",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-14T09:00:00.000Z",
+          "endsAt": "2026-12-14T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-7: a weekly London series started Monday 12 October 2026 on Monday and Thursday with count 4 is exactly 12, 15, 19 and 22 October",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "byWeekday": [1, 4],
+          "until": null,
+          "count": 4,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-01T00:00:00.000Z",
+        "end": "2027-02-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T08:00:00.000Z",
+          "endsAt": "2026-10-12T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-15T08:00:00.000Z",
+          "endsAt": "2026-10-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-19",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-19T08:00:00.000Z",
+          "endsAt": "2026-10-19T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-22",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-22T08:00:00.000Z",
+          "endsAt": "2026-10-22T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
+    },
+    {
+      "name": "CAL-129 AC-7: the epic's rule, every 2 weeks on Monday and Thursday, 10 times, from Monday 12 October 2026: 12, 15 October, 26, 29 October, 9, 12, 23, 26 November, 7, 10 December, and not 21 December",
+      "series": {
+        "id": "s1",
+        "title": "T",
+        "kindId": "k1",
+        "startsAt": "2026-10-12T08:00:00.000Z",
+        "endsAt": "2026-10-12T09:00:00.000Z",
+        "allDay": false,
+        "location": null,
+        "notes": null,
+        "recurrence": {
+          "freq": "weekly",
+          "interval": 2,
+          "byWeekday": [1, 4],
+          "until": null,
+          "count": 10,
+          "tz": "Europe/London"
+        }
+      },
+      "overrides": [],
+      "range": {
+        "start": "2026-10-01T00:00:00.000Z",
+        "end": "2027-02-01T00:00:00.000Z"
+      },
+      "expected": [
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-12T08:00:00.000Z",
+          "endsAt": "2026-10-12T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-15",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-15T08:00:00.000Z",
+          "endsAt": "2026-10-15T09:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-26",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-26T09:00:00.000Z",
+          "endsAt": "2026-10-26T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-10-29",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-10-29T09:00:00.000Z",
+          "endsAt": "2026-10-29T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-09",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-09T09:00:00.000Z",
+          "endsAt": "2026-11-09T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-12",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-12T09:00:00.000Z",
+          "endsAt": "2026-11-12T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-23",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-23T09:00:00.000Z",
+          "endsAt": "2026-11-23T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-11-26",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-11-26T09:00:00.000Z",
+          "endsAt": "2026-11-26T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-07",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-07T09:00:00.000Z",
+          "endsAt": "2026-12-07T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        },
+        {
+          "seriesId": "s1",
+          "occurrenceDate": "2026-12-10",
+          "title": "T",
+          "kindId": "k1",
+          "startsAt": "2026-12-10T09:00:00.000Z",
+          "endsAt": "2026-12-10T10:00:00.000Z",
+          "allDay": false,
+          "location": null,
+          "notes": null
+        }
+      ]
     }
   ]
 }
