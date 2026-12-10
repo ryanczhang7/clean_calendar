@@ -1840,6 +1840,27 @@ describe("CAL-134 a repeating event's name says how it repeats (AC-1 to AC-4)", 
         expect(chipName(series, LIVE)).toBe(HOTEL_NAME(part));
       },
     );
+
+    // R-2 (diff review round 1, finding 3): step 3 writes the start's wall
+    // day zero-padded. 2027-01-04T20:00Z is Tuesday 5 January 2027, 05:00,
+    // in Tokyo (and still 4 January in UTC): the day read in startTz is
+    // 2027-01-05, a single-digit month AND day.
+    it('no occurrenceDate and not dated, a yearly rule starting Tuesday 5 January 2027 in Tokyo: "repeats every year on 5 January"', () => {
+      const series = {
+        ...HOTEL,
+        startsAt: new Date("2027-01-04T20:00:00Z"),
+        endsAt: new Date("2027-01-05T20:00:00Z"),
+        startTz: "Asia/Tokyo",
+        recurrence: {
+          freq: "yearly" as const,
+          until: null,
+          tz: "Asia/Tokyo",
+        },
+      };
+      expect(chipName(series, LIVE)).toBe(
+        HOTEL_NAME("repeats every year on 5 January"),
+      );
+    });
   });
 
   // Block 4, second bullet (PO decision 5): a readable rule and no usable
@@ -1872,6 +1893,29 @@ describe("CAL-134 a repeating event's name says how it repeats (AC-1 to AC-4)", 
           startDate: "2026-02-30",
           endDate: "2026-02-30",
           recurrence: { freq: "daily" as const, until: null, tz },
+        },
+      ],
+      // R-1 (diff review round 1, finding 2): Block 2 itself cannot produce
+      // a day - no occurrenceDate, not dated, and the zone step 3 reads the
+      // start in is not a zone. The throw comes from the date, not the rule.
+      [
+        'a weekly series with no occurrenceDate, not dated, startTz "Mars/Phobos"',
+        {
+          ...HOTEL,
+          startTz: "Mars/Phobos",
+          recurrence: { freq: "weekly" as const, until: null, tz },
+        },
+      ],
+      [
+        'a weekly series with no occurrenceDate, not dated, no startTz and recurrence.tz "Mars/Phobos"',
+        {
+          ...HOTEL,
+          startTz: null,
+          recurrence: {
+            freq: "weekly" as const,
+            until: null,
+            tz: "Mars/Phobos",
+          },
         },
       ],
     ])(
