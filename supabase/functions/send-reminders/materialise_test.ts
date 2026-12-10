@@ -44,6 +44,17 @@ const LONDON_WEEKLY: Recurrence = {
   tz: "Europe/London",
 };
 
+/** CAL-130 Block 1's every-key rule: both ends, every v2 key. */
+const EVERY_KEY_RULE: Recurrence = {
+  freq: "weekly",
+  interval: 2,
+  byWeekday: [1, 4],
+  monthly: "last",
+  until: "2027-06-30",
+  count: 10,
+  tz: "Europe/London",
+};
+
 /** Monday 2 November 2026 08:00Z - Block 6's run. */
 const MON_0800 = new Date("2026-11-02T08:00:00.000Z");
 
@@ -197,7 +208,7 @@ Deno.test("expansionRange for Block 5's Saturday run is [09:55Z Saturday, 10:00Z
 
 // ================================================================ toRecurrence
 
-Deno.test("toRecurrence accepts daily, weekly and yearly with a tz and an until that is a date or null", () => {
+Deno.test("toRecurrence accepts daily, weekly, monthly and yearly with a tz and an until that is a date or null, and returns a v2 rule whole (CAL-130 Block 5)", () => {
   assertEquals(toRecurrence({ freq: "daily", until: null, tz: "UTC" }), {
     freq: "daily",
     until: null,
@@ -211,20 +222,31 @@ Deno.test("toRecurrence accepts daily, weekly and yearly with a tz and an until 
     toRecurrence({ freq: "yearly", until: null, tz: "America/Chicago" }),
     { freq: "yearly", until: null, tz: "America/Chicago" },
   );
+  // CAL-130: a monthly rule and the every-key rule are rules, returned whole.
+  assertEquals(
+    toRecurrence({ freq: "monthly", monthly: "last", until: null, tz: "UTC" }),
+    { freq: "monthly", monthly: "last", until: null, tz: "UTC" },
+    "a monthly rule",
+  );
+  assertEquals(
+    toRecurrence({ ...EVERY_KEY_RULE }),
+    EVERY_KEY_RULE,
+    "the every-key rule",
+  );
 });
 
-Deno.test("toRecurrence keeps only freq, until and tz - an extra jsonb key does not reach the expander", () => {
+Deno.test("toRecurrence drops a key it does not know - an extra jsonb key does not reach the expander", () => {
   assertEquals(
     toRecurrence({ freq: "weekly", until: null, tz: "UTC", byDay: ["MO"] }),
     { freq: "weekly", until: null, tz: "UTC" },
   );
 });
 
-Deno.test("toRecurrence rejects an array, a missing tz, freq monthly, and every other malformed value as null", () => {
+Deno.test("toRecurrence rejects an array, a missing tz, an unknown freq, and every other malformed value as null", () => {
   const cases: [string, unknown][] = [
     ["an array", [{ freq: "weekly", until: null, tz: "UTC" }]],
     ["a missing tz", { freq: "weekly", until: null }],
-    ['freq "monthly"', { freq: "monthly", until: null, tz: "UTC" }],
+    ['freq "hourly"', { freq: "hourly", until: null, tz: "UTC" }],
     ["a missing freq", { until: null, tz: "UTC" }],
     ["a numeric tz", { freq: "weekly", until: null, tz: 0 }],
     ["a numeric until", { freq: "weekly", until: 20261231, tz: "UTC" }],
@@ -712,24 +734,90 @@ Deno.test("AC-5: a soft-deleted template does not stop the next series being pla
 
 // ================================================================ plan: skipped
 
-Deno.test('a series whose recurrence is malformed is skipped with reason "recurrence", contributes nothing, and the next series is planned', () => {
-  const bad: SeriesRow = {
-    ...DAILY,
-    id: "s-bad",
-    recurrence: { freq: "monthly", until: null, tz: "UTC" },
-    reminders: [template("t-bad", 30), materialised("m-bad", "2026-11-02", 30)],
-  };
-  assertEquals(plan([bad, WEEKLY], MON_0800), {
-    inserts: [
+// CAL-130 AC-5 (Contract Block 3): every rule below is one today's narrowing
+// parser ACCEPTED - it kept freq, until and tz and dropped the bad key - so the
+// series was served as plain weekly. The one parser refuses each.
+const UNREADABLE_RULES: [string, Record<string, unknown>][] = [
+  ["an interval of 0", { freq: "weekly", interval: 0, until: null, tz: "UTC" }],
+  [
+    "a byWeekday entry of 9",
+    { freq: "weekly", byWeekday: [1, 9], until: null, tz: "UTC" },
+  ],
+  ["a count of 0", { freq: "weekly", count: 0, until: null, tz: "UTC" }],
+  ["a count of null", { freq: "weekly", count: null, until: null, tz: "UTC" }],
+  [
+    'monthly "first" on a weekly rule',
+    { freq: "weekly", monthly: "first", until: null, tz: "UTC" },
+  ],
+];
+
+/** String(err.message) of what `expand` throws for an unknown zone, read from
+ *  the expander itself rather than pinning a runtime's wording. */
+function unknownZoneMessage(tz: string): string {
+  try {
+    expand(
       {
-        event_id: "s-weekly",
-        occurrence_date: "2026-11-02",
-        minutes_before: 30,
+        id: "s-mars",
+        title: "x",
+        kindId: "k",
+        startsAt: new Date("2026-11-02T08:30:00Z"),
+        endsAt: new Date("2026-11-02T09:30:00Z"),
+        allDay: false,
+        location: null,
+        notes: null,
+        recurrence: { freq: "daily", until: null, tz },
       },
-    ],
-    candidates: [],
-    skipped: [{ seriesId: "s-bad", reason: "recurrence" }],
-  });
+      [],
+      { start: MON_0800, end: new Date("2026-11-04T08:00:00Z") },
+    );
+  } catch (err) {
+    return String((err as Error).message);
+  }
+  return "";
+}
+
+Deno.test('CAL-130 AC-5: a series whose rule the scheduler cannot read is skipped with reason "recurrence" and contributes nothing; an unknown zone is still skipped with its message; the healthy series is served', () => {
+  const message = unknownZoneMessage("Mars/Olympus");
+  assertEquals(
+    message.includes("Mars/Olympus"),
+    true,
+    `expand did not throw a message naming the zone: "${message}"`,
+  );
+  const mars: SeriesRow = {
+    ...DAILY,
+    id: "s-mars",
+    recurrence: { freq: "daily", until: null, tz: "Mars/Olympus" },
+    reminders: [template("t-mars", 30)],
+  };
+  for (const [label, rule] of UNREADABLE_RULES) {
+    const bad: SeriesRow = {
+      ...DAILY,
+      id: "s-bad",
+      recurrence: rule,
+      reminders: [
+        template("t-bad", 30),
+        materialised("m-bad", "2026-11-02", 30),
+      ],
+    };
+    assertEquals(
+      plan([bad, mars, WEEKLY], MON_0800),
+      {
+        inserts: [
+          {
+            event_id: "s-weekly",
+            occurrence_date: "2026-11-02",
+            minutes_before: 30,
+          },
+        ],
+        candidates: [],
+        skipped: [
+          { seriesId: "s-bad", reason: "recurrence" },
+          { seriesId: "s-mars", reason: message },
+        ],
+      },
+      `${label}: s-bad must be skipped as "recurrence", with no insert and no candidate`,
+    );
+  }
 });
 
 Deno.test("a series in an unknown zone is skipped with the expander's message, contributes nothing, and the next series is planned", () => {
@@ -1201,4 +1289,120 @@ Deno.test("CAL-125 Block 5: a DATED series whose start_tz isZone refuses is not 
   assertEquals(payload.startTz, null);
   assertEquals("startDate" in payload, false);
   assertEquals(payload.startsAt, "2027-03-14T00:00:00.000Z");
+});
+
+// ================================================================ CAL-130
+//
+// CAL-130 Contract Block 3: the scheduler reads the one parser's rule and
+// hands the expander every key. AC-4 and AC-6 are SETTLED: the dates are
+// Block 7's, read out, not derived. Each run sees 48 hours ahead, so one run
+// a day at 08:00Z cannot miss an occurrence at 10:00Z; after each run its
+// inserts are added to the row as materialised rows, as the database would
+// hold them, so a later run does not insert the same date again.
+
+Deno.test("CAL-130 Block 3: toSeries hands the expander the rule it was given, every key", () => {
+  const row = seriesRow({
+    id: "s-every",
+    starts_at: "2026-11-02T10:00:00+00:00",
+    ends_at: "2026-11-02T11:00:00+00:00",
+    recurrence: EVERY_KEY_RULE,
+  });
+  assertEquals(toSeries(row, EVERY_KEY_RULE).recurrence, EVERY_KEY_RULE);
+});
+
+/** One `plan` per day at 08:00Z from `first` to `last` inclusive. */
+function materialiseDaily(
+  row: SeriesRow,
+  first: string,
+  last: string,
+): { runs: number; inserts: NewReminder[]; skipped: unknown[] } {
+  const inserts: NewReminder[] = [];
+  const skipped: unknown[] = [];
+  let runs = 0;
+  const end = new Date(last).getTime();
+  for (let t = new Date(first).getTime(); t <= end; t += 24 * HOUR) {
+    const p = plan([row], new Date(t));
+    runs += 1;
+    skipped.push(...p.skipped);
+    for (const ins of p.inserts) {
+      inserts.push(ins);
+      row.reminders.push(
+        materialised(
+          `m-${ins.occurrence_date}`,
+          ins.occurrence_date,
+          ins.minutes_before,
+        ),
+      );
+    }
+  }
+  return { runs, inserts, skipped };
+}
+
+Deno.test("CAL-130 AC-4: every 2 weeks on Monday and Thursday, 4 times - one reminder row for each of 2, 5, 16 and 19 November and no other", () => {
+  const row = seriesRow({
+    id: "s-custom",
+    starts_at: "2026-11-02T10:00:00+00:00",
+    ends_at: "2026-11-02T11:00:00+00:00",
+    recurrence: {
+      freq: "weekly",
+      interval: 2,
+      byWeekday: [1, 4],
+      count: 4,
+      until: null,
+      tz: "UTC",
+    },
+    reminders: [template("t-custom", 30)],
+  });
+  const got = materialiseDaily(
+    row,
+    "2026-11-01T08:00:00.000Z",
+    "2026-12-05T08:00:00.000Z",
+  );
+  assertEquals(got.runs, 35, "the loop is Block 3's 35 daily runs");
+  assertEquals(got.inserts, [
+    { event_id: "s-custom", occurrence_date: "2026-11-02", minutes_before: 30 },
+    { event_id: "s-custom", occurrence_date: "2026-11-05", minutes_before: 30 },
+    { event_id: "s-custom", occurrence_date: "2026-11-16", minutes_before: 30 },
+    { event_id: "s-custom", occurrence_date: "2026-11-19", minutes_before: 30 },
+  ]);
+  assertEquals(got.skipped, [], "no run skips the series");
+});
+
+Deno.test("CAL-130 AC-6: the last Friday of every month - one reminder row for each of 30 October, 27 November, 25 December and 29 January and no other", () => {
+  const row = seriesRow({
+    id: "s-last-friday",
+    starts_at: "2026-10-30T10:00:00+00:00",
+    ends_at: "2026-10-30T11:00:00+00:00",
+    recurrence: { freq: "monthly", monthly: "last", until: null, tz: "UTC" },
+    reminders: [template("t-last-friday", 30)],
+  });
+  const got = materialiseDaily(
+    row,
+    "2026-10-29T08:00:00.000Z",
+    "2027-01-31T08:00:00.000Z",
+  );
+  assertEquals(got.runs, 95, "the loop is daily from 29 October to 31 January");
+  assertEquals(got.inserts, [
+    {
+      event_id: "s-last-friday",
+      occurrence_date: "2026-10-30",
+      minutes_before: 30,
+    },
+    {
+      event_id: "s-last-friday",
+      occurrence_date: "2026-11-27",
+      minutes_before: 30,
+    },
+    {
+      event_id: "s-last-friday",
+      occurrence_date: "2026-12-25",
+      minutes_before: 30,
+    },
+    {
+      event_id: "s-last-friday",
+      occurrence_date: "2027-01-29",
+      minutes_before: 30,
+    },
+  ]);
+  assertEquals(got.skipped, [], "no run skips the series");
 });

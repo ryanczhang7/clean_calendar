@@ -140,7 +140,8 @@ describe("events rows map to camelCase domain objects and back (AC-1)", () => {
   );
 
   test.each([
-    ["an unknown freq", { freq: "monthly", until: null, tz: "UTC" }],
+    // CAL-130 Block 5: "monthly" is a frequency now; an unknown one is "hourly".
+    ["an unknown freq", { freq: "hourly", until: null, tz: "UTC" }],
     ["a missing tz", { freq: "daily", until: null }],
     ["a non-string tz", { freq: "daily", until: null, tz: 1 }],
     ["a missing freq", { until: null, tz: "UTC" }],
@@ -152,6 +153,97 @@ describe("events rows map to camelCase domain objects and back (AC-1)", () => {
     (_, recurrence) => {
       const row = { ...eventRowFull, recurrence };
       expect(toEvent(row).recurrence).toBeNull();
+    },
+  );
+});
+
+// CAL-130 Contract Block 2. The row mapping reads a stored rule through the
+// one parser (shared/recurrence.ts) and writes `event.recurrence` back as it
+// is. "Mapped and back" is fromEvent(toEvent(row)) (## Notes, Testability).
+
+/** Block 1's every-key rule: both ends, every v2 key. */
+const EVERY_KEY_RULE = {
+  freq: "weekly",
+  interval: 2,
+  byWeekday: [1, 4],
+  monthly: "last",
+  until: "2027-06-30",
+  count: 10,
+  tz: "Europe/London",
+};
+
+const MONTHLY_NTH_RULE = {
+  freq: "monthly",
+  interval: 3,
+  monthly: "nth",
+  count: 12,
+  until: null,
+  tz: "America/Chicago",
+};
+
+describe("a v2 rule survives the row mapping whole (CAL-130 AC-1, Block 2)", () => {
+  test.each([
+    ["the every-key rule", EVERY_KEY_RULE],
+    ["every 3 months on the nth weekday, 12 times", MONTHLY_NTH_RULE],
+  ])(
+    "%s: toEvent keeps every key, and fromEvent(toEvent(row)) writes back what was stored",
+    (_, rule) => {
+      const row = { ...eventRowFull, recurrence: rule };
+      expect(toEvent(row).recurrence).toStrictEqual(rule);
+      expect(
+        roundTripMismatches(row, fromEvent(toEvent(row)), EVENT_INSTANTS),
+      ).toStrictEqual([]);
+    },
+  );
+});
+
+describe("a v1 rule is written back unchanged, key for key (CAL-130 AC-2, Block 2)", () => {
+  test.each([
+    ["daily", { tz: "UTC", freq: "daily", until: null }],
+    [
+      "weekly with an until",
+      { tz: "Europe/London", freq: "weekly", until: "2026-12-31" },
+    ],
+    ["yearly", { tz: "America/Chicago", freq: "yearly", until: null }],
+  ])(
+    "a v1 %s rule maps and writes back with exactly freq, tz and until",
+    (_, rule) => {
+      const row = { ...eventRowFull, recurrence: rule };
+      expect(toEvent(row).recurrence).toStrictEqual(rule);
+      const back = fromEvent(toEvent(row));
+      expect(roundTripMismatches(row, back, EVENT_INSTANTS)).toStrictEqual([]);
+      expect(
+        Object.keys(back.recurrence as Record<string, unknown>).sort(),
+      ).toStrictEqual(["freq", "tz", "until"]);
+    },
+  );
+});
+
+describe("a malformed rule keeps the event, shown as not repeating (CAL-130 AC-3, Block 2)", () => {
+  test.each([
+    ['an unknown freq ("hourly")', { freq: "hourly", until: null, tz: "UTC" }],
+    [
+      "an interval of 0",
+      { freq: "weekly", interval: 0, until: null, tz: "UTC" },
+    ],
+    [
+      "a byWeekday entry of 9",
+      { freq: "weekly", byWeekday: [1, 9], until: null, tz: "UTC" },
+    ],
+    ["a count of 0", { freq: "weekly", count: 0, until: null, tz: "UTC" }],
+    [
+      "a count of null",
+      { freq: "weekly", count: null, until: null, tz: "UTC" },
+    ],
+    [
+      'a monthly value "first"',
+      { freq: "monthly", monthly: "first", until: null, tz: "UTC" },
+    ],
+  ])(
+    "%s: toEvent does not throw, every other field is as stored, and recurrence is null",
+    (_, rule) => {
+      const row = { ...eventRowFull, recurrence: rule };
+      expect(toEvent(row)).toStrictEqual({ ...eventFull, recurrence: null });
     },
   );
 });
