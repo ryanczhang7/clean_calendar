@@ -680,7 +680,9 @@ const TIMED = {
 // ---------------------------------------------------------------------------
 
 describe("AC-1: the new constraints and triggers", () => {
-  it("events has events_dates_ordered CHECK ((end_date >= start_date)) beside its three v1 checks, unchanged", async () => {
+  // CAL-135 Block 7: 0007 adds events_details_is_object, so the complete
+  // list names it too (in conname order, after events_dates_ordered).
+  it("events has events_dates_ordered CHECK ((end_date >= start_date)) beside its three v1 checks, unchanged, and 0007's events_details_is_object", async () => {
     const rows = await sql(env)<{ conname: string; def: string }[]>`
       select conname, pg_get_constraintdef(oid) as def from pg_constraint
       where conrelid = 'public.events'::regclass and contype = 'c'
@@ -688,6 +690,10 @@ describe("AC-1: the new constraints and triggers", () => {
     expect(rows.map((r) => [r.conname, r.def])).toEqual([
       ["events_check", "CHECK ((ends_at > starts_at))"],
       ["events_dates_ordered", "CHECK ((end_date >= start_date))"],
+      [
+        "events_details_is_object",
+        "CHECK ((jsonb_typeof(details) = 'object'::text))",
+      ],
       [
         "events_origin_check",
         "CHECK ((origin = ANY (ARRAY['manual'::text, 'capture'::text])))",
@@ -699,13 +705,18 @@ describe("AC-1: the new constraints and triggers", () => {
     ]);
   });
 
-  it("event_overrides has exactly one check, event_overrides_dates_ordered CHECK ((end_date >= start_date))", async () => {
+  // CAL-135 Block 7: 0007 adds event_overrides_details_is_object.
+  it("event_overrides has exactly two checks, event_overrides_dates_ordered CHECK ((end_date >= start_date)) and 0007's event_overrides_details_is_object", async () => {
     const rows = await sql(env)<{ conname: string; def: string }[]>`
       select conname, pg_get_constraintdef(oid) as def from pg_constraint
       where conrelid = 'public.event_overrides'::regclass and contype = 'c'
       order by conname`;
     expect(rows.map((r) => [r.conname, r.def])).toEqual([
       ["event_overrides_dates_ordered", "CHECK ((end_date >= start_date))"],
+      [
+        "event_overrides_details_is_object",
+        "CHECK ((jsonb_typeof(details) = 'object'::text))",
+      ],
     ]);
   });
 

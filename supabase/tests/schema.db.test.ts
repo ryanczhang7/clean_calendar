@@ -64,6 +64,8 @@ const COLUMNS: Record<(typeof ALL_TABLES)[number], Col[]> = {
     ["sort_order", INT, "NO"],
     ["is_default", BOOL, "NO"],
     ["deleted_at", TS, "YES"],
+    // CAL-135 Block 1 (migration 0007): the kind's booking type, expand-only.
+    ["template", TEXT, "YES"],
   ],
   events: [
     ...COMMON,
@@ -83,6 +85,8 @@ const COLUMNS: Record<(typeof ALL_TABLES)[number], Col[]> = {
     ["end_date", DATE, "YES"],
     ["start_tz", TEXT, "YES"],
     ["end_tz", TEXT, "YES"],
+    // CAL-135 Block 1 (migration 0007): booking details, expand-only.
+    ["details", JSONB, "YES"],
   ],
   event_overrides: [
     ...COMMON,
@@ -101,6 +105,8 @@ const COLUMNS: Record<(typeof ALL_TABLES)[number], Col[]> = {
     ["end_date", DATE, "YES"],
     ["start_tz", TEXT, "YES"],
     ["end_tz", TEXT, "YES"],
+    // CAL-135 Block 1 (migration 0007): booking details, expand-only.
+    ["details", JSONB, "YES"],
   ],
   reminders: [
     ...COMMON,
