@@ -2213,3 +2213,831 @@ describe("CAL-127: the fixture carries the story's own cases (Block 6, AC-7)", (
     expect(missing).toStrictEqual([]);
   });
 });
+
+// --- CAL-128: chosen weekdays, and the nth or last weekday of the month ----
+//
+// Contract Blocks 1-7 (story docs/backlog/stories/CAL-128.md). Every expected
+// value is read out of the Contract (computed there by plain calendar
+// arithmetic from the published offsets of London and New York), and was
+// re-checked in RED by a throwaway script outside the tree that does not use
+// the expander. Weekdays are 0 (Sunday) to 6 (Saturday), PO decision 1. A week
+// runs Monday to Sunday (design/layout.md), PO decision 6. Nothing reads the
+// host zone.
+
+// Block 1: `Recurrence` gains optional `byWeekday` and `monthly`. Both are
+// pinned at compile time by the object literals these two helpers build. A
+// key that is absent is omitted, never set to undefined.
+function weekdays(
+  byWeekday: readonly number[],
+  interval?: number,
+  opts: { until?: string | null; tz?: string } = {},
+): Recurrence {
+  const until = opts.until ?? null;
+  const tz = opts.tz ?? LONDON;
+  return interval === undefined
+    ? { freq: "weekly", byWeekday, until, tz }
+    : { freq: "weekly", interval, byWeekday, until, tz };
+}
+
+function nthOrLast(
+  monthly: "date" | "nth" | "last",
+  interval?: number,
+  opts: { until?: string | null; tz?: string } = {},
+): Recurrence {
+  const until = opts.until ?? null;
+  const tz = opts.tz ?? LONDON;
+  return interval === undefined
+    ? { freq: MONTHLY, monthly, until, tz }
+    : { freq: MONTHLY, interval, monthly, until, tz };
+}
+
+/** London 09:00-10:00 local on `date`: 08:00Z on BST, 09:00Z on GMT. */
+function london(date: string, bst: boolean, title = "T"): Wire<Occurrence> {
+  const h = bst ? "08" : "09";
+  const e = bst ? "09" : "10";
+  return timedAt(
+    date,
+    `${date}T${h}:00:00.000Z`,
+    `${date}T${e}:00:00.000Z`,
+    title,
+  );
+}
+
+// Rule A of Block 2: London, Monday 12 October 2026 09:00-10:00.
+const MON_12_OCT = [
+  "2026-10-12T08:00:00.000Z",
+  "2026-10-12T09:00:00.000Z",
+] as const;
+// Wednesday 14 October 2026 09:00-10:00 London (rule E).
+const WED_14_OCT = [
+  "2026-10-14T08:00:00.000Z",
+  "2026-10-14T09:00:00.000Z",
+] as const;
+
+describe("CAL-128: a weekly series on chosen weekdays (Block 2, AC-1, AC-5)", () => {
+  it("rule A with byWeekday written [4, 1, 4] is the set {Monday, Thursday}: exactly 12, 15, 19, 22 October (08:00Z), 26, 29 October, 2, 5 November (09:00Z), and no date twice", () => {
+    const s = timed(...MON_12_OCT, weekdays([4, 1, 4]));
+    expect(
+      run(s, range("2026-10-01T00:00:00.000Z", "2026-11-09T00:00:00.000Z")),
+    ).toStrictEqual([
+      london("2026-10-12", true),
+      london("2026-10-15", true),
+      london("2026-10-19", true),
+      london("2026-10-22", true),
+      london("2026-10-26", false),
+      london("2026-10-29", false),
+      london("2026-11-02", false),
+      london("2026-11-05", false),
+    ]);
+  });
+
+  it("AC-5 (rule E2): byWeekday [1, 4] with interval 2, started Wednesday 14 October, gives the start and its Wednesday again in the next on-week: 14, 15 October (08:00Z), 26, 28, 29 October (09:00Z)", () => {
+    const s = timed(...WED_14_OCT, weekdays([1, 4], 2));
+    expect(
+      run(s, range("2026-10-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z")),
+    ).toStrictEqual([
+      london("2026-10-14", true),
+      london("2026-10-15", true),
+      london("2026-10-26", false),
+      london("2026-10-28", false),
+      london("2026-10-29", false),
+    ]);
+  });
+
+  it("the start's weekday is read in the series' zone: stored 1 February 2026 04:30Z, New York, it is 23:30 Saturday 31 January, so byWeekday [1] interval 2 gives Saturday 31 January, Monday 9 February and Saturday 14 February (local)", () => {
+    const s = timed(
+      "2026-02-01T04:30:00.000Z",
+      "2026-02-01T05:00:00.000Z",
+      weekdays([1], 2, { tz: NEW_YORK }),
+    );
+    expect(
+      run(s, range("2026-01-25T00:00:00.000Z", "2026-02-16T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-01-31",
+        "2026-02-01T04:30:00.000Z",
+        "2026-02-01T05:00:00.000Z",
+      ),
+      timedAt(
+        "2026-02-09",
+        "2026-02-10T04:30:00.000Z",
+        "2026-02-10T05:00:00.000Z",
+      ),
+      timedAt(
+        "2026-02-14",
+        "2026-02-15T04:30:00.000Z",
+        "2026-02-15T05:00:00.000Z",
+      ),
+    ]);
+  });
+
+  // These compare a weekday rule with its v1 twin and pass on arrival
+  // (today's expander ignores byWeekday). Earned by DV-4's group in GATES.
+  it.each<[string, readonly number[]]>([
+    ["an empty byWeekday", []],
+    ["byWeekday holding only the start's weekday (Monday)", [1]],
+  ])(
+    "%s expands exactly as the v1 weekly rule with no byWeekday key, interval 1 and 2",
+    (_label, byWeekday) => {
+      const r = range("2026-10-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z");
+      for (const interval of [undefined, 2]) {
+        const got = run(timed(...MON_12_OCT, weekdays(byWeekday, interval)), r);
+        expect(got.length).toBeGreaterThan(1);
+        expect(got).toStrictEqual(
+          run(timed(...MON_12_OCT, rule("weekly", interval)), r),
+        );
+      }
+    },
+  );
+
+  it("a dated all-day two-day series on Monday and Tuesday (dated 12 to 13 October) gives overlapping occurrences, each generated on its own and none merged: 12-13, 13-14 and 19-20 October", () => {
+    const s = datedSeries("2026-10-12", "2026-10-13", weekdays([1, 2]));
+    expect(
+      run(s, range("2026-10-12T00:00:00.000Z", "2026-10-20T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2026-10-12", "2026-10-13"),
+      datedAt("2026-10-13", "2026-10-14"),
+      datedAt("2026-10-19", "2026-10-20"),
+    ]);
+  });
+});
+
+describe("CAL-128: a monthly series on the nth or last weekday (Block 3, AC-2, AC-3, AC-4)", () => {
+  const YEAR_2026 = range(
+    "2026-01-01T00:00:00.000Z",
+    "2027-01-01T00:00:00.000Z",
+  );
+  const TUE_13_JAN = [
+    "2026-01-13T09:00:00.000Z",
+    "2026-01-13T10:00:00.000Z",
+  ] as const;
+  const FRI_30_JAN = [
+    "2026-01-30T09:00:00.000Z",
+    "2026-01-30T10:00:00.000Z",
+  ] as const;
+
+  it("AC-2: nth from the second Tuesday (13 January 2026) with interval 3 gives 13 January (09:00Z), 14 April, 14 July and 13 October (08:00Z)", () => {
+    const s = timed(...TUE_13_JAN, nthOrLast("nth", 3));
+    expect(run(s, YEAR_2026)).toStrictEqual([
+      london("2026-01-13", false),
+      london("2026-04-14", true),
+      london("2026-07-14", true),
+      london("2026-10-13", true),
+    ]);
+  });
+
+  // R-1 (diff review round 1, finding 1): a start on day 14, a multiple of
+  // 7, is the second Tuesday (days 8-14, Block 3), not the third.
+  it("AC-2: nth from Tuesday 14 April 2026 (day 14, the second Tuesday) gives exactly 14 April, 12 May, 9 June and 14 July (08:00Z), never the third Tuesday", () => {
+    const s = timed(
+      "2026-04-14T08:00:00.000Z",
+      "2026-04-14T09:00:00.000Z",
+      nthOrLast("nth"),
+    );
+    expect(
+      run(s, range("2026-04-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      london("2026-04-14", true),
+      london("2026-05-12", true),
+      london("2026-06-09", true),
+      london("2026-07-14", true),
+    ]);
+  });
+
+  it("AC-3: nth from the fifth Friday (30 January 2026) with interval 2, over January 2026 to February 2027, gives 30 January, 29 May, 31 July 2026 and 29 January 2027: March, September and November are skipped, not replaced, and the step is not re-anchored", () => {
+    const s = timed(...FRI_30_JAN, nthOrLast("nth", 2));
+    expect(
+      dates(
+        expand(
+          s,
+          [],
+          range("2026-01-01T00:00:00.000Z", "2027-03-01T00:00:00.000Z"),
+        ),
+      ),
+    ).toStrictEqual(["2026-01-30", "2026-05-29", "2026-07-31", "2027-01-29"]);
+  });
+
+  it("AC-3: the fifth-Friday series over February to April 2026 (no fifth Friday) returns [] and returns: the search is bounded by the range, not by finding a date", () => {
+    const s = timed(...FRI_30_JAN, nthOrLast("nth"));
+    expect(
+      run(s, range("2026-02-01T00:00:00.000Z", "2026-05-01T00:00:00.000Z")),
+    ).toStrictEqual([]);
+  });
+
+  it("AC-4: last from 30 January 2026 with interval 3, to February 2027, gives 30 January, 24 April, 31 July, 30 October 2026 and 29 January 2027", () => {
+    const s = timed(...FRI_30_JAN, nthOrLast("last", 3));
+    expect(
+      dates(
+        expand(
+          s,
+          [],
+          range("2026-01-01T00:00:00.000Z", "2027-02-01T00:00:00.000Z"),
+        ),
+      ),
+    ).toStrictEqual([
+      "2026-01-30",
+      "2026-04-24",
+      "2026-07-31",
+      "2026-10-30",
+      "2027-01-29",
+    ]);
+  });
+
+  it("AC-4: fourth is not last - from Tuesday 27 January 2026 (the fourth and the last Tuesday), nth gives 24 March and last gives 31 March, over January to April 2026", () => {
+    const r = range("2026-01-01T00:00:00.000Z", "2026-05-01T00:00:00.000Z");
+    const start = [
+      "2026-01-27T09:00:00.000Z",
+      "2026-01-27T10:00:00.000Z",
+    ] as const;
+    expect(
+      dates(expand(timed(...start, nthOrLast("nth")), [], r)),
+    ).toStrictEqual(["2026-01-27", "2026-02-24", "2026-03-24", "2026-04-28"]);
+    expect(
+      dates(expand(timed(...start, nthOrLast("last")), [], r)),
+    ).toStrictEqual(["2026-01-27", "2026-02-24", "2026-03-31", "2026-04-28"]);
+  });
+
+  it("PO decision 3: last from a start that is not the last such weekday (Friday 9 January 2026, the second) occurs on its start, then on the last Friday of each later month - 27 February, 27 March, 24 April - and not on 30 January", () => {
+    const s = timed(
+      "2026-01-09T09:00:00.000Z",
+      "2026-01-09T10:00:00.000Z",
+      nthOrLast("last"),
+    );
+    expect(
+      dates(
+        expand(
+          s,
+          [],
+          range("2026-01-01T00:00:00.000Z", "2026-05-01T00:00:00.000Z"),
+        ),
+      ),
+    ).toStrictEqual(["2026-01-09", "2026-02-27", "2026-03-27", "2026-04-24"]);
+  });
+
+  it("the weekday and the ordinal are read in the series' zone: stored 1 February 2026 04:30Z, New York, nth is the fifth Saturday (23:30 on 31 January), giving 31 January, 30 May, 29 August and 31 October (local)", () => {
+    const s = timed(
+      "2026-02-01T04:30:00.000Z",
+      "2026-02-01T05:00:00.000Z",
+      nthOrLast("nth", undefined, { tz: NEW_YORK }),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-01-31",
+        "2026-02-01T04:30:00.000Z",
+        "2026-02-01T05:00:00.000Z",
+      ),
+      timedAt(
+        "2026-05-30",
+        "2026-05-31T03:30:00.000Z",
+        "2026-05-31T04:00:00.000Z",
+      ),
+      timedAt(
+        "2026-08-29",
+        "2026-08-30T03:30:00.000Z",
+        "2026-08-30T04:00:00.000Z",
+      ),
+      timedAt(
+        "2026-10-31",
+        "2026-11-01T03:30:00.000Z",
+        "2026-11-01T04:00:00.000Z",
+      ),
+    ]);
+  });
+
+  it("AC-6: a dated all-day nth series dated Sunday 22 February 2026 (the fourth Sunday) gives 22 February, 22 March and 26 April by dates alone", () => {
+    const s = datedSeries("2026-02-22", "2026-02-22", nthOrLast("nth"));
+    expect(
+      run(s, range("2026-02-01T00:00:00.000Z", "2026-05-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2026-02-22", "2026-02-22"),
+      datedAt("2026-03-22", "2026-03-22"),
+      datedAt("2026-04-26", "2026-04-26"),
+    ]);
+  });
+});
+
+describe("CAL-128: all-day and timed weekday rules across a clock change (Block 6, AC-6)", () => {
+  it("a not-dated whole-day London row (local midnights 18 October 23:00Z to 19 October 23:00Z) on Monday and Thursday stays on whole local days across 25 October: 19 and 22 October at 23:00Z the evening before, 26 and 29 October at 00:00Z", () => {
+    const s: Series = {
+      ...timed(
+        "2026-10-18T23:00:00.000Z",
+        "2026-10-19T23:00:00.000Z",
+        weekdays([1, 4]),
+      ),
+      allDay: true,
+    };
+    const whole = (d: string, from: string, to: string): Wire<Occurrence> => ({
+      ...timedAt(d, from, to),
+      allDay: true,
+    });
+    expect(
+      run(s, range("2026-10-18T00:00:00.000Z", "2026-10-31T00:00:00.000Z")),
+    ).toStrictEqual([
+      whole(
+        "2026-10-19",
+        "2026-10-18T23:00:00.000Z",
+        "2026-10-19T23:00:00.000Z",
+      ),
+      whole(
+        "2026-10-22",
+        "2026-10-21T23:00:00.000Z",
+        "2026-10-22T23:00:00.000Z",
+      ),
+      whole(
+        "2026-10-26",
+        "2026-10-26T00:00:00.000Z",
+        "2026-10-27T00:00:00.000Z",
+      ),
+      whole(
+        "2026-10-29",
+        "2026-10-29T00:00:00.000Z",
+        "2026-10-30T00:00:00.000Z",
+      ),
+    ]);
+  });
+});
+
+describe("CAL-128: a malformed byWeekday or monthly throws a RangeError; a key on another frequency is not read (Block 4, PO decisions 2 and 4)", () => {
+  const badWeekdays: [string, unknown][] = [
+    ["the number 1", 1],
+    ['the string "MO"', "MO"],
+    ["[7]", [7]],
+    ["[-1]", [-1]],
+    ["[1.5]", [1.5]],
+    ["[NaN]", [Number.NaN]],
+    ['["1"]', ["1"]],
+  ];
+  const badMonthly: [string, unknown][] = [
+    ['"first"', "first"],
+    ['"NTH"', "NTH"],
+    ['""', ""],
+    ["5", 5],
+  ];
+  const asWeekdays = (v: unknown) => v as readonly number[];
+  const asMonthly = (v: unknown) => v as "date" | "nth" | "last";
+
+  it.each(badWeekdays)(
+    "byWeekday %s on a timed weekly series throws RangeError",
+    (_label, v) => {
+      const s = timed(...MON_12_OCT, weekdays(asWeekdays(v)));
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2026-10-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  it.each(badWeekdays)(
+    "byWeekday %s on a dated all-day weekly series throws RangeError",
+    (_label, v) => {
+      const s = datedSeries(
+        "2026-10-12",
+        "2026-10-12",
+        weekdays(asWeekdays(v)),
+      );
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2026-10-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  it.each(badWeekdays)(
+    "byWeekday %s throws before generating anything: over a range wholly before the series too",
+    (_label, v) => {
+      const s = timed(...MON_12_OCT, weekdays(asWeekdays(v)));
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2025-01-01T00:00:00.000Z", "2025-02-01T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  it.each(badMonthly)(
+    "monthly %s on a timed monthly series throws RangeError",
+    (_label, v) => {
+      const s = timed(
+        "2026-01-13T09:00:00.000Z",
+        "2026-01-13T10:00:00.000Z",
+        nthOrLast(asMonthly(v)),
+      );
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  it.each(badMonthly)(
+    "monthly %s on a dated all-day monthly series throws RangeError",
+    (_label, v) => {
+      const s = datedSeries(
+        "2026-01-13",
+        "2026-01-13",
+        nthOrLast(asMonthly(v)),
+      );
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  it.each(badMonthly)(
+    "monthly %s throws before generating anything: over a range wholly before the series too",
+    (_label, v) => {
+      const s = timed(
+        "2026-01-13T09:00:00.000Z",
+        "2026-01-13T10:00:00.000Z",
+        nthOrLast(asMonthly(v)),
+      );
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2025-01-01T00:00:00.000Z", "2025-02-01T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  // The tests below pass on arrival: today's expander reads neither key.
+  // DV-4 earns the group in GATES by mutating "date" to read as "nth".
+  it('monthly "date" is the default: a London series started 31 January 2026 gives CAL-127\'s seven 31sts of 2026', () => {
+    const s = timed(
+      "2026-01-31T09:00:00.000Z",
+      "2026-01-31T10:00:00.000Z",
+      nthOrLast("date"),
+    );
+    expect(
+      dates(
+        expand(
+          s,
+          [],
+          range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+        ),
+      ),
+    ).toStrictEqual([
+      "2026-01-31",
+      "2026-03-31",
+      "2026-05-31",
+      "2026-07-31",
+      "2026-08-31",
+      "2026-10-31",
+      "2026-12-31",
+    ]);
+  });
+
+  it.each<[string, Recurrence, Recurrence, Range]>([
+    [
+      "byWeekday [1, 4] on a daily rule",
+      { freq: "daily", byWeekday: [1, 4], until: null, tz: LONDON },
+      rule("daily"),
+      range("2026-10-12T00:00:00.000Z", "2026-10-20T00:00:00.000Z"),
+    ],
+    [
+      'the malformed byWeekday "MO" on a daily rule (not read, so not checked)',
+      {
+        freq: "daily",
+        byWeekday: asWeekdays("MO"),
+        until: null,
+        tz: LONDON,
+      },
+      rule("daily"),
+      range("2026-10-12T00:00:00.000Z", "2026-10-20T00:00:00.000Z"),
+    ],
+    [
+      "byWeekday [1, 4] on a monthly rule",
+      { freq: MONTHLY, byWeekday: [1, 4], until: null, tz: LONDON },
+      rule(MONTHLY),
+      range("2026-10-01T00:00:00.000Z", "2027-04-01T00:00:00.000Z"),
+    ],
+    [
+      'monthly "nth" on a weekly rule',
+      { freq: "weekly", monthly: "nth", until: null, tz: LONDON },
+      rule("weekly"),
+      range("2026-10-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+    ],
+    [
+      'the malformed monthly "first" on a weekly rule (not read, so not checked)',
+      {
+        freq: "weekly",
+        monthly: asMonthly("first"),
+        until: null,
+        tz: LONDON,
+      },
+      rule("weekly"),
+      range("2026-10-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+    ],
+    [
+      'monthly "last" on a yearly rule',
+      { freq: "yearly", monthly: "last", until: null, tz: LONDON },
+      rule("yearly"),
+      range("2026-01-01T00:00:00.000Z", "2030-01-01T00:00:00.000Z"),
+    ],
+  ])(
+    "%s expands exactly as the rule without it, and does not throw",
+    (_label, withKey, without, r) => {
+      const got = run(timed(...MON_12_OCT, withKey), r);
+      expect(got.length).toBeGreaterThan(1);
+      expect(got).toStrictEqual(run(timed(...MON_12_OCT, without), r));
+    },
+  );
+});
+
+describe("CAL-128: until and overrides on a weekday rule (Block 4)", () => {
+  const r = range("2026-10-01T00:00:00.000Z", "2026-11-09T00:00:00.000Z");
+
+  it("until is inclusive on occurrenceDate: rule A until 22 October ends with Thursday 22 October; until 21 October ends with Monday 19 October", () => {
+    expect(
+      dates(
+        expand(
+          timed(
+            ...MON_12_OCT,
+            weekdays([1, 4], undefined, { until: "2026-10-22" }),
+          ),
+          [],
+          r,
+        ),
+      ),
+    ).toStrictEqual(["2026-10-12", "2026-10-15", "2026-10-19", "2026-10-22"]);
+    expect(
+      dates(
+        expand(
+          timed(
+            ...MON_12_OCT,
+            weekdays([1, 4], undefined, { until: "2026-10-21" }),
+          ),
+          [],
+          r,
+        ),
+      ),
+    ).toStrictEqual(["2026-10-12", "2026-10-15", "2026-10-19"]);
+  });
+
+  it("each weekday's occurrence has its own override: on rule A, 15 October cancelled and 19 October retitled changes those two and nothing else", () => {
+    expect(
+      run(timed(...MON_12_OCT, weekdays([1, 4])), r, [
+        override("2026-10-15", { cancelled: true }),
+        override("2026-10-19", { title: "Moved" }),
+      ]),
+    ).toStrictEqual([
+      london("2026-10-12", true),
+      london("2026-10-19", true, "Moved"),
+      london("2026-10-22", true),
+      london("2026-10-26", false),
+      london("2026-10-29", false),
+      london("2026-11-02", false),
+      london("2026-11-05", false),
+    ]);
+  });
+
+  it("an override keyed on a date rule B does not generate (Monday 19 October, an off week) does nothing", () => {
+    const b = range("2026-10-01T00:00:00.000Z", "2026-11-16T00:00:00.000Z");
+    expect(
+      run(timed(...MON_12_OCT, weekdays([1, 4], 2)), b, [
+        override("2026-10-19", { title: "Moved" }),
+      ]),
+    ).toStrictEqual([
+      london("2026-10-12", true),
+      london("2026-10-15", true),
+      london("2026-10-26", false),
+      london("2026-10-29", false),
+      london("2026-11-09", false),
+      london("2026-11-12", false),
+    ]);
+  });
+});
+
+describe("CAL-128: a range ten years on gives what expanding from the start gives, for weekday and nth/last rules (Block 5, AC-1)", () => {
+  const fromStart = (s: Series, far: Range) =>
+    run(s, { start: s.startsAt, end: far.end }).filter(
+      (o) => Date.parse(o.endsAt) > far.start.getTime(),
+    );
+
+  const OCT_2036 = range(
+    "2036-10-06T00:00:00.000Z",
+    "2036-11-03T00:00:00.000Z",
+  );
+  const FEB_2036_TO_FEB_2037 = range(
+    "2036-02-01T00:00:00.000Z",
+    "2037-02-01T00:00:00.000Z",
+  );
+  // Monday 12 January 2026 10:00 New York (15:00Z), one hour.
+  const NY_MON_12_JAN = [
+    "2026-01-12T15:00:00.000Z",
+    "2026-01-12T16:00:00.000Z",
+  ] as const;
+
+  // [label, series, far range, how many occurrences far must hold]. Each
+  // count was computed by hand in RED (story, ## Test plan); the equality
+  // half compares the expander with itself and is earned by DV-2.
+  const property: [string, Series, Range, number][] = [
+    [
+      "[1, 4], no interval (London, from Monday 12 October 2026)",
+      timed(...MON_12_OCT, weekdays([1, 4])),
+      OCT_2036,
+      8,
+    ],
+    [
+      "[1, 4], interval 2 (London, from Monday 12 October 2026)",
+      timed(...MON_12_OCT, weekdays([1, 4], 2)),
+      OCT_2036,
+      4,
+    ],
+    [
+      "[0, 4], interval 2 (London, from Thursday 15 October 2026)",
+      timed(
+        "2026-10-15T08:00:00.000Z",
+        "2026-10-15T09:00:00.000Z",
+        weekdays([0, 4], 2),
+      ),
+      OCT_2036,
+      4,
+    ],
+    [
+      "all seven weekdays (New York, from 15 January 2026)",
+      timed(
+        "2026-01-15T15:00:00.000Z",
+        "2026-01-15T16:00:00.000Z",
+        weekdays([0, 1, 2, 3, 4, 5, 6], undefined, { tz: NEW_YORK }),
+      ),
+      range("2036-01-01T00:00:00.000Z", "2036-02-01T00:00:00.000Z"),
+      31,
+    ],
+    [
+      "a dated all-day [0, 6] series (dated Saturday 24 October 2026)",
+      datedSeries("2026-10-24", "2026-10-24", weekdays([0, 6])),
+      range("2036-11-01T00:00:00.000Z", "2036-12-01T00:00:00.000Z"),
+      10,
+    ],
+    [
+      'monthly "nth" on the second Tuesday (London, from 13 January 2026)',
+      timed(
+        "2026-01-13T09:00:00.000Z",
+        "2026-01-13T10:00:00.000Z",
+        nthOrLast("nth"),
+      ),
+      FEB_2036_TO_FEB_2037,
+      12,
+    ],
+    [
+      'monthly "nth" on the fifth Friday (London, from 30 January 2026)',
+      timed(
+        "2026-01-30T09:00:00.000Z",
+        "2026-01-30T10:00:00.000Z",
+        nthOrLast("nth"),
+      ),
+      FEB_2036_TO_FEB_2037,
+      5,
+    ],
+    [
+      'monthly "last" Friday (London, from 30 January 2026)',
+      timed(
+        "2026-01-30T09:00:00.000Z",
+        "2026-01-30T10:00:00.000Z",
+        nthOrLast("last"),
+      ),
+      FEB_2036_TO_FEB_2037,
+      12,
+    ],
+    [
+      "[1, 4] 50 hours long (New York), whose Thursday 17 January 2036 occurrence straddles far.start",
+      timed(
+        "2026-01-12T15:00:00.000Z",
+        "2026-01-14T17:00:00.000Z",
+        weekdays([1, 4], undefined, { tz: NEW_YORK }),
+      ),
+      range("2036-01-18T00:00:00.000Z", "2036-01-25T00:00:00.000Z"),
+      3,
+    ],
+    [
+      "[1, 4] (New York) whose until (Thursday 24 January 2036) is inside the far range",
+      timed(
+        ...NY_MON_12_JAN,
+        weekdays([1, 4], undefined, { tz: NEW_YORK, until: "2036-01-24" }),
+      ),
+      range("2036-01-15T00:00:00.000Z", "2036-02-01T00:00:00.000Z"),
+      3,
+    ],
+    [
+      "[1, 4] (New York) whose until (1 January 2030) is before the far range",
+      timed(
+        ...NY_MON_12_JAN,
+        weekdays([1, 4], undefined, { tz: NEW_YORK, until: "2030-01-01" }),
+      ),
+      range("2036-01-01T00:00:00.000Z", "2036-02-01T00:00:00.000Z"),
+      0,
+    ],
+  ];
+
+  it.each(property)(
+    "%s: expanding the far range equals expanding from the start and filtering",
+    (_label, s, far, count) => {
+      const got = run(s, far);
+      // The instrument first: the property is not vacuous.
+      expect(got).toHaveLength(count);
+      expect(got).toStrictEqual(fromStart(s, far));
+    },
+  );
+
+  it("the 50-hour weekday series really straddles: the far range returns Thursday 17 January 2036, which starts before far.start, then 21 and 24 January", () => {
+    const [, s, far] = property[8] as (typeof property)[number];
+    const got = run(s, far);
+    expect(got.map((o) => o.occurrenceDate)).toStrictEqual([
+      "2036-01-17",
+      "2036-01-21",
+      "2036-01-24",
+    ]);
+    expect(Date.parse(got[0]?.startsAt ?? "")).toBeLessThan(
+      far.start.getTime(),
+    );
+  });
+
+  // R-2 (diff review round 1, finding 2): a dated far range that begins on
+  // the second day of the cycle (Sunday), written out, not compared with the
+  // expander.
+  it("a dated all-day [0, 6] series (dated Saturday 24 October 2026) over 2 to 10 November 2036, a range starting on a Sunday mid-cycle, gives exactly 2, 8 and 9 November: the Sunday it starts on is not dropped", () => {
+    const s = datedSeries("2026-10-24", "2026-10-24", weekdays([0, 6]));
+    expect(
+      run(s, range("2036-11-02T00:00:00.000Z", "2036-11-10T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2036-11-02", "2036-11-02"),
+      datedAt("2036-11-08", "2036-11-08"),
+      datedAt("2036-11-09", "2036-11-09"),
+    ]);
+  });
+
+  it("overrides ten years on: rule B over 6 October to 3 November 2036, 13 October cancelled and 30 October retitled, gives 16 October (08:00Z), 27 October and the retitled 30th (09:00Z)", () => {
+    expect(
+      run(timed(...MON_12_OCT, weekdays([1, 4], 2)), OCT_2036, [
+        override("2036-10-13", { cancelled: true }),
+        override("2036-10-30", { title: "Moved" }),
+      ]),
+    ).toStrictEqual([
+      london("2036-10-16", true),
+      london("2036-10-27", false),
+      london("2036-10-30", false, "Moved"),
+    ]);
+  });
+
+  // PO decision 5. Settled: CAL-127's series shape, range, one untimed
+  // warm-up, the median of nine, 20 ms; not to be tuned. The count is in the
+  // same test so it never passes for being fast and wrong (today's expander
+  // gives 5 Thursdays).
+  it("a month of an every-weekday New York series ten years after its start returns exactly 31 occurrences at 15:00Z-16:00Z, in a median of under 20 ms over nine calls, after one warm-up", () => {
+    const s = timed(
+      "2026-01-15T15:00:00.000Z",
+      "2026-01-15T16:00:00.000Z",
+      weekdays([0, 1, 2, 3, 4, 5, 6], undefined, { tz: NEW_YORK }),
+    );
+    const r = range("2036-01-01T00:00:00.000Z", "2036-02-01T00:00:00.000Z");
+    // Warm-up, and the instrument: the timed call does the whole month.
+    const warm = run(s, r);
+    expect(warm).toHaveLength(31);
+    const wrongTimes = warm.filter(
+      (o) =>
+        o.startsAt.slice(11) !== "15:00:00.000Z" ||
+        o.endsAt.slice(11) !== "16:00:00.000Z",
+    );
+    expect(wrongTimes).toStrictEqual([]);
+    const ms: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      const t0 = performance.now();
+      expand(s, [], r);
+      ms.push(performance.now() - t0);
+    }
+    ms.sort((a, b) => a - b);
+    const median = ms[4] ?? Number.POSITIVE_INFINITY;
+    expect(
+      median,
+      `median ${median.toFixed(2)} ms of [${ms.map((x) => x.toFixed(2)).join(", ")}]`,
+    ).toBeLessThan(20);
+  });
+});
+
+describe("CAL-128: the fixture carries the story's own cases (Block 7, AC-7)", () => {
+  it("carries a case whose name starts with each of CAL-128 AC-1 to CAL-128 AC-6", () => {
+    const missing = ["AC-1", "AC-2", "AC-3", "AC-4", "AC-5", "AC-6"]
+      .map((ac) => `CAL-128 ${ac}`)
+      .filter((prefix) => !cases.some((c) => c.name.startsWith(prefix)));
+    expect(missing).toStrictEqual([]);
+  });
+});
