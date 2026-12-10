@@ -96,7 +96,7 @@ long-press or drag.
 | Weekday header | `columnheader` | "Monday" (visible "MON") |
 | Day cell | `gridcell`, `aria-selected` on the focused day, `aria-current="date"` on today | "Tuesday 14 October, 3 events" (0 → "no events") |
 | Time slot | `gridcell` | "Tuesday 14 October, 09:00" |
-| Event chip | `button` | "Flight to Tokyo, Flights, 09:00 to 11:30" + ", repeats weekly" + ", reminder 30 minutes before" + ", captured" + ", saving" / ", not synced" as applicable; deleted kind → ", kind removed" |
+| Event chip | `button` | "Flight to Tokyo, Flights, 09:00 to 11:30" + ", repeats every Tuesday" (", repeats " + the rule's pattern sentence, no end, first letter lower-cased; `repeat-rules.md`) + ", reminder 30 minutes before" + ", captured" + ", saving" / ", not synced" as applicable; deleted kind → ", kind removed" |
 | "+N more" | `button` | "2 more events on Tuesday 14 October" |
 | Now line | none (`aria-hidden`) | the current time is available from the clock, not the grid |
 | View switcher | `radiogroup` "View"; radios "Month", "Week", "Day" | |
