@@ -10,10 +10,13 @@ import {
   useContext,
   useRef,
 } from "react";
-import type { Event, Kind } from "../data/rows";
+import { isDated } from "../../shared/recurrence";
+import { instantToWall } from "../../shared/zone";
+import type { Event, Kind, Recurrence } from "../data/rows";
 import { chipText } from "../domain/colour";
 import { deviceZone } from "../domain/eventForm";
 import { reminderPhrase } from "../domain/reminder";
+import { repeatPattern } from "../domain/repeatSummary";
 import { MIN_BLOCK_HEIGHT } from "../domain/timeGrid";
 import { foreignZoneTime } from "../domain/zoneText";
 import { chipKey } from "../sync/useOccurrences";
@@ -117,6 +120,28 @@ function BellGlyph(): JSX.Element {
   );
 }
 
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** CAL-134 Block 2: the day the pattern is read from - the occurrence's own
+ *  date, else a dated row's start date, else the start's day on its clock. */
+function patternDate(event: Event, recurrence: Recurrence): string {
+  if (event.occurrenceDate !== undefined) return event.occurrenceDate;
+  if (isDated(event)) return event.startDate;
+  const w = instantToWall(event.startsAt, event.startTz ?? recurrence.tz);
+  return `${String(w.year).padStart(4, "0")}-${pad(w.month)}-${pad(w.day)}`;
+}
+
+/** CAL-134 Blocks 3 and 4: "repeats " and the pattern, first letter
+ *  lower-cased; the bare word when no sentence can be made. */
+function repeatPart(event: Event, recurrence: Recurrence): string {
+  try {
+    const p = repeatPattern(recurrence, patternDate(event, recurrence));
+    return `repeats ${p.charAt(0).toLowerCase()}${p.slice(1)}`;
+  } catch {
+    return "repeats";
+  }
+}
+
 /** The accessible name, exactly as Block 5's table. */
 export function chipName(
   event: Event,
@@ -140,7 +165,7 @@ export function chipName(
   const repeated =
     event.recurrence === null
       ? base
-      : `${base}, repeats ${event.recurrence.freq}`;
+      : `${base}, ${repeatPart(event, event.recurrence)}`;
   // CAL-057 Block 5: the reminder after the repeat, before the sync marker.
   const name =
     reminderMinutes === undefined
