@@ -1314,7 +1314,7 @@ describe("a one-day yearly event on 28 February in a leap year (CAL-078 AC-2)", 
     });
     expect(monday).toHaveAttribute("data-day", "2028-02-28");
     expect(chipNames(monday)).toStrictEqual([
-      "Birthday, Gym, all day, repeats yearly",
+      "Birthday, Gym, all day, repeats every year on 28 February",
     ]);
   });
 

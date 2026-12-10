@@ -137,7 +137,7 @@ at its bottom edge in week/day view.
 | Timed (week/day) | filled block, title then time on a second line when the block is ≥ 2 rows; one line otherwise |
 | All-day | filled chip full width of the cell; in week view it lives in the all-day row and spans days |
 | Multi-day | one continuous bar across cells with squared inner corners; the title appears once at the left and again at the start of each new row |
-| Recurring | a 12px "repeat" glyph after the title; name includes "repeats weekly" |
+| Recurring | a 12px "repeat" glyph after the title; name includes ", repeats " + the rule's pattern sentence (no end) with its first letter lower-cased, e.g. "repeats every Tuesday", "repeats every 2 weeks on Monday and Thursday" (`repeat-rules.md`) |
 | Reminder | a 12px "bell" glyph after the title; name includes "reminder 30 minutes before" |
 | Capture origin | a 12px "sparkle" glyph **in the sheet header**, not on the chip (chip space is scarce); the chip's name still ends "captured" so it is discoverable by screen reader |
 | Deleted kind | neutral chip, dashed border, `?` initial (`kinds-palette.md`) |

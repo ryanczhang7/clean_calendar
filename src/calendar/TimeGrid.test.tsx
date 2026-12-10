@@ -992,8 +992,8 @@ describe("two occurrences of one series on one day are two blocks (CAL-074 Block
     chip: HTMLElement,
   ) => void;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const LATE_SHIFT_NAME = "Late shift, Gym, 23:00 to 01:00, repeats daily";
-  const NIGHT_NAME = "Night, Gym, 23:00 to 01:00, repeats daily";
+  const LATE_SHIFT_NAME = "Late shift, Gym, 23:00 to 01:00, repeats every day";
+  const NIGHT_NAME = "Night, Gym, 23:00 to 01:00, repeats every day";
 
   function occurrences(): { lateShift: Event; night: Event } {
     const series = {
