@@ -129,7 +129,7 @@ export function repeatSummary(rule: RepeatRule, startDate: string): string {
   const until = rule.until === null ? null : readDate(rule.until);
   if (until) {
     const month = MONTHS[until.month - 1]?.slice(0, 3);
-    sentence += `, until ${until.day} ${month} ${until.year}`;
+    sentence += `, until ${until.day} ${month} ${String(until.year).padStart(4, "0")}`;
   }
   if (rule.count !== undefined) {
     sentence += rule.count === 1 ? ", 1 time" : `, ${rule.count} times`;
