@@ -292,6 +292,60 @@ function monthlyOf(recurrence: Recurrence): Monthly {
   return monthly;
 }
 
+// CAL-130 Block 1. The one reader of a stored rule, for the client and the
+// scheduler. `null` means malformed; otherwise a new object holding exactly
+// the known keys that were present, each as stored: no default filled in, no
+// entry dropped or reordered, no key holding `undefined`. An optional key is
+// checked wherever present, whatever the `freq`, so a rule this accepts never
+// makes `expand` throw on its shape. Unknown keys are dropped.
+export function parseRecurrence(value: unknown): Recurrence | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const v = value as Record<string, unknown>;
+  const { freq, until, tz } = v;
+  if (
+    freq !== "daily" &&
+    freq !== "weekly" &&
+    freq !== "monthly" &&
+    freq !== "yearly"
+  ) {
+    return null;
+  }
+  if (typeof tz !== "string") return null;
+  if (until !== null && typeof until !== "string") return null;
+  const out: Recurrence = { freq, until, tz };
+  // A key holding `undefined` is absent, as `expand` reads it; JSON cannot
+  // carry one. `null` is present, and malformed (PO decision 2).
+  if (v.interval !== undefined) {
+    if (!wholeIn(v.interval, 1, 99)) return null;
+    out.interval = v.interval as number;
+  }
+  if (v.byWeekday !== undefined) {
+    const days = v.byWeekday;
+    if (!Array.isArray(days) || !days.every((d) => wholeIn(d, 0, 6))) {
+      return null;
+    }
+    out.byWeekday = [...(days as number[])];
+  }
+  if (v.monthly !== undefined) {
+    const monthly = v.monthly;
+    if (monthly !== "date" && monthly !== "nth" && monthly !== "last") {
+      return null;
+    }
+    out.monthly = monthly;
+  }
+  if (v.count !== undefined) {
+    if (!wholeIn(v.count, 1, 999)) return null;
+    out.count = v.count as number;
+  }
+  return out;
+}
+
+function wholeIn(n: unknown, min: number, max: number): boolean {
+  return Number.isInteger(n) && (n as number) >= min && (n as number) <= max;
+}
+
 // `YYYY-MM-DD` to its UTC midnight, calendar arithmetic only.
 function dateMs(date: string): number {
   const [y, m, d] = date.split("-").map(Number) as [number, number, number];

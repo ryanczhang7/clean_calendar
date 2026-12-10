@@ -4,6 +4,7 @@
 
 import {
   expand,
+  parseRecurrence,
   type Occurrence,
   type Override,
   type Range,
@@ -78,16 +79,9 @@ export type Plan = {
   skipped: { seriesId: string; reason: string }[];
 };
 
-/** src/data/rows.ts's rule, verbatim. */
+/** The shared parser, as src/data/rows.ts reads the rule (CAL-130 Block 3). */
 export function toRecurrence(value: unknown): Recurrence | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return null;
-  }
-  const { freq, until, tz } = value as Record<string, unknown>;
-  if (freq !== "daily" && freq !== "weekly" && freq !== "yearly") return null;
-  if (typeof tz !== "string") return null;
-  if (until !== null && typeof until !== "string") return null;
-  return { freq, until, tz };
+  return parseRecurrence(value);
 }
 
 export function toSeries(row: SeriesRow, recurrence: Recurrence): Series {
@@ -100,11 +94,8 @@ export function toSeries(row: SeriesRow, recurrence: Recurrence): Series {
     allDay: row.all_day,
     location: row.location,
     notes: row.notes,
-    recurrence: {
-      freq: recurrence.freq,
-      until: recurrence.until,
-      tz: recurrence.tz,
-    },
+    // Every key it was handed: a narrowed rule is a different schedule.
+    recurrence,
     startDate: row.start_date ?? null,
     endDate: row.end_date ?? null,
     // Verbatim: expand refuses an unknown id, and plan reports it (CAL-125 Block 2).
