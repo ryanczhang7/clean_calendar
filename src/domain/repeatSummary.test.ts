@@ -352,6 +352,21 @@ const UNSEEN: readonly PinnedRow[] = [
     sentence: "Every year on 1 March",
     pins: "the day is unpadded",
   },
+  {
+    n: 43,
+    rule: rule({ freq: "weekly", byWeekday: [0, 1, 2, 3, 4] }),
+    start: "2026-10-12",
+    sentence: "Every week on Monday, Tuesday, Wednesday, Thursday and Sunday",
+    pins: "Sunday to Thursday is a list, not the weekday form (R-1)",
+  },
+  {
+    n: 44,
+    rule: rule({ freq: "weekly", interval: 2, byWeekday: [0, 1, 2, 3, 4] }),
+    start: "2026-10-12",
+    sentence:
+      "Every 2 weeks on Monday, Tuesday, Wednesday, Thursday and Sunday",
+    pins: "Sunday to Thursday with n > 1 is a list, not weekdays (R-1)",
+  },
 ];
 
 describe("repeatSummary - the design's twelve examples read exactly as the design writes them (AC-1, AC-3)", () => {
@@ -618,6 +633,12 @@ const ENDS: readonly EndRow[] = [
     pattern: "Every day",
   },
   {
+    rule: rule({ freq: "daily", until: "0202-03-31" }),
+    start: "2026-10-13",
+    summary: "Every day, until 31 Mar 0202",
+    pattern: "Every day",
+  },
+  {
     rule: rule({ freq: "daily", until: "soon" }),
     start: "2026-10-13",
     summary: "Every day",
@@ -663,6 +684,7 @@ describe("a start that is not a real calendar date throws a RangeError (Block 1,
     "2026-02-30",
     "2026-13-01",
     "2026-10-13T09:00",
+    " 2026-10-13",
   ];
   const RULES: readonly (readonly [string, RepeatRule])[] = [
     ["daily", rule({ freq: "daily" })],
