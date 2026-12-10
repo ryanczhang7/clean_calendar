@@ -391,10 +391,16 @@ RFC 5545 that Google Calendar's "Custom" dialog can produce:
 
     { freq: 'daily'|'weekly'|'monthly'|'yearly',
       interval?: 1..99,            // absent = 1
-      byWeekday?: [0..6],          // weekly only; always includes the start's weekday
+      byWeekday?: [0..6],          // 0 = Sunday ... 6 = Saturday (JavaScript's day number;
+                                   // CAL-128). Weekly only; always includes the start's weekday
       monthly?: 'date' | 'nth' | 'last',   // monthly only; absent = 'date'
-      until?: date | null,
-      count?: 1..999 }             // at most one of until / count
+      until: date | null,          // always written, as v1; null = no end date
+      count?: 1..999,              // absent = no limit
+      tz: string }                 // as v1
+
+The form writes at most one of `until` and `count`. A stored rule with both
+is not an error: the series ends at whichever comes first (CAL-129). An
+optional key that does not apply is **absent**, never `null` (CAL-130).
 
 Every v1 rule (`{freq, until, tz}`) is a valid v2 rule meaning what it meant,
 so existing series need no migration. The day-of-month, the weekday and the
@@ -409,6 +415,22 @@ stored twice. Semantics the design promises (`design/repeat-rules.md`):
 
 One expander, still `shared/recurrence.ts`, still shared with
 `send-reminders` (CAL-127 to CAL-130).
+
+One reader of the stored rule too: `parseRecurrence` in the same file, used
+by the row mapping (`src/data/rows.ts`) and by `send-reminders` (CAL-130).
+It returns the rule as stored, known keys only, or nothing: it fills in no
+default and repairs nothing. A rule it refuses (an unknown `freq`, a key out
+of its range, `null` in an optional key, a missing `until` or `tz`) is
+**malformed**: the client keeps the event and shows it once, as not
+repeating, and does not write over the stored rule when another field is
+saved; the scheduler skips the series, logs
+`send-reminders: series <id> skipped: recurrence`, and serves the rest. A
+reminder on such an event does not fire. A key is checked wherever it
+appears, so a weekday list is range-checked on a daily rule although the
+expander would not read it; a key the format does not name is dropped on
+read. Everything the parser accepts, the expander expands without throwing
+for the rule's shape, which matters because the calendar's expansion has no
+`catch`.
 
 ### Kinds that know what they are (EPIC-12)
 
