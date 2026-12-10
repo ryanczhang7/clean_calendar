@@ -2534,10 +2534,11 @@ describe("focusEventId in router state focuses the new chip once (CAL-020 AC-5, 
 // grid runs Monday 26 October to Sunday 6 December, so its Wednesdays are
 // the six named below - counted by hand, including the leading and the
 // trailing month. MECHANICAL: chips are found by accessible name inside the
-// named grid cell; the name carries ", repeats weekly" (Block 6).
+// named grid cell; the name carries ", repeats every Wednesday" (Block 6;
+// CAL-134's wording: the rule's pattern for the occurrence's own date).
 
 const DEVICE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const SPIN_NAME = "Spin, Gym, 09:00 to 10:00, repeats weekly";
+const SPIN_NAME = "Spin, Gym, 09:00 to 10:00, repeats every Wednesday";
 const NOVEMBER_GRID_WEDNESDAYS = [
   "Wednesday 28 October",
   "Wednesday 4 November",
@@ -2771,7 +2772,22 @@ describe("opening an occurrence (CAL-024 AC-6, Block 7)", () => {
  */
 const SCOPE_FLOW_TIMEOUT_MS = 15_000;
 
-const SPIN_10_NAME = "Spin, Gym, 10:00 to 11:00, repeats weekly";
+/**
+ * CAL-134 Block 2: a chip's repeat part is the rule's pattern for its OWN
+ * occurrence date, so a whole-series move to another weekday renames every
+ * chip ("every Wednesday" becomes "every Friday"), while a "This event only"
+ * move keeps the generated date and the name.
+ */
+const spin10Name = (weekday: string) =>
+  `Spin, Gym, 10:00 to 11:00, repeats every ${weekday}`;
+const SPIN_10_NAME = spin10Name("Wednesday");
+/**
+ * Every Spin chip in `el`, whatever its repeat part: for the cases that
+ * assert NO Spin is there, where a chip renamed by a move must not slip
+ * past a name it no longer carries.
+ */
+const anySpinIn = (el: HTMLElement) =>
+  within(el).queryAllByRole("button", { name: /^Spin, / });
 const SPIN_WEDNESDAYS = [
   "Wednesday 4 November",
   "Wednesday 11 November",
@@ -2931,8 +2947,12 @@ async function novemberWithSpin(count = 5): Promise<HTMLElement> {
 const spinIn = (el: HTMLElement, name = SPIN_10_NAME) =>
   within(el).queryAllByRole("button", { name });
 
-function spinChipOn(grid: HTMLElement, day: string): HTMLElement {
-  const [chip] = spinIn(monthCell(grid, day));
+function spinChipOn(
+  grid: HTMLElement,
+  day: string,
+  name = SPIN_10_NAME,
+): HTMLElement {
+  const [chip] = spinIn(monthCell(grid, day), name);
   expect(chip, `no Spin chip on ${day}`).toBeDefined();
   return chip as HTMLElement;
 }
@@ -3126,7 +3146,7 @@ describe('"This event only" on an edit writes one override (CAL-025 AC-2, Blocks
     expect(
       await within(monthCell(grid, "Wednesday 18 November")).findByRole(
         "button",
-        { name: "Spin hard, Gym, 10:00 to 11:00, repeats weekly" },
+        { name: "Spin hard, Gym, 10:00 to 11:00, repeats every Wednesday" },
       ),
     ).toBeInTheDocument();
     for (const day of SPIN_WEDNESDAYS.filter(
@@ -3195,7 +3215,7 @@ describe('"This event only" on an edit writes one override (CAL-025 AC-2, Blocks
     await expectUndoToast("Moved to Wed 18 Nov, 14:00");
     expect(
       await screen.findByRole("button", {
-        name: "Spin, Gym, 14:00 to 15:00, repeats weekly",
+        name: "Spin, Gym, 14:00 to 15:00, repeats every Wednesday",
       }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: SPIN_10_NAME })).toBeNull();
@@ -3239,7 +3259,7 @@ describe('"This event only" on an edit writes one override (CAL-025 AC-2, Blocks
     const grid = await settledGrid("Week of 16 November 2026");
     dragTo(
       await screen.findByRole("button", {
-        name: "Spin, Gym, 12:00 to 13:00, repeats weekly",
+        name: "Spin, Gym, 12:00 to 13:00, repeats every Wednesday",
       }),
       within(grid).getByRole("gridcell", {
         name: "Wednesday 18 November, 14:00",
@@ -3262,7 +3282,7 @@ describe('"This event only" on an edit writes one override (CAL-025 AC-2, Blocks
     ]);
     expect(
       await screen.findByRole("button", {
-        name: "Spin, Gym, 12:00 to 13:00, repeats weekly",
+        name: "Spin, Gym, 12:00 to 13:00, repeats every Wednesday",
       }),
     ).toBeInTheDocument();
   });
@@ -3379,7 +3399,7 @@ describe('"All events in the series" on an edit updates the series row (CAL-025 
     const grid = await novemberWithSpin();
     expect(
       within(monthCell(grid, "Wednesday 25 November")).getByRole("button", {
-        name: "Spin long, Gym, 10:00 to 11:00, repeats weekly",
+        name: "Spin long, Gym, 10:00 to 11:00, repeats every Wednesday",
       }),
     ).toBeInTheDocument();
     await user.click(spinChipOn(grid, "Wednesday 18 November"));
@@ -3399,7 +3419,7 @@ describe('"All events in the series" on an edit updates the series row (CAL-025 
       STAMP,
     ]);
     expect(over.setOverride).not.toHaveBeenCalled();
-    const hard = "Spin hard, Gym, 10:00 to 11:00, repeats weekly";
+    const hard = "Spin hard, Gym, 10:00 to 11:00, repeats every Wednesday";
     await waitFor(() =>
       expect(
         within(grid).queryAllByRole("button", { name: hard }),
@@ -3412,7 +3432,7 @@ describe('"All events in the series" on an edit updates the series row (CAL-025 
     }
     expect(
       within(monthCell(grid, "Wednesday 25 November")).getByRole("button", {
-        name: "Spin long, Gym, 10:00 to 11:00, repeats weekly",
+        name: "Spin long, Gym, 10:00 to 11:00, repeats every Wednesday",
       }),
     ).toBeInTheDocument();
   });
@@ -3492,9 +3512,13 @@ describe('"All events in the series" on a move moves the series by the same days
     ]);
     expect(over.setOverride).not.toHaveBeenCalled();
     await expectUndoToast("Moved to Fri 20 Nov, 10:00");
-    // Weekly from Friday 6 November: 6, 13, 20, 27 November, 4 December.
+    // Weekly from Friday 6 November: 6, 13, 20, 27 November, 4 December,
+    // each now named "every Friday" (CAL-134 Block 2).
+    const friday = spin10Name("Friday");
     await waitFor(() =>
-      expect(spinIn(monthCell(grid, "Friday 20 November"))).toHaveLength(1),
+      expect(
+        spinIn(monthCell(grid, "Friday 20 November"), friday),
+      ).toHaveLength(1),
     );
     for (const day of [
       "Friday 6 November",
@@ -3502,10 +3526,10 @@ describe('"All events in the series" on a move moves the series by the same days
       "Friday 27 November",
       "Friday 4 December",
     ]) {
-      expect(spinIn(monthCell(grid, day)), day).toHaveLength(1);
+      expect(spinIn(monthCell(grid, day), friday), day).toHaveLength(1);
     }
     for (const day of SPIN_WEDNESDAYS) {
-      expect(spinIn(monthCell(grid, day)), day).toHaveLength(0);
+      expect(anySpinIn(monthCell(grid, day)), day).toHaveLength(0);
     }
   });
 
@@ -3558,7 +3582,7 @@ describe('"All events in the series" on a move moves the series by the same days
     for (const day of SPIN_WEDNESDAYS) {
       expect(spinIn(monthCell(grid, day)), day).toHaveLength(1);
     }
-    expect(spinIn(monthCell(grid, "Friday 20 November"))).toHaveLength(0);
+    expect(anySpinIn(monthCell(grid, "Friday 20 November"))).toHaveLength(0);
   });
 });
 
@@ -3831,7 +3855,7 @@ describe("the Undo of a \"This event only\" move restores the moved series' own 
       }),
     ];
     const over = await moveThenUndo(
-      "Spin, Gym, 16:00 to 17:00, repeats weekly",
+      "Spin, Gym, 16:00 to 17:00, repeats every Wednesday",
       [
         [yoga.id, "2026-11-18"],
         [spin.id, "2026-11-18"],
@@ -3865,7 +3889,7 @@ describe("the Undo of a \"This event only\" move restores the moved series' own 
 describe("a whole-series keyboard move keeps focus on the moved occurrence (CAL-075 AC-1 to AC-4)", {
   timeout: SCOPE_FLOW_TIMEOUT_MS,
 }, () => {
-  const WALK_NAME = "Walk, Gym, 07:00 to 08:00, repeats daily";
+  const WALK_NAME = "Walk, Gym, 07:00 to 08:00, repeats every day";
 
   /** Block 1, AC-3: a daily Walk from Monday 16 November, 07:00 - 08:00. */
   function walkFrom16Nov(): Event {
@@ -3927,22 +3951,26 @@ describe("a whole-series keyboard move keeps focus on the moved occurrence (CAL-
       STAMP,
     ]);
     expect(over.setOverride).not.toHaveBeenCalled();
-    // Weekly from Thursday 5 November: 5, 12, 19, 26 November, 3 December.
+    // Weekly from Thursday 5 November: 5, 12, 19, 26 November, 3 December,
+    // each now named "every Thursday" (CAL-134 Block 2).
+    const thursday = spin10Name("Thursday");
     await waitFor(() =>
-      expect(spinIn(monthCell(grid, "Thursday 19 November"))).toHaveLength(1),
+      expect(
+        spinIn(monthCell(grid, "Thursday 19 November"), thursday),
+      ).toHaveLength(1),
     );
     for (const day of SPIN_WEDNESDAYS) {
-      expect(spinIn(monthCell(grid, day)), day).toHaveLength(0);
+      expect(anySpinIn(monthCell(grid, day)), day).toHaveLength(0);
     }
-    expect(spinIn(grid)).toHaveLength(5);
+    expect(spinIn(grid, thursday)).toHaveLength(5);
     await waitFor(() =>
       expect(focusAt()).toStrictEqual({
         day: "2026-11-19",
-        name: SPIN_10_NAME,
+        name: thursday,
         key: `${spin.id}@2026-11-19`,
       }),
     );
-    expect(spinChipOn(grid, "Thursday 19 November")).toHaveFocus();
+    expect(spinChipOn(grid, "Thursday 19 November", thursday)).toHaveFocus();
   });
 
   it("AC-2: Alt+↓ on the 11 November chip, \"All events in the series\": focus is on the Spin chip in Wednesday 18 November's cell, not 11 November's", async () => {
@@ -4088,7 +4116,18 @@ describe("a whole-series keyboard move keeps focus on the moved occurrence (CAL-
 describe("a yearly series moved across the end of February keeps focus, and the toast names the landing date (CAL-077 AC-1 to AC-5)", {
   timeout: SCOPE_FLOW_TIMEOUT_MS,
 }, () => {
-  const BIRTHDAY_NAME = "Birthday, Gym, all day, repeats yearly";
+  /**
+   * CAL-134 Block 2: the repeat part is the rule's pattern for the chip's OWN
+   * occurrence date, so a whole-series move renames the chips ("every year on
+   * 25 February" becomes "every year on 4 March"); "This event only" keeps
+   * the generated date, and the name.
+   */
+  const birthdayName = (dayMonth: string) =>
+    `Birthday, Gym, all day, repeats every year on ${dayMonth}`;
+  const ON_25_FEB = birthdayName("25 February");
+  const ON_28_FEB = birthdayName("28 February");
+  const ON_4_MAR = birthdayName("4 March");
+  const ON_1_MAR = birthdayName("1 March");
 
   /** Block 1: an all-day yearly Birthday from `date` February 2026. */
   function birthdayFrom(date: number): Event {
@@ -4113,20 +4152,31 @@ describe("a yearly series moved across the end of February keeps focus, and the 
     };
   };
 
-  const birthdayIn = (el: HTMLElement) =>
-    within(el).queryAllByRole("button", { name: BIRTHDAY_NAME });
+  const birthdayIn = (el: HTMLElement, name: string) =>
+    within(el).queryAllByRole("button", { name });
 
-  function birthdayChipOn(grid: HTMLElement, day: string): HTMLElement {
-    const [chip] = birthdayIn(monthCell(grid, day));
+  /** Every Birthday chip in `el`, whatever its repeat part: for counts and absences. */
+  const anyBirthdayIn = (el: HTMLElement) =>
+    within(el).queryAllByRole("button", { name: /^Birthday, / });
+
+  function birthdayChipOn(
+    grid: HTMLElement,
+    day: string,
+    name: string,
+  ): HTMLElement {
+    const [chip] = birthdayIn(monthCell(grid, day), name);
     expect(chip, `no Birthday chip on ${day}`).toBeDefined();
     return chip as HTMLElement;
   }
 
-  /** February 2028's grid once a Birthday chip is drawn on `day`. */
-  async function februaryWithBirthdayOn(day: string): Promise<HTMLElement> {
+  /** February 2028's grid once a Birthday chip named `name` is drawn on `day`. */
+  async function februaryWithBirthdayOn(
+    day: string,
+    name: string,
+  ): Promise<HTMLElement> {
     const grid = await settledGrid("February 2028");
     await waitFor(() =>
-      expect(birthdayIn(monthCell(grid, day)).length).toBeGreaterThan(0),
+      expect(birthdayIn(monthCell(grid, day), name).length).toBeGreaterThan(0),
     );
     return grid;
   }
@@ -4137,9 +4187,9 @@ describe("a yearly series moved across the end of February keeps focus, and the 
    */
   async function moveSeries25FebByAWeek(birthday: Event): Promise<HTMLElement> {
     const { user, actions, over } = renderSeriesPage("/month/2028-02");
-    const grid = await februaryWithBirthdayOn("Friday 25 February");
-    expect(birthdayIn(grid)).toHaveLength(1);
-    birthdayChipOn(grid, "Friday 25 February").focus();
+    const grid = await februaryWithBirthdayOn("Friday 25 February", ON_25_FEB);
+    expect(anyBirthdayIn(grid)).toHaveLength(1);
+    birthdayChipOn(grid, "Friday 25 February", ON_25_FEB).focus();
     await user.keyboard("{Alt>}{ArrowDown}{/Alt}");
     await confirmScope(
       user,
@@ -4155,9 +4205,11 @@ describe("a yearly series moved across the end of February keeps focus, and the 
     ]);
     expect(over.setOverride).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(birthdayIn(monthCell(grid, "Saturday 4 March"))).toHaveLength(1),
+      expect(
+        birthdayIn(monthCell(grid, "Saturday 4 March"), ON_4_MAR),
+      ).toHaveLength(1),
     );
-    expect(birthdayIn(grid)).toHaveLength(1);
+    expect(anyBirthdayIn(grid)).toHaveLength(1);
     return grid;
   }
 
@@ -4167,8 +4219,8 @@ describe("a yearly series moved across the end of February keeps focus, and the 
    */
   async function moveSeries28FebByADay(birthday: Event): Promise<HTMLElement> {
     const { user, actions, over } = renderSeriesPage("/month/2028-02");
-    const grid = await februaryWithBirthdayOn("Monday 28 February");
-    birthdayChipOn(grid, "Monday 28 February").focus();
+    const grid = await februaryWithBirthdayOn("Monday 28 February", ON_28_FEB);
+    birthdayChipOn(grid, "Monday 28 February", ON_28_FEB).focus();
     await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
     await confirmScope(
       user,
@@ -4184,11 +4236,17 @@ describe("a yearly series moved across the end of February keeps focus, and the 
     ]);
     expect(over.setOverride).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(birthdayIn(monthCell(grid, "Wednesday 1 March"))).toHaveLength(1),
+      expect(
+        birthdayIn(monthCell(grid, "Wednesday 1 March"), ON_1_MAR),
+      ).toHaveLength(1),
     );
-    expect(birthdayIn(monthCell(grid, "Monday 28 February"))).toHaveLength(0);
-    expect(birthdayIn(monthCell(grid, "Tuesday 29 February"))).toHaveLength(0);
-    expect(birthdayIn(grid)).toHaveLength(1);
+    expect(anyBirthdayIn(monthCell(grid, "Monday 28 February"))).toHaveLength(
+      0,
+    );
+    expect(anyBirthdayIn(monthCell(grid, "Tuesday 29 February"))).toHaveLength(
+      0,
+    );
+    expect(anyBirthdayIn(grid)).toHaveLength(1);
     return grid;
   }
 
@@ -4199,11 +4257,11 @@ describe("a yearly series moved across the end of February keeps focus, and the 
     await waitFor(() =>
       expect(focusAt()).toStrictEqual({
         day: "2028-03-04",
-        name: BIRTHDAY_NAME,
+        name: ON_4_MAR,
         key: `${birthday.id}@2028-03-04`,
       }),
     );
-    expect(birthdayChipOn(grid, "Saturday 4 March")).toHaveFocus();
+    expect(birthdayChipOn(grid, "Saturday 4 March", ON_4_MAR)).toHaveFocus();
   });
 
   it('AC-2: the same whole-series move toasts "Moved to Sat 4 Mar", the day the occurrence is drawn, with Undo', async () => {
@@ -4220,11 +4278,11 @@ describe("a yearly series moved across the end of February keeps focus, and the 
     await waitFor(() =>
       expect(focusAt()).toStrictEqual({
         day: "2028-03-01",
-        name: BIRTHDAY_NAME,
+        name: ON_1_MAR,
         key: `${birthday.id}@2028-03-01`,
       }),
     );
-    expect(birthdayChipOn(grid, "Wednesday 1 March")).toHaveFocus();
+    expect(birthdayChipOn(grid, "Wednesday 1 March", ON_1_MAR)).toHaveFocus();
   });
 
   it('AC-4: the same whole-series move toasts "Moved to Wed 1 Mar", not the asked Tuesday 29 February, with Undo', async () => {
@@ -4238,8 +4296,8 @@ describe("a yearly series moved across the end of February keeps focus, and the 
     const birthday = birthdayFrom(25);
     useMoves([birthday]);
     const { user, actions, over } = renderSeriesPage("/month/2028-02");
-    const grid = await februaryWithBirthdayOn("Friday 25 February");
-    birthdayChipOn(grid, "Friday 25 February").focus();
+    const grid = await februaryWithBirthdayOn("Friday 25 February", ON_25_FEB);
+    birthdayChipOn(grid, "Friday 25 February", ON_25_FEB).focus();
     await user.keyboard("{Alt>}{ArrowDown}{/Alt}");
     await confirmScope(user, await changeDialog(), "This event only", "Save");
     await waitFor(() => expect(over.setOverride).toHaveBeenCalledTimes(1));
@@ -4250,9 +4308,13 @@ describe("a yearly series moved across the end of February keeps focus, and the 
     ]);
     expect(actions.updateEvent).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(birthdayIn(monthCell(grid, "Friday 3 March"))).toHaveLength(1),
+      expect(
+        birthdayIn(monthCell(grid, "Friday 3 March"), ON_25_FEB),
+      ).toHaveLength(1),
     );
-    expect(birthdayIn(monthCell(grid, "Friday 25 February"))).toHaveLength(0);
+    expect(anyBirthdayIn(monthCell(grid, "Friday 25 February"))).toHaveLength(
+      0,
+    );
     await expectUndoToast("Moved to Fri 3 Mar");
   });
 });
@@ -4332,7 +4394,7 @@ describe("an all-day series stored at UTC midnights, edited for all events on a 
 }, () => {
   it('the 10 December occurrence of a weekly all-day series from Thursday 3 December, made timed 14:00 to 15:00 for "All events in the series" in Chicago: the series is written as 3 December 14:00 to 15:00 local, not the device\'s UTC offset (08:00 to 09:00)', async () => {
     await zoned(CHICAGO_TZ, async () => {
-      const name = "Standup, Gym, all day, repeats weekly";
+      const name = "Standup, Gym, all day, repeats every Thursday";
       const series = storedAllDaySeries(
         "Standup",
         "2026-12-03",
@@ -4379,7 +4441,17 @@ describe("an all-day series stored at UTC midnights, edited for all events on a 
     });
   });
 
-  const ANNIVERSARY_NAME = "Anniversary, Gym, all day, repeats yearly";
+  /**
+   * CAL-134 Block 2: named for the chip's own occurrence date, so the
+   * whole-series move renames it, "every year on 3 December" to "every year
+   * on 4 December".
+   */
+  const ON_3_DEC =
+    "Anniversary, Gym, all day, repeats every year on 3 December";
+  const ON_4_DEC =
+    "Anniversary, Gym, all day, repeats every year on 4 December";
+  /** Any Anniversary chip, whatever its repeat part: for absences. */
+  const ANY_ANNIVERSARY = /^Anniversary, /;
 
   /** A yearly all-day Anniversary from 3 December 2026, stored as Block 4 stores it. */
   const anniversary = () =>
@@ -4393,15 +4465,17 @@ describe("an all-day series stored at UTC midnights, edited for all events on a 
    */
   async function moveAnniversary2027ByADay(
     series: Event,
-  ): Promise<(day: string) => HTMLElement[]> {
+  ): Promise<(day: string, name: string | RegExp) => HTMLElement[]> {
     const { user, actions, over } = renderSeriesPage("/month/2027-12");
     const grid = await settledGrid("December 2027");
-    const inCell = (day: string) =>
+    const inCell = (day: string, name: string | RegExp) =>
       within(monthCell(grid, day)).queryAllByRole("button", {
-        name: ANNIVERSARY_NAME,
+        name,
       });
-    await waitFor(() => expect(inCell("Friday 3 December")).toHaveLength(1));
-    (inCell("Friday 3 December")[0] as HTMLElement).focus();
+    await waitFor(() =>
+      expect(inCell("Friday 3 December", ON_3_DEC)).toHaveLength(1),
+    );
+    (inCell("Friday 3 December", ON_3_DEC)[0] as HTMLElement).focus();
     await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
     await confirmScope(
       user,
@@ -4411,8 +4485,10 @@ describe("an all-day series stored at UTC midnights, edited for all events on a 
     );
     await waitFor(() => expect(actions.updateEvent).toHaveBeenCalledTimes(1));
     expect(over.setOverride).not.toHaveBeenCalled();
-    await waitFor(() => expect(inCell("Saturday 4 December")).toHaveLength(1));
-    expect(inCell("Friday 3 December")).toHaveLength(0);
+    await waitFor(() =>
+      expect(inCell("Saturday 4 December", ON_4_DEC)).toHaveLength(1),
+    );
+    expect(inCell("Friday 3 December", ANY_ANNIVERSARY)).toHaveLength(0);
     expect(actions.updateEvent.mock.calls[0]?.[0]).toBe(series.id);
     return inCell;
   }
@@ -4428,7 +4504,7 @@ describe("an all-day series stored at UTC midnights, edited for all events on a 
           `${series.id}@2027-12-04`,
         ),
       );
-      expect(inCell("Saturday 4 December")[0]).toHaveFocus();
+      expect(inCell("Saturday 4 December", ON_4_DEC)[0]).toHaveFocus();
     });
   });
 
@@ -4449,7 +4525,9 @@ describe("an all-day series stored at UTC midnights, edited for all events on a 
   // series above cannot tell the two apart (same year either way).
   it('Alt+→ on the Saturday 1 January 2028 chip of a yearly all-day series from 1 January 2027 stored at UTC midnights, "All events in the series", in Chicago: focus is on the chip key @2028-01-02, not 2 January 2029', async () => {
     await zoned(CHICAGO_TZ, async () => {
-      const name = "New Year, Gym, all day, repeats yearly";
+      // CAL-134 Block 2: renamed by the move, as its occurrence date moves.
+      const on1Jan = "New Year, Gym, all day, repeats every year on 1 January";
+      const on2Jan = "New Year, Gym, all day, repeats every year on 2 January";
       const series = storedAllDaySeries(
         "New Year",
         "2027-01-01",
@@ -4459,10 +4537,12 @@ describe("an all-day series stored at UTC midnights, edited for all events on a 
       useMovesRederived([series]);
       const { user, actions, over } = renderSeriesPage("/month/2028-01");
       const grid = await settledGrid("January 2028");
-      const inCell = (day: string) =>
+      const inCell = (day: string, name: string) =>
         within(monthCell(grid, day)).queryAllByRole("button", { name });
-      await waitFor(() => expect(inCell("Saturday 1 January")).toHaveLength(1));
-      (inCell("Saturday 1 January")[0] as HTMLElement).focus();
+      await waitFor(() =>
+        expect(inCell("Saturday 1 January", on1Jan)).toHaveLength(1),
+      );
+      (inCell("Saturday 1 January", on1Jan)[0] as HTMLElement).focus();
       await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
       await confirmScope(
         user,
@@ -4473,14 +4553,16 @@ describe("an all-day series stored at UTC midnights, edited for all events on a 
       await waitFor(() => expect(actions.updateEvent).toHaveBeenCalledTimes(1));
       expect(actions.updateEvent.mock.calls[0]?.[0]).toBe(series.id);
       expect(over.setOverride).not.toHaveBeenCalled();
-      await waitFor(() => expect(inCell("Sunday 2 January")).toHaveLength(1));
+      await waitFor(() =>
+        expect(inCell("Sunday 2 January", on2Jan)).toHaveLength(1),
+      );
       await waitFor(() =>
         expect(document.activeElement).toHaveAttribute(
           "data-chip-key",
           `${series.id}@2028-01-02`,
         ),
       );
-      expect(inCell("Sunday 2 January")[0]).toHaveFocus();
+      expect(inCell("Sunday 2 January", on2Jan)[0]).toHaveFocus();
     });
   });
 });
@@ -4786,7 +4868,7 @@ describe("/day/{date}?event={id} opens that event's sheet once (CAL-058 AC-1 to 
       recurrence: { freq: "weekly", until: null, tz: DEVICE_TZ },
     };
   }
-  const CYCLE_NAME = "Cycle, Gym, 09:00 to 10:00, repeats weekly";
+  const CYCLE_NAME = "Cycle, Gym, 09:00 to 10:00, repeats every Tuesday";
 
   async function expectSheetOn(
     title: string,
@@ -5303,8 +5385,8 @@ describe("two occurrences of one series on the same day are told apart (CAL-074 
   timeout: SCOPE_FLOW_TIMEOUT_MS,
 }, () => {
   const DAY = "Tuesday 3 November 2026";
-  const LATE_SHIFT_NAME = "Late shift, Gym, 23:00 to 01:00, repeats daily";
-  const NIGHT_NAME = "Night, Gym, 23:00 to 01:00, repeats daily";
+  const LATE_SHIFT_NAME = "Late shift, Gym, 23:00 to 01:00, repeats every day";
+  const NIGHT_NAME = "Night, Gym, 23:00 to 01:00, repeats every day";
 
   /** Block 1: the series, with the 2 November override in `overrideRows`. */
   function useNightSeries(): Event {
@@ -5351,7 +5433,7 @@ describe("two occurrences of one series on the same day are told apart (CAL-074 
     const grid = await settledGrid(DAY);
     await waitFor(() =>
       expect(
-        within(grid).queryAllByRole("button", { name: /repeats daily$/ }),
+        within(grid).queryAllByRole("button", { name: /repeats every day$/ }),
       ).toHaveLength(2),
     );
     return grid;
@@ -5456,14 +5538,14 @@ describe("two occurrences of one series on the same day are told apart (CAL-074 
     ]);
     expect(actions.updateEvent).not.toHaveBeenCalled();
     const moved = await within(grid).findByRole("button", {
-      name: "Night, Gym, 23:15 to 01:15, repeats daily",
+      name: "Night, Gym, 23:15 to 01:15, repeats every day",
     });
     expect(chipAtTop(`${23.25 * 48}px`)).toBe(moved);
     expect(chipAt(0)).toHaveAccessibleName(LATE_SHIFT_NAME);
     await waitFor(() =>
       expect(focused()).toStrictEqual([
         `${23.25 * 48}px`,
-        "Night, Gym, 23:15 to 01:15, repeats daily",
+        "Night, Gym, 23:15 to 01:15, repeats every day",
       ]),
     );
     expect(moved).toHaveFocus();

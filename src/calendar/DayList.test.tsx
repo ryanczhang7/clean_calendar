@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Event, Kind } from "../data/rows";
 import type { KindsSnapshot } from "../sync/kindsStore";
+import { occurrencesIn } from "../sync/useOccurrences";
 import { installMatchMedia } from "../test/media";
 import { DayList } from "./DayList";
 
@@ -386,5 +387,38 @@ describe("CAL-124 the day list's zone line (AC-2, AC-3, AC-4)", () => {
     cleanup();
     renderList(new Date(2026, 9, 14), [breakfast]);
     expect(screen.getByText("No events on Wed 14 Oct")).toBeInTheDocument();
+  });
+});
+
+// CAL-134 AC-1 (Contract Blocks 0, 5 and 7): a day-list row is an <li>
+// holding one chip button, and the row has no name of its own, so the row's
+// accessible name is that button's. MECHANICAL, SETTLED: the whole name by
+// equality, read out of Block 3's table - a weekly series from Tuesday
+// 13 October, drawn by the real expander on Tuesday 20 October.
+describe("CAL-134 a repeating event's row says how it repeats (AC-1)", () => {
+  it('the 20 October occurrence of a weekly series from Tuesday 13 October is one row, whose one button is named "Dentist, Gym, 09:00 to 10:30, repeats every Tuesday"', () => {
+    const series: Event = {
+      ...event("Dentist", GYM, oct(13, 9, 0), oct(13, 10, 30)),
+      recurrence: {
+        freq: "weekly",
+        until: null,
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+    };
+    const occurrences = occurrencesIn([series], [], oct(20), oct(21));
+    expect(occurrences.map((o) => o.occurrenceDate)).toStrictEqual([
+      "2026-10-20",
+    ]);
+    renderList(oct(20), occurrences);
+    const region = screen.getByRole("region", { name: "Events on Tue 20 Oct" });
+    const items = within(within(region).getByRole("list")).getAllByRole(
+      "listitem",
+    );
+    expect(items).toHaveLength(1);
+    const buttons = within(items[0] as HTMLElement).getAllByRole("button");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toHaveAccessibleName(
+      "Dentist, Gym, 09:00 to 10:30, repeats every Tuesday",
+    );
   });
 });

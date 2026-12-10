@@ -10,7 +10,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Event, Kind } from "../data/rows";
+import { type Event, type EventRow, type Kind, toEvent } from "../data/rows";
+import { occurrencesIn } from "../sync/useOccurrences";
 import { blocksAt, parseCss, propertyValue } from "../test/css";
 import { installMatchMedia } from "../test/media";
 import {
@@ -765,8 +766,10 @@ describe("the sync marker (CAL-015 AC-1, AC-5, Block 6)", () => {
 });
 
 // CAL-024 Contract, Block 6 (AC-4; components.md "Event chip", Recurring;
-// accessibility.md's name order). MECHANICAL: ", repeats {freq}" comes after
-// the time (or ", kind removed") part and before the sync marker; both
+// accessibility.md's name order). MECHANICAL: ", repeats {pattern}" comes
+// after the time (or ", kind removed") part and before the sync marker - the
+// v2 wording since CAL-134 (the fixtures start Wednesday 14 October 2026, so
+// weekly reads "every Wednesday" and yearly "every year on 14 October"); both
 // variants render <svg data-glyph="repeat" aria-hidden="true" width="12"
 // height="12"> after the title text when the event recurs, and nothing when
 // it does not. The glyph's path is not pinned.
@@ -781,19 +784,27 @@ describe("a recurring event's chip (CAL-024 AC-4, Block 6)", () => {
   };
 
   it.each([
-    [WEEKLY, LIVE, "Dentist, Gym, 09:00 to 10:30, repeats weekly"],
-    [DAILY, LIVE, "Dentist, Gym, 09:00 to 10:30, repeats daily"],
-    [YEARLY_ALL_DAY, LIVE, "Hotel, Gym, all day, repeats yearly"],
-    [WEEKLY, REMOVED, "Dentist, 09:00 to 10:30, kind removed, repeats weekly"],
+    [WEEKLY, LIVE, "Dentist, Gym, 09:00 to 10:30, repeats every Wednesday"],
+    [DAILY, LIVE, "Dentist, Gym, 09:00 to 10:30, repeats every day"],
+    [
+      YEARLY_ALL_DAY,
+      LIVE,
+      "Hotel, Gym, all day, repeats every year on 14 October",
+    ],
+    [
+      WEEKLY,
+      REMOVED,
+      "Dentist, 09:00 to 10:30, kind removed, repeats every Wednesday",
+    ],
     [
       { ...WEEKLY, sync: "saving" as const },
       LIVE,
-      "Dentist, Gym, 09:00 to 10:30, repeats weekly, saving",
+      "Dentist, Gym, 09:00 to 10:30, repeats every Wednesday, saving",
     ],
     [
       { ...YEARLY_ALL_DAY, sync: "failed" as const },
       REMOVED,
-      "Hotel, all day, kind removed, repeats yearly, not synced",
+      "Hotel, all day, kind removed, repeats every year on 14 October, not synced",
     ],
   ])(
     "chipName puts the repeat after the time or kind-removed part and before the sync marker: %#",
@@ -804,7 +815,7 @@ describe("a recurring event's chip (CAL-024 AC-4, Block 6)", () => {
 
   it("an occurrence (occurrenceDate set) is named the same way", () => {
     expect(chipName({ ...WEEKLY, occurrenceDate: "2026-11-18" }, LIVE)).toBe(
-      "Dentist, Gym, 09:00 to 10:30, repeats weekly",
+      "Dentist, Gym, 09:00 to 10:30, repeats every Wednesday",
     );
   });
 
@@ -835,7 +846,7 @@ describe("a recurring event's chip (CAL-024 AC-4, Block 6)", () => {
         title.compareDocumentPosition(glyph) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(chip).toHaveAccessibleName(
-        "Dentist, Gym, 09:00 to 10:30, repeats weekly",
+        "Dentist, Gym, 09:00 to 10:30, repeats every Wednesday",
       );
     },
   );
@@ -843,7 +854,9 @@ describe("a recurring event's chip (CAL-024 AC-4, Block 6)", () => {
   it("an all-day recurring chip carries the glyph too", () => {
     const chip = renderChip(YEARLY_ALL_DAY, LIVE);
     expect(chip.querySelectorAll('svg[data-glyph="repeat"]')).toHaveLength(1);
-    expect(chip).toHaveAccessibleName("Hotel, Gym, all day, repeats yearly");
+    expect(chip).toHaveAccessibleName(
+      "Hotel, Gym, all day, repeats every year on 14 October",
+    );
   });
 
   it.each([
@@ -1056,7 +1069,7 @@ describe("an occurrence is moved and deleted from its chip like any event (CAL-0
   it("its name and glyph are unchanged: the occurrence chip reads as the series does, with the repeat glyph", () => {
     const chip = renderWired(OCCURRENCE).chip;
     expect(chip).toHaveAccessibleName(
-      "Dentist, Gym, 09:00 to 10:30, repeats weekly",
+      "Dentist, Gym, 09:00 to 10:30, repeats every Wednesday",
     );
     expect(chip.querySelectorAll('svg[data-glyph="repeat"]')).toHaveLength(1);
   });
@@ -1098,12 +1111,12 @@ describe("CAL-057 a chip with a reminder (AC-5, Block 5)", () => {
     [
       WEEKLY,
       LIVE,
-      "Dentist, Gym, 09:00 to 10:30, repeats weekly, reminder 30 minutes before",
+      "Dentist, Gym, 09:00 to 10:30, repeats every Wednesday, reminder 30 minutes before",
     ],
     [
       { ...WEEKLY, sync: "saving" as const },
       LIVE,
-      "Dentist, Gym, 09:00 to 10:30, repeats weekly, reminder 30 minutes before, saving",
+      "Dentist, Gym, 09:00 to 10:30, repeats every Wednesday, reminder 30 minutes before, saving",
     ],
     [
       { ...TIMED, sync: "failed" as const },
@@ -1207,7 +1220,7 @@ describe("CAL-057 a chip with a reminder (AC-5, Block 5)", () => {
       expect(chip.querySelectorAll('svg[data-glyph="repeat"]')).toHaveLength(1);
       expect(chip.querySelectorAll('svg[data-glyph="bell"]')).toHaveLength(1);
       expect(chip).toHaveAccessibleName(
-        "Dentist, Gym, 09:00 to 10:30, repeats weekly, reminder 30 minutes before",
+        "Dentist, Gym, 09:00 to 10:30, repeats every Wednesday, reminder 30 minutes before",
       );
     });
 
@@ -1224,7 +1237,7 @@ describe("CAL-057 a chip with a reminder (AC-5, Block 5)", () => {
       );
       expect(chip.querySelectorAll('svg[data-glyph="bell"]')).toHaveLength(1);
       expect(chip).toHaveAccessibleName(
-        "Dentist, Gym, 09:00 to 10:30, repeats weekly, reminder 1 day before",
+        "Dentist, Gym, 09:00 to 10:30, repeats every Wednesday, reminder 1 day before",
       );
     });
 
@@ -1389,7 +1402,7 @@ describe("CAL-124 a chip whose event is in another zone (AC-1, AC-2, AC-3)", () 
         sync: "saving",
       });
       expect(chipName(weekly, DINING, 30)).toBe(
-        "Dinner in Ginza, Restaurant reservations, 03:05 to 05:05, 19:05 Tokyo time, repeats weekly, reminder 30 minutes before, saving",
+        "Dinner in Ginza, Restaurant reservations, 03:05 to 05:05, 19:05 Tokyo time, repeats every Tuesday, reminder 30 minutes before, saving",
       );
     });
 
@@ -1594,5 +1607,337 @@ describe("CAL-124 a chip whose event is in another zone (AC-1, AC-2, AC-3)", () 
       });
       expect(shown).toBe(v1.textContent);
     });
+  });
+});
+
+// CAL-134 Contract, Blocks 1 to 5 (AC-1 to AC-4). MECHANICAL, strings
+// SETTLED: the repeat part is CAL-131's `repeatPattern` for the rule and the
+// occurrence's own date (Block 2), first letter lower-cased (Block 3), with
+// no end. Every expected name is read out of Block 3's table and written out
+// by hand, never computed with repeatPattern; every name assertion is the
+// WHOLE name by equality (Block 5) - `toContain` would pass with ", 10 times"
+// after the pattern, which is the one thing AC-2 excludes. 13 October 2026 is
+// a Tuesday.
+describe("CAL-134 a repeating event's name says how it repeats (AC-1 to AC-4)", () => {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  /** Local time on a day of October 2026. */
+  const oct = (date: number, hour = 0, minute = 0) =>
+    new Date(2026, 9, date, hour, minute);
+
+  /** AC-1's series: weekly from Tuesday 13 October, 09:00 to 10:30, Gym. */
+  const TUESDAYS = ev({
+    startsAt: oct(13, 9),
+    endsAt: oct(13, 10, 30),
+    recurrence: { freq: "weekly", until: null, tz },
+  });
+  const TUESDAY_NAME = "Dentist, Gym, 09:00 to 10:30, repeats every Tuesday";
+
+  /** The one occurrence the real expander draws on `date` October. */
+  function occurrenceOn(series: Event, date: number): Event {
+    const found = occurrencesIn([series], [], oct(date), oct(date + 1));
+    expect(found.map((o) => o.occurrenceDate)).toStrictEqual([
+      `2026-10-${String(date).padStart(2, "0")}`,
+    ]);
+    return found[0] as Event;
+  }
+
+  describe("AC-1: an occurrence of a weekly Tuesday series", () => {
+    it('its chip is named "Dentist, Gym, 09:00 to 10:30, repeats every Tuesday"', () => {
+      const chip = renderChip(occurrenceOn(TUESDAYS, 20), LIVE);
+      expect(chip).toHaveAccessibleName(TUESDAY_NAME);
+      expect(chip.querySelectorAll('svg[data-glyph="repeat"]')).toHaveLength(1);
+    });
+
+    it('its week/day block is named "Dentist, Gym, 09:00 to 10:30, repeats every Tuesday"', () => {
+      const block = renderBlock(occurrenceOn(TUESDAYS, 20), LIVE, 60);
+      expect(block).toHaveAccessibleName(TUESDAY_NAME);
+    });
+
+    it("chipName keeps the order: repeat, then reminder, then the sync marker", () => {
+      const saving = { ...occurrenceOn(TUESDAYS, 20), sync: "saving" as const };
+      expect(chipName(saving, LIVE, 30)).toBe(
+        "Dentist, Gym, 09:00 to 10:30, repeats every Tuesday, reminder 30 minutes before, saving",
+      );
+    });
+
+    it("with its kind removed, the repeat part still follows 'kind removed'", () => {
+      expect(chipName(occurrenceOn(TUESDAYS, 20), REMOVED)).toBe(
+        "Dentist, 09:00 to 10:30, kind removed, repeats every Tuesday",
+      );
+    });
+  });
+
+  describe('AC-2: "every 2 weeks on Monday and Thursday, 10 times"', () => {
+    const SERIES = ev({
+      startsAt: oct(12, 9),
+      endsAt: oct(12, 10, 30),
+      recurrence: {
+        freq: "weekly",
+        interval: 2,
+        byWeekday: [1, 4],
+        count: 10,
+        until: null,
+        tz,
+      },
+    });
+    const NAME =
+      "Dentist, Gym, 09:00 to 10:30, repeats every 2 weeks on Monday and Thursday";
+
+    it("each of the four occurrences the expander draws from 12 to 31 October is named with the pattern and no end", () => {
+      const occurrences = occurrencesIn([SERIES], [], oct(12), oct(31));
+      expect(occurrences.map((o) => o.occurrenceDate)).toStrictEqual([
+        "2026-10-12",
+        "2026-10-15",
+        "2026-10-26",
+        "2026-10-29",
+      ]);
+      media = installMatchMedia({ colorScheme: "light", width: 1280 });
+      render(
+        <MemoryRouter>
+          {occurrences.map((o) => (
+            <EventChip key={o.occurrenceDate} event={o} kind={LIVE} />
+          ))}
+        </MemoryRouter>,
+      );
+      const chips = screen.getAllByRole("button");
+      expect(chips).toHaveLength(4);
+      for (const chip of chips) expect(chip).toHaveAccessibleName(NAME);
+    });
+  });
+
+  // Block 3's other rows, read out. The date is handed over as the
+  // occurrence's own (Block 2, step 1); the fixture's startsAt (Wednesday
+  // 14 October) is deliberately NOT that day.
+  it.each([
+    [
+      "weekly, on Tuesday 20 October",
+      { freq: "weekly", until: null, tz },
+      "2026-10-20",
+      "repeats every Tuesday",
+    ],
+    [
+      "every 2 weeks on Monday and Thursday, 10 times, on Thursday 15 October",
+      {
+        freq: "weekly",
+        interval: 2,
+        byWeekday: [1, 4],
+        count: 10,
+        until: null,
+        tz,
+      },
+      "2026-10-15",
+      "repeats every 2 weeks on Monday and Thursday",
+    ],
+    [
+      "the same rule on Monday 26 October",
+      {
+        freq: "weekly",
+        interval: 2,
+        byWeekday: [1, 4],
+        count: 10,
+        until: null,
+        tz,
+      },
+      "2026-10-26",
+      "repeats every 2 weeks on Monday and Thursday",
+    ],
+    [
+      "weekly Monday to Friday, on Wednesday 14 October",
+      { freq: "weekly", byWeekday: [1, 2, 3, 4, 5], until: null, tz },
+      "2026-10-14",
+      "repeats every weekday",
+    ],
+    [
+      "daily until 30 November",
+      { freq: "daily", until: "2026-11-30", tz },
+      "2026-10-20",
+      "repeats every day",
+    ],
+    [
+      "monthly on the last Friday, on 27 November",
+      { freq: "monthly", monthly: "last", until: null, tz },
+      "2026-11-27",
+      "repeats every month on the last Friday",
+    ],
+    [
+      "every 3 months, on 13 October",
+      { freq: "monthly", interval: 3, until: null, tz },
+      "2026-10-13",
+      "repeats every 3 months on day 13",
+    ],
+    [
+      "yearly, on 14 October",
+      { freq: "yearly", until: null, tz },
+      "2026-10-14",
+      "repeats every year on 14 October",
+    ],
+  ] as const)(
+    "Block 3's table: %s",
+    (_label, recurrence, occurrenceDate, part) => {
+      expect(chipName(ev({ recurrence, occurrenceDate }), LIVE)).toBe(
+        `Dentist, Gym, 09:00 to 10:30, ${part}`,
+      );
+    },
+  );
+
+  describe("Block 2: the date the sentence is made for", () => {
+    const HOTEL = ev({ title: "Hotel", allDay: true });
+    const HOTEL_NAME = (part: string) => `Hotel, Gym, all day, ${part}`;
+
+    it("an occurrence moved to another day keeps its generated date: 20 October's occurrence drawn on Thursday 22nd still reads every Tuesday", () => {
+      const moved = {
+        ...occurrenceOn(TUESDAYS, 20),
+        startsAt: oct(22, 9),
+        endsAt: oct(22, 10, 30),
+      };
+      expect(chipName(moved, LIVE)).toBe(TUESDAY_NAME);
+    });
+
+    it("no occurrenceDate, a dated all-day row: its startDate (Tuesday 20 October), not the day of startsAt in its zone (Monday 19th in Chicago)", () => {
+      const dated = {
+        ...HOTEL,
+        startsAt: new Date("2026-10-20T00:00:00Z"),
+        endsAt: new Date("2026-10-21T00:00:00Z"),
+        startDate: "2026-10-20",
+        endDate: "2026-10-20",
+        startTz: "America/Chicago",
+        recurrence: {
+          freq: "weekly" as const,
+          until: null,
+          tz: "America/Chicago",
+        },
+      };
+      expect(chipName(dated, LIVE)).toBe(HOTEL_NAME("repeats every Tuesday"));
+    });
+
+    it("occurrenceDate wins over a dated row's startDate", () => {
+      const dated = {
+        ...HOTEL,
+        startDate: "2026-10-20",
+        endDate: "2026-10-20",
+        occurrenceDate: "2026-10-21",
+        recurrence: { freq: "weekly" as const, until: null, tz },
+      };
+      expect(chipName(dated, LIVE)).toBe(HOTEL_NAME("repeats every Wednesday"));
+    });
+
+    // 2026-10-13T20:00Z is Tuesday 13:00 in Los Angeles and Wednesday 05:00
+    // in Tokyo: the zone the day is read in decides the weekday.
+    it.each([
+      [null, "Asia/Tokyo", "repeats every Wednesday"],
+      ["Asia/Tokyo", "America/Los_Angeles", "repeats every Wednesday"],
+      ["America/Los_Angeles", "Asia/Tokyo", "repeats every Tuesday"],
+    ] as const)(
+      "no occurrenceDate and not dated: the day of startsAt in startTz %j, else recurrence.tz %j - %j",
+      (startTz, ruleTz, part) => {
+        const series = {
+          ...HOTEL,
+          startsAt: new Date("2026-10-13T20:00:00Z"),
+          endsAt: new Date("2026-10-14T20:00:00Z"),
+          startTz,
+          recurrence: { freq: "weekly" as const, until: null, tz: ruleTz },
+        };
+        expect(chipName(series, LIVE)).toBe(HOTEL_NAME(part));
+      },
+    );
+  });
+
+  // Block 4, second bullet (PO decision 5): a readable rule and no usable
+  // date. The name says the bare word "repeats", the glyph stays, nothing
+  // throws.
+  describe("a readable rule with no usable date (Block 4, PO decision 5)", () => {
+    const HOTEL = ev({ title: "Hotel", allDay: true });
+    it.each([
+      [
+        'a dated weekly row on "2026-02-30"',
+        {
+          ...HOTEL,
+          startDate: "2026-02-30",
+          endDate: "2026-02-30",
+          recurrence: { freq: "weekly" as const, until: null, tz },
+        },
+      ],
+      [
+        'a weekly occurrence dated "not-a-date"',
+        {
+          ...HOTEL,
+          occurrenceDate: "not-a-date",
+          recurrence: { freq: "weekly" as const, until: null, tz },
+        },
+      ],
+      [
+        'a dated daily row on "2026-02-30"',
+        {
+          ...HOTEL,
+          startDate: "2026-02-30",
+          endDate: "2026-02-30",
+          recurrence: { freq: "daily" as const, until: null, tz },
+        },
+      ],
+    ])(
+      '%s is named "Hotel, Gym, all day, repeats" and keeps its glyph',
+      (_label, event) => {
+        expect(() => chipName(event, LIVE)).not.toThrow();
+        expect(chipName(event, LIVE)).toBe("Hotel, Gym, all day, repeats");
+        const chip = renderChip(event, LIVE);
+        expect(chip).toHaveAccessibleName("Hotel, Gym, all day, repeats");
+        expect(chip.querySelectorAll('svg[data-glyph="repeat"]')).toHaveLength(
+          1,
+        );
+      },
+    );
+  });
+
+  // AC-3 and AC-4 through the stored row (Block 4, first bullet): since
+  // CAL-130 `toEvent` maps a rule `parseRecurrence` refuses to
+  // `recurrence: null`. These pass on arrival - the chip already says nothing
+  // for null - and are earned at GATES by DV-2 (a toRecurrence that hands the
+  // chip a rule where the parser refused one).
+  describe("a stored row through toEvent (AC-3, AC-4)", () => {
+    function row(recurrence: EventRow["recurrence"]): EventRow {
+      return {
+        id: "10000000-0000-4000-8000-000000000001",
+        title: "Dentist",
+        kind_id: GYM.id,
+        starts_at: oct(13, 9).toISOString(),
+        ends_at: oct(13, 10, 30).toISOString(),
+        all_day: false,
+        location: null,
+        notes: null,
+        recurrence,
+        origin: "manual",
+        capture_job_id: null,
+        deleted_at: null,
+        created_at: STAMP,
+        updated_at: STAMP,
+        start_date: null,
+        end_date: null,
+        start_tz: null,
+        end_tz: null,
+      };
+    }
+
+    it("AC-3: a non-repeating stored row: the name says nothing about repeating, and there is no repeat glyph", () => {
+      const chip = renderChip(toEvent(row(null)), LIVE);
+      expect(chip).toHaveAccessibleName("Dentist, Gym, 09:00 to 10:30");
+      expect(chip.querySelector('[data-glyph="repeat"]')).toBeNull();
+    });
+
+    it.each([
+      ["a bare string", "weekly"],
+      ["an unknown frequency", { freq: "hourly", until: null, tz }],
+      ["interval 0", { freq: "weekly", interval: 0, until: null, tz }],
+      ["weekday 7", { freq: "weekly", byWeekday: [7], until: null, tz }],
+    ])(
+      "AC-4: a stored rule the app cannot read (%s): nothing throws, the name says nothing about repeating, and there is no repeat glyph",
+      (_label, recurrence) => {
+        let chip: HTMLElement | undefined;
+        expect(() => {
+          chip = renderChip(toEvent(row(recurrence)), LIVE);
+        }).not.toThrow();
+        expect(chip).toHaveAccessibleName("Dentist, Gym, 09:00 to 10:30");
+        expect(chip?.querySelector('[data-glyph="repeat"]')).toBeNull();
+      },
+    );
   });
 });
