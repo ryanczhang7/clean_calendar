@@ -186,8 +186,10 @@ end      := ""                                   (never)
           | ", {n} times"   ("1 time")
 ```
 
-Day and month names follow the device locale (as v1's `repeatHelper`); the
-examples are English.
+The sentence is English only, and so are its weekday and month names, as v1's
+helper text is; it does not follow the device locale. Localising it would be
+its own decision. (Owner, 2026-12-10, CAL-131 PO decision 2; this replaces the
+earlier line here saying the names follow the device locale.)
 
 | Rule | Sentence |
 |---|---|
