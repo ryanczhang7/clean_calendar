@@ -3041,3 +3041,570 @@ describe("CAL-128: the fixture carries the story's own cases (Block 7, AC-7)", (
     expect(missing).toStrictEqual([]);
   });
 });
+
+// --- CAL-129: a series can end after a number of times ---------------------
+//
+// Contract Blocks 1-6 (story docs/backlog/stories/CAL-129.md). Every expected
+// value is read out of the Contract (computed there by plain calendar
+// arithmetic from the published offsets of London and New York), and the far
+// ones (the 999th of each rule, the offsets on those dates) were re-checked in
+// RED by a throwaway script outside the tree that does not use the expander.
+// "Exactly" is equality of the whole result, never a length or a membership.
+// Nothing reads the host zone.
+
+// Block 1: `Recurrence` gains an optional `count`. It is pinned at compile
+// time by the object literal this helper builds: `count` is written as its
+// own key, so a `Recurrence` without it is an excess-property error.
+function counted(r: Recurrence, count: number): Recurrence {
+  const c: Recurrence = { ...r, count };
+  return c;
+}
+
+const OCT_2026_TO_FEB_2027 = () =>
+  range("2026-10-01T00:00:00.000Z", "2027-02-01T00:00:00.000Z");
+
+/** W10 (Block 2): weekly, London, Monday 12 October 2026 09:00-10:00, 10 times. */
+const w10 = (until: string | null = null) =>
+  timed(...MON_12_OCT, counted(rule("weekly", undefined, { until }), 10));
+
+/** W10's whole result: 12, 19 October (BST); 26 October to 14 December (GMT). */
+const W10_ALL = (): Wire<Occurrence>[] => [
+  london("2026-10-12", true),
+  london("2026-10-19", true),
+  london("2026-10-26", false),
+  london("2026-11-02", false),
+  london("2026-11-09", false),
+  london("2026-11-16", false),
+  london("2026-11-23", false),
+  london("2026-11-30", false),
+  london("2026-12-07", false),
+  london("2026-12-14", false),
+];
+
+describe("CAL-129: a series is its first N generated occurrences from the start, over any range (Block 2, AC-1, AC-4)", () => {
+  it("AC-1: W10 over October 2026 to January 2027 is exactly its ten Mondays, 12 October to 14 December, and not 21 December", () => {
+    expect(run(w10(), OCT_2026_TO_FEB_2027())).toStrictEqual(W10_ALL());
+  });
+
+  it("AC-1: W10 over December 2026 gives exactly 7 and 14 December: the series has ended before 21 December", () => {
+    expect(
+      run(w10(), range("2026-12-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")),
+    ).toStrictEqual([london("2026-12-07", false), london("2026-12-14", false)]);
+  });
+
+  it("AC-1: a range opening at 09:30Z on 14 December, inside the tenth, gives exactly the tenth", () => {
+    expect(
+      run(w10(), range("2026-12-14T09:30:00.000Z", "2027-06-01T00:00:00.000Z")),
+    ).toStrictEqual([london("2026-12-14", false)]);
+  });
+
+  it("AC-1: a range opening at 10:00Z on 14 December, where the tenth ends, is empty", () => {
+    expect(
+      run(w10(), range("2026-12-14T10:00:00.000Z", "2027-06-01T00:00:00.000Z")),
+    ).toStrictEqual([]);
+  });
+
+  it("AC-1: a ten-year range after the tenth, 15 December 2026 to 15 December 2036, is empty", () => {
+    expect(
+      run(w10(), range("2026-12-15T00:00:00.000Z", "2036-12-15T00:00:00.000Z")),
+    ).toStrictEqual([]);
+  });
+
+  it("AC-4: a weekly series with count 1 is its start alone, 12 October", () => {
+    const s = timed(...MON_12_OCT, counted(rule("weekly"), 1));
+    expect(run(s, OCT_2026_TO_FEB_2027())).toStrictEqual([
+      london("2026-10-12", true),
+    ]);
+  });
+
+  it("AC-4: a weekly series with count 1 over a range opening the day after its start is empty", () => {
+    const s = timed(...MON_12_OCT, counted(rule("weekly"), 1));
+    expect(
+      run(s, range("2026-10-13T00:00:00.000Z", "2027-02-01T00:00:00.000Z")),
+    ).toStrictEqual([]);
+  });
+
+  it("AC-4: Monday and Thursday with count 1 is the start alone, Monday 12 October - not Thursday 15 October of the same week", () => {
+    const s = timed(...MON_12_OCT, counted(weekdays([1, 4]), 1));
+    expect(run(s, OCT_2026_TO_FEB_2027())).toStrictEqual([
+      london("2026-10-12", true),
+    ]);
+  });
+
+  it("a daily series every 3 days, 10 times, is ten occurrences 3 days apart: 12 to 24 October (08:00Z), 27 October to 8 November (09:00Z), and not 11 November", () => {
+    const s = timed(...MON_12_OCT, counted(rule("daily", 3), 10));
+    expect(run(s, OCT_2026_TO_FEB_2027())).toStrictEqual([
+      london("2026-10-12", true),
+      london("2026-10-15", true),
+      london("2026-10-18", true),
+      london("2026-10-21", true),
+      london("2026-10-24", true),
+      london("2026-10-27", false),
+      london("2026-10-30", false),
+      london("2026-11-02", false),
+      london("2026-11-05", false),
+      london("2026-11-08", false),
+    ]);
+  });
+});
+
+describe("CAL-129: count with chosen weekdays (Block 2, AC-7)", () => {
+  it("AC-7: Monday and Thursday from Monday 12 October, 4 times, is exactly 12, 15, 19 and 22 October", () => {
+    const s = timed(...MON_12_OCT, counted(weekdays([1, 4]), 4));
+    expect(run(s, OCT_2026_TO_FEB_2027())).toStrictEqual([
+      london("2026-10-12", true),
+      london("2026-10-15", true),
+      london("2026-10-19", true),
+      london("2026-10-22", true),
+    ]);
+  });
+
+  it("AC-7: 5 times ends mid-week: 12, 15, 19, 22 October and Monday 26 October (09:00Z), not Thursday 29 October", () => {
+    const s = timed(...MON_12_OCT, counted(weekdays([1, 4]), 5));
+    expect(run(s, OCT_2026_TO_FEB_2027())).toStrictEqual([
+      london("2026-10-12", true),
+      london("2026-10-15", true),
+      london("2026-10-19", true),
+      london("2026-10-22", true),
+      london("2026-10-26", false),
+    ]);
+  });
+
+  it("AC-7: the epic's rule, every 2 weeks on Monday and Thursday, 10 times: 12, 15, 26, 29 October, 9, 12, 23, 26 November, 7, 10 December, and not 21 December", () => {
+    const s = timed(...MON_12_OCT, counted(weekdays([1, 4], 2), 10));
+    expect(run(s, OCT_2026_TO_FEB_2027())).toStrictEqual([
+      london("2026-10-12", true),
+      london("2026-10-15", true),
+      london("2026-10-26", false),
+      london("2026-10-29", false),
+      london("2026-11-09", false),
+      london("2026-11-12", false),
+      london("2026-11-23", false),
+      london("2026-11-26", false),
+      london("2026-12-07", false),
+      london("2026-12-10", false),
+    ]);
+  });
+
+  it("AC-7: a start not in the list (Wednesday 14 October) uses a slot each time it recurs: 14, 15, 19, 21 October, not Thursday 22 October", () => {
+    const s = timed(...WED_14_OCT, counted(weekdays([1, 4]), 4));
+    expect(run(s, OCT_2026_TO_FEB_2027())).toStrictEqual([
+      london("2026-10-14", true),
+      london("2026-10-15", true),
+      london("2026-10-19", true),
+      london("2026-10-21", true),
+    ]);
+  });
+
+  it("AC-7: a Thursday 15 October start every 2 weeks on Monday and Thursday, 4 times: Monday 12 October uses no slot; 15, 26, 29 October and 9 November, not Thursday 12 November", () => {
+    const s = timed(
+      "2026-10-15T08:00:00.000Z",
+      "2026-10-15T09:00:00.000Z",
+      counted(weekdays([1, 4], 2), 4),
+    );
+    expect(run(s, OCT_2026_TO_FEB_2027())).toStrictEqual([
+      london("2026-10-15", true),
+      london("2026-10-26", false),
+      london("2026-10-29", false),
+      london("2026-11-09", false),
+    ]);
+  });
+});
+
+describe("CAL-129: a month or year with no occurrence uses no slot (Block 2, PO decision 1)", () => {
+  it("monthly on the 31st from 31 January 2026, 4 times, is 31 January, 31 March, 31 May, 31 July, and not 31 August", () => {
+    const s = timed(
+      "2026-01-31T09:00:00.000Z",
+      "2026-01-31T10:00:00.000Z",
+      counted(rule(MONTHLY), 4),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      london("2026-01-31", false),
+      london("2026-03-31", true),
+      london("2026-05-31", true),
+      london("2026-07-31", true),
+    ]);
+  });
+
+  it('monthly "nth" from Friday 30 January 2026 (the fifth Friday), 3 times, is 30 January, 29 May, 31 July, and not 30 October', () => {
+    const s = timed(
+      "2026-01-30T09:00:00.000Z",
+      "2026-01-30T10:00:00.000Z",
+      counted(nthOrLast("nth"), 3),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      london("2026-01-30", false),
+      london("2026-05-29", true),
+      london("2026-07-31", true),
+    ]);
+  });
+
+  it("every 3 months on the last Friday, 4 times, from 30 January 2026: 30 January, 24 April, 31 July, 30 October, and not 29 January 2027", () => {
+    const s = timed(
+      "2026-01-30T09:00:00.000Z",
+      "2026-01-30T10:00:00.000Z",
+      counted(nthOrLast("last", 3), 4),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2027-03-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      london("2026-01-30", false),
+      london("2026-04-24", true),
+      london("2026-07-31", true),
+      london("2026-10-30", false),
+    ]);
+  });
+
+  it("yearly from Tuesday 29 February 2028, 2 times, is 29 February 2028 and 2032, and not 2036: 2029 to 2031 use no slot", () => {
+    const s = timed(
+      "2028-02-29T09:00:00.000Z",
+      "2028-02-29T10:00:00.000Z",
+      counted(rule("yearly"), 2),
+    );
+    expect(
+      run(s, range("2028-01-01T00:00:00.000Z", "2037-01-01T00:00:00.000Z")),
+    ).toStrictEqual([london("2028-02-29", false), london("2032-02-29", false)]);
+  });
+
+  it("the count includes occurrences before the view: monthly on the 31st from 31 January 2026, 4 times, viewed from 1 April, is 31 May and 31 July only", () => {
+    const s = timed(
+      "2026-01-31T09:00:00.000Z",
+      "2026-01-31T10:00:00.000Z",
+      counted(rule(MONTHLY), 4),
+    );
+    expect(
+      run(s, range("2026-04-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")),
+    ).toStrictEqual([london("2026-05-31", true), london("2026-07-31", true)]);
+  });
+
+  it("AC-2: a cancelled monthly occurrence still uses its slot: monthly on the 31st from 31 January 2026, 4 times, 31 March cancelled, is 31 January, 31 May, 31 July, and not 31 August", () => {
+    const s = timed(
+      "2026-01-31T09:00:00.000Z",
+      "2026-01-31T10:00:00.000Z",
+      counted(rule(MONTHLY), 4),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"), [
+        override("2026-03-31", { cancelled: true }),
+      ]),
+    ).toStrictEqual([
+      london("2026-01-31", false),
+      london("2026-05-31", true),
+      london("2026-07-31", true),
+    ]);
+  });
+});
+
+describe("CAL-129: a dated all-day series is counted by its dates (Block 2)", () => {
+  it("dated 12 October 2026, Monday and Thursday, 4 times: 12, 15, 19, 22 October and nothing after", () => {
+    const s = datedSeries(
+      "2026-10-12",
+      "2026-10-12",
+      counted(weekdays([1, 4]), 4),
+    );
+    expect(run(s, OCT_2026_TO_FEB_2027())).toStrictEqual([
+      datedAt("2026-10-12", "2026-10-12"),
+      datedAt("2026-10-15", "2026-10-15"),
+      datedAt("2026-10-19", "2026-10-19"),
+      datedAt("2026-10-22", "2026-10-22"),
+    ]);
+  });
+
+  it("dated 31 January 2026, monthly, 3 times: 31 January, 31 March, 31 May", () => {
+    const s = datedSeries(
+      "2026-01-31",
+      "2026-01-31",
+      counted(rule(MONTHLY), 3),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2026-01-31", "2026-01-31"),
+      datedAt("2026-03-31", "2026-03-31"),
+      datedAt("2026-05-31", "2026-05-31"),
+    ]);
+  });
+
+  it("the count is from the series start, not from the range: dated 12 October 2026, Monday and Thursday, 4 times, viewed from 16 October, is 19 and 22 October only", () => {
+    const s = datedSeries(
+      "2026-10-12",
+      "2026-10-12",
+      counted(weekdays([1, 4]), 4),
+    );
+    expect(
+      run(s, range("2026-10-16T00:00:00.000Z", "2027-02-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2026-10-19", "2026-10-19"),
+      datedAt("2026-10-22", "2026-10-22"),
+    ]);
+  });
+
+  it("the count includes occurrences before the view: dated 31 January 2026, monthly, 3 times, viewed from 1 April, is 31 May only", () => {
+    const s = datedSeries(
+      "2026-01-31",
+      "2026-01-31",
+      counted(rule(MONTHLY), 3),
+    );
+    expect(
+      run(s, range("2026-04-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")),
+    ).toStrictEqual([datedAt("2026-05-31", "2026-05-31")]);
+  });
+
+  it("AC-2: a cancelled dated occurrence still uses its slot: dated 31 January 2026, monthly, 3 times, 31 March cancelled, is 31 January and 31 May, and not 31 July", () => {
+    const s = datedSeries(
+      "2026-01-31",
+      "2026-01-31",
+      counted(rule(MONTHLY), 3),
+    );
+    expect(
+      run(s, range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"), [
+        override("2026-03-31", { cancelled: true }),
+      ]),
+    ).toStrictEqual([
+      datedAt("2026-01-31", "2026-01-31"),
+      datedAt("2026-05-31", "2026-05-31"),
+    ]);
+  });
+});
+
+describe("CAL-129: the count is taken before overrides and never sees them (Block 3, AC-2, AC-3)", () => {
+  it("AC-2: W10 with 26 October cancelled is exactly nine, the last still 14 December, and 21 December does not appear to make up ten", () => {
+    expect(
+      run(w10(), OCT_2026_TO_FEB_2027(), [
+        override("2026-10-26", { cancelled: true }),
+      ]),
+    ).toStrictEqual(W10_ALL().filter((o) => o.occurrenceDate !== "2026-10-26"));
+  });
+
+  it("AC-3: W10 with 26 October moved to 28 October 14:00-15:00Z is exactly ten, the third keeping occurrenceDate 26 October, in generated order", () => {
+    const want = W10_ALL();
+    want[2] = timedAt(
+      "2026-10-26",
+      "2026-10-28T14:00:00.000Z",
+      "2026-10-28T15:00:00.000Z",
+    );
+    expect(
+      run(w10(), OCT_2026_TO_FEB_2027(), [
+        override("2026-10-26", {
+          startsAt: at("2026-10-28T14:00:00.000Z"),
+          endsAt: at("2026-10-28T15:00:00.000Z"),
+        }),
+      ]),
+    ).toStrictEqual(want);
+  });
+
+  it("the tenth moved later, to 30 December 09:00-10:00Z, still shows and is still the last: ten, and nothing on 21 December", () => {
+    const want = W10_ALL();
+    want[9] = timedAt(
+      "2026-12-14",
+      "2026-12-30T09:00:00.000Z",
+      "2026-12-30T10:00:00.000Z",
+    );
+    expect(
+      run(w10(), OCT_2026_TO_FEB_2027(), [
+        override("2026-12-14", {
+          startsAt: at("2026-12-30T09:00:00.000Z"),
+          endsAt: at("2026-12-30T10:00:00.000Z"),
+        }),
+      ]),
+    ).toStrictEqual(want);
+  });
+
+  it("an override keyed to 21 December, the eleventh date, does nothing: W10's ten, unchanged", () => {
+    expect(
+      run(w10(), OCT_2026_TO_FEB_2027(), [
+        override("2026-12-21", { title: "Back again" }),
+      ]),
+    ).toStrictEqual(W10_ALL());
+  });
+});
+
+describe("CAL-129: until and count together end at whichever comes first, and nothing throws (Block 4, AC-5)", () => {
+  // [until, how many of W10's ten pass it]: date first, count first, both on
+  // the tenth (until is inclusive), the day before the tenth.
+  const untilRows: [string, number][] = [
+    ["2026-11-09", 5],
+    ["2027-06-30", 10],
+    ["2026-12-14", 10],
+    ["2026-12-13", 9],
+  ];
+
+  it.each(untilRows)(
+    "AC-5: W10 with until %s is exactly the first %i of W10's ten",
+    (until, n) => {
+      expect(run(w10(until), OCT_2026_TO_FEB_2027())).toStrictEqual(
+        W10_ALL().slice(0, n),
+      );
+    },
+  );
+
+  it.each(untilRows)("AC-5: W10 with until %s does not throw", (until) => {
+    expect(() => expand(w10(until), [], OCT_2026_TO_FEB_2027())).not.toThrow();
+  });
+});
+
+describe("CAL-129: a count that is not a whole number from 1 to 999 throws a RangeError (Block 4, PO decision 2)", () => {
+  const bad: [string, number][] = [
+    ["0", 0],
+    ["-1", -1],
+    ["1000", 1000],
+    ["1.5", 1.5],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ['the string "10"', "10" as unknown as number],
+  ];
+
+  it.each(bad)(
+    "count %s on a timed weekly series throws RangeError",
+    (_label, count) => {
+      const s = timed(...MON_12_OCT, counted(rule("weekly"), count));
+      expect(() => expand(s, [], OCT_2026_TO_FEB_2027())).toThrow(RangeError);
+    },
+  );
+
+  it.each(bad)(
+    "count %s throws before generating anything: over a range wholly before the series too",
+    (_label, count) => {
+      const s = timed(...MON_12_OCT, counted(weekdays([1, 4]), count));
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2025-01-01T00:00:00.000Z", "2025-02-01T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  it.each(bad)(
+    "count %s on a timed monthly series throws RangeError",
+    (_label, count) => {
+      const s = timed(
+        "2026-01-31T09:00:00.000Z",
+        "2026-01-31T10:00:00.000Z",
+        counted(rule(MONTHLY), count),
+      );
+      expect(() =>
+        expand(
+          s,
+          [],
+          range("2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"),
+        ),
+      ).toThrow(RangeError);
+    },
+  );
+
+  it.each(bad)(
+    "count %s on a dated all-day series throws RangeError",
+    (_label, count) => {
+      const s = datedSeries(
+        "2026-10-12",
+        "2026-10-12",
+        counted(weekdays([1, 4]), count),
+      );
+      expect(() => expand(s, [], OCT_2026_TO_FEB_2027())).toThrow(RangeError);
+    },
+  );
+
+  it("count 1 is accepted, and read: a daily series with count 1 over its first week is its start alone", () => {
+    const s = timed(
+      "2026-11-10T09:00:00.000Z",
+      "2026-11-10T09:15:00.000Z",
+      counted(rule("daily"), 1),
+    );
+    expect(
+      run(s, range("2026-11-10T00:00:00.000Z", "2026-11-17T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-11-10",
+        "2026-11-10T09:00:00.000Z",
+        "2026-11-10T09:15:00.000Z",
+      ),
+    ]);
+  });
+
+  it("count 999 is accepted, and read: a daily New York series from 15 January 2026 gives its 999th, 9 October 2028, and no 1,000th", () => {
+    const s = timed(
+      "2026-01-15T15:00:00.000Z",
+      "2026-01-15T16:00:00.000Z",
+      counted(rule("daily", undefined, { tz: NEW_YORK }), 999),
+    );
+    expect(
+      run(s, range("2028-10-07T00:00:00.000Z", "2028-10-21T00:00:00.000Z")),
+    ).toStrictEqual(
+      ["2028-10-07", "2028-10-08", "2028-10-09"].map((d) =>
+        timedAt(d, `${d}T14:00:00.000Z`, `${d}T15:00:00.000Z`),
+      ),
+    );
+  });
+});
+
+describe("CAL-129: far from the start (Block 5, AC-1 'any range')", () => {
+  it("every 2 weeks on Monday and Thursday, 999 times, from 12 October 2026: 13, 16 and 27 November 2045 (09:00Z), not Thursday 30 November, the 1,000th", () => {
+    const s = timed(...MON_12_OCT, counted(weekdays([1, 4], 2), 999));
+    expect(
+      run(s, range("2045-11-10T00:00:00.000Z", "2045-12-15T00:00:00.000Z")),
+    ).toStrictEqual([
+      london("2045-11-13", false),
+      london("2045-11-16", false),
+      london("2045-11-27", false),
+    ]);
+  });
+
+  it("the last occurrence straddling the range start is returned: a 50-hour weekly series, 3 times, over 27 October to 10 November gives exactly the third, 26 October 09:00Z to 28 October 11:00Z, and not 2 November", () => {
+    const s = timed(
+      "2026-10-12T08:00:00.000Z",
+      "2026-10-14T10:00:00.000Z",
+      counted(rule("weekly"), 3),
+    );
+    expect(
+      run(s, range("2026-10-27T00:00:00.000Z", "2026-11-10T00:00:00.000Z")),
+    ).toStrictEqual([
+      timedAt(
+        "2026-10-26",
+        "2026-10-26T09:00:00.000Z",
+        "2026-10-28T11:00:00.000Z",
+      ),
+    ]);
+  });
+
+  // PO decision 4. Settled: CAL-127's series and range, one untimed warm-up,
+  // the median of nine, 5 ms; not to be tuned. The result is asserted first,
+  // so it never passes for being fast and wrong (today's expander ignores
+  // count and gives 31 occurrences).
+  it("a month seven years after a daily New York series of 999 ended returns exactly [], in a median of under 5 ms over nine calls, after one warm-up", () => {
+    const s = timed(
+      "2026-01-15T15:00:00.000Z",
+      "2026-01-15T16:00:00.000Z",
+      counted(rule("daily", undefined, { tz: NEW_YORK }), 999),
+    );
+    const r = range("2036-01-01T00:00:00.000Z", "2036-02-01T00:00:00.000Z");
+    // Warm-up, and the instrument: the timed call is the same call.
+    expect(run(s, r)).toStrictEqual([]);
+    const ms: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      const t0 = performance.now();
+      expand(s, [], r);
+      ms.push(performance.now() - t0);
+    }
+    ms.sort((a, b) => a - b);
+    const median = ms[4] ?? Number.POSITIVE_INFINITY;
+    expect(
+      median,
+      `median ${median.toFixed(2)} ms of [${ms.map((x) => x.toFixed(2)).join(", ")}]`,
+    ).toBeLessThan(5);
+  });
+});
+
+describe("CAL-129: the fixture carries the story's own cases (Block 6, AC-6)", () => {
+  it("carries a case whose name starts with each of CAL-129 AC-1 to AC-5 and AC-7", () => {
+    const missing = ["AC-1", "AC-2", "AC-3", "AC-4", "AC-5", "AC-7"]
+      .map((ac) => `CAL-129 ${ac}`)
+      .filter((prefix) => !cases.some((c) => c.name.startsWith(prefix)));
+    expect(missing).toStrictEqual([]);
+  });
+});

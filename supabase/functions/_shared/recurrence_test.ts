@@ -100,3 +100,13 @@ Deno.test("recurrence fixture carries a case whose name starts with each of CAL-
     .filter((prefix) => !fixture.cases.some((c) => c.name.startsWith(prefix)));
   assertEquals(missing, []);
 });
+
+// CAL-129 Contract, Block 6 (AC-6): the story's own cases, anchored on the
+// start of the name. Counted rules run here from the same file; AC-6 is this
+// check and every case above passing under both runners.
+Deno.test("recurrence fixture carries a case whose name starts with each of CAL-129 AC-1 to AC-5 and AC-7", () => {
+  const missing = ["AC-1", "AC-2", "AC-3", "AC-4", "AC-5", "AC-7"]
+    .map((ac) => `CAL-129 ${ac}`)
+    .filter((prefix) => !fixture.cases.some((c) => c.name.startsWith(prefix)));
+  assertEquals(missing, []);
+});

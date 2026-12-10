@@ -11,6 +11,8 @@ export type Recurrence = {
   /** Monthly only. Absent is "date". */
   monthly?: "date" | "nth" | "last";
   until: string | null;
+  /** The series ends after this many occurrences, 1 to 999. Absent: no limit. */
+  count?: number;
   tz: string;
 };
 
@@ -259,6 +261,23 @@ function byWeekdayOf(recurrence: Recurrence): readonly number[] {
   return days as readonly number[];
 }
 
+// CAL-129 Block 4: absent is no limit; anything but a whole number 1 to 999
+// throws, on every frequency.
+function countOf(recurrence: Recurrence): number {
+  if (recurrence.count === undefined) return Infinity;
+  const count: unknown = recurrence.count;
+  if (
+    !Number.isInteger(count) ||
+    (count as number) < 1 ||
+    (count as number) > 999
+  ) {
+    throw new RangeError(
+      `count must be a whole number from 1 to 999, got ${String(count)}`,
+    );
+  }
+  return count as number;
+}
+
 // On a monthly rule `monthly`, when present, is "date", "nth" or "last".
 function monthlyOf(recurrence: Recurrence): Monthly {
   if (recurrence.freq !== "monthly" || recurrence.monthly === undefined) {
@@ -347,6 +366,7 @@ function expandDated(
   interval: number,
   byWeekday: readonly number[],
   monthly: Monthly,
+  count: number,
 ): Occurrence[] {
   const { freq, until } = series.recurrence;
   const first = dateMs(startDate);
@@ -368,12 +388,17 @@ function expandDated(
           ) + 1,
         );
   const out: Occurrence[] = [];
+  let made = 0; // monthly and yearly: occurrences generated so far
   for (let k = from; ; k++) {
     const start =
       cycle === null
         ? shift(first, freq, k * interval, monthly)
         : first + dayOf(cycle, k) * DAY_MS;
     if (start === null) continue;
+    // CAL-129: the count limit. Occurrences before this one: k for daily and
+    // weekly (an index from the start), else those generated so far.
+    const nth = cycle === null ? made++ : k;
+    if (nth >= count) break;
     const occurrenceDate = dateOf(start);
     if (until !== null && occurrenceDate > until) break;
     const end = start + (span + 1) * DAY_MS;
@@ -416,6 +441,7 @@ export function expand(
   const interval = intervalOf(series.recurrence);
   const byWeekday = byWeekdayOf(series.recurrence);
   const monthly = monthlyOf(series.recurrence);
+  const count = countOf(series.recurrence);
   const byDate = new Map<string, Override>();
   for (const o of overrides) byDate.set(o.occurrenceDate, o);
   if (isDated(series)) {
@@ -428,6 +454,7 @@ export function expand(
       interval,
       byWeekday,
       monthly,
+      count,
     );
   }
 
@@ -511,18 +538,27 @@ export function expand(
   // starts at the last such k and steps to the first occurrence that ends
   // after the range start. This holds for a weekly rule on several weekdays
   // too (CAL-128 Block 5). Monthly and yearly walk: at most twelve steps a
-  // year.
+  // year. The step stops at the count (CAL-129 Block 5): a range after the
+  // series has ended is empty without generating the series.
   let first = 0;
   if (cycle !== null) {
     const day = Math.floor((rangeStart - 3 * DAY_MS - endWall) / DAY_MS);
     first = Math.max(0, lastIndexBy(cycle, day));
-    while ((at(first) as { end: number }).end <= rangeStart) first++;
+    while (first < count) {
+      if ((at(first) as { end: number }).end <= rangeStart) first++;
+      else break;
+    }
   }
 
   const out: Occurrence[] = [];
+  let made = 0; // monthly and yearly: occurrences generated so far
   for (let k = first; ; k++) {
     const occurrence = at(k);
     if (occurrence === null) continue;
+    // CAL-129: the count limit. Occurrences before this one: k for daily and
+    // weekly (an index from the start), else those generated so far.
+    const nth = cycle === null ? made++ : k;
+    if (nth >= count) break;
     const { occurrenceDate, start, end } = occurrence;
     if (until !== null && occurrenceDate > until) break;
     if (start >= rangeEnd) break;
