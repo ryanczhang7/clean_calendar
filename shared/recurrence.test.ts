@@ -2386,6 +2386,24 @@ describe("CAL-128: a monthly series on the nth or last weekday (Block 3, AC-2, A
     ]);
   });
 
+  // R-1 (diff review round 1, finding 1): a start on day 14, a multiple of
+  // 7, is the second Tuesday (days 8-14, Block 3), not the third.
+  it("AC-2: nth from Tuesday 14 April 2026 (day 14, the second Tuesday) gives exactly 14 April, 12 May, 9 June and 14 July (08:00Z), never the third Tuesday", () => {
+    const s = timed(
+      "2026-04-14T08:00:00.000Z",
+      "2026-04-14T09:00:00.000Z",
+      nthOrLast("nth"),
+    );
+    expect(
+      run(s, range("2026-04-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z")),
+    ).toStrictEqual([
+      london("2026-04-14", true),
+      london("2026-05-12", true),
+      london("2026-06-09", true),
+      london("2026-07-14", true),
+    ]);
+  });
+
   it("AC-3: nth from the fifth Friday (30 January 2026) with interval 2, over January 2026 to February 2027, gives 30 January, 29 May, 31 July 2026 and 29 January 2027: March, September and November are skipped, not replaced, and the step is not re-anchored", () => {
     const s = timed(...FRI_30_JAN, nthOrLast("nth", 2));
     expect(
@@ -2951,6 +2969,20 @@ describe("CAL-128: a range ten years on gives what expanding from the start give
     expect(Date.parse(got[0]?.startsAt ?? "")).toBeLessThan(
       far.start.getTime(),
     );
+  });
+
+  // R-2 (diff review round 1, finding 2): a dated far range that begins on
+  // the second day of the cycle (Sunday), written out, not compared with the
+  // expander.
+  it("a dated all-day [0, 6] series (dated Saturday 24 October 2026) over 2 to 10 November 2036, a range starting on a Sunday mid-cycle, gives exactly 2, 8 and 9 November: the Sunday it starts on is not dropped", () => {
+    const s = datedSeries("2026-10-24", "2026-10-24", weekdays([0, 6]));
+    expect(
+      run(s, range("2036-11-02T00:00:00.000Z", "2036-11-10T00:00:00.000Z")),
+    ).toStrictEqual([
+      datedAt("2036-11-02", "2036-11-02"),
+      datedAt("2036-11-08", "2036-11-08"),
+      datedAt("2036-11-09", "2036-11-09"),
+    ]);
   });
 
   it("overrides ten years on: rule B over 6 October to 3 November 2036, 13 October cancelled and 30 October retitled, gives 16 October (08:00Z), 27 October and the retitled 30th (09:00Z)", () => {
