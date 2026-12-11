@@ -24,7 +24,17 @@ export type Kind = {
   deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** CAL-137 Block 2. The booking type exactly as the server wrote it, not a
+   *  `KindTemplate`: a value the registry does not know is kept, and readers
+   *  ask `shared/kindTemplates.ts`, which answers none for it. `null` is
+   *  "none"; an absent key is a kind built by code that does not know the
+   *  field - a reader treats it as null. */
+  template?: string | null;
 };
+
+/** CAL-137 Block 2. A row's `details` as stored: a JSON object, keys not
+ *  interpreted here. */
+export type EventDetails = { [key: string]: Json | undefined };
 
 // CAL-130 Block 2: the stored rule is the shared one, every v2 key.
 export type { Recurrence } from "../../shared/recurrence";
@@ -58,6 +68,8 @@ export type Event = {
   endDate?: string | null;
   startTz?: string | null;
   endTz?: string | null;
+  /** CAL-137 Block 2. `null` is "none"; an absent key reads as null. */
+  details?: EventDetails | null;
 };
 
 export type EventOverride = {
@@ -83,6 +95,8 @@ export type EventOverride = {
   endDate?: string | null;
   startTz?: string | null;
   endTz?: string | null;
+  /** CAL-137 Block 2. `null` is "none"; an absent key reads as null. */
+  details?: EventDetails | null;
 };
 
 /** CAL-026 Block 2. A row with `occurrenceDate` null is the event's template;
@@ -123,16 +137,20 @@ export type EventOverridePatch = Partial<NewEventOverride>;
 export type ReminderPatch = Partial<Pick<NewReminder, "minutesBefore">>;
 
 type Bookkeeping = "id" | "created_at" | "updated_at" | "deleted_at";
-export type KindInsert = Omit<KindRow, Bookkeeping>;
-// CAL-119 Block 2: the v1 columns required, the four new columns optional.
+// CAL-137 Block 2: the columns they had required, the new one optional.
+export type KindInsert = Omit<KindRow, Bookkeeping | "template"> &
+  Partial<Pick<KindRow, "template">>;
+// CAL-119 Block 2: the v1 columns required, the four new columns optional;
+// CAL-137 Block 2: `details` joins them.
 type DateZoneCols = "start_date" | "end_date" | "start_tz" | "end_tz";
-export type EventInsert = Omit<EventRow, Bookkeeping | DateZoneCols> &
-  Partial<Pick<EventRow, DateZoneCols>>;
+type OptionalEventCols = DateZoneCols | "details";
+export type EventInsert = Omit<EventRow, Bookkeeping | OptionalEventCols> &
+  Partial<Pick<EventRow, OptionalEventCols>>;
 export type EventOverrideInsert = Omit<
   EventOverrideRow,
-  Bookkeeping | DateZoneCols
+  Bookkeeping | OptionalEventCols
 > &
-  Partial<Pick<EventOverrideRow, DateZoneCols>>;
+  Partial<Pick<EventOverrideRow, OptionalEventCols>>;
 export type ReminderInsert = Omit<ReminderRow, Bookkeeping>;
 
 // --- helpers -----------------------------------------------------------------
@@ -209,10 +227,25 @@ function asJson<T extends Recurrence | null | undefined>(
   return rule as Json | Exclude<T, Recurrence>;
 }
 
+// CAL-137 Block 3: `details` is a jsonb column whose check admits a JSON
+// object or null. An object is carried whole; anything else at run time (an
+// array, a string, a number, a boolean) is null, the type's guard rather than
+// a path the server can take. `undefined` (a row from before 0007) makes no key.
+function isDetails(value: Json | undefined): value is EventDetails {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toDetails(value: Json | null | undefined): {
+  details?: EventDetails | null;
+} {
+  if (value === undefined) return {};
+  return { details: isDetails(value) ? value : null };
+}
+
 // --- kinds -------------------------------------------------------------------
 
 export function toKind(row: KindRow): Kind {
-  return {
+  const kind: Kind = {
     id: row.id,
     name: row.name,
     colorLight: row.color_light,
@@ -223,6 +256,9 @@ export function toKind(row: KindRow): Kind {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+  // CAL-137 Block 3: the string exactly as written; no check, no case change.
+  put(kind, "template", row.template);
+  return kind;
 }
 
 /** CAL-015 Block 1: `id`, when given, is the id the client chose (PO decision 2). */
@@ -237,6 +273,7 @@ export function fromNewKind(
     sort_order: kind.sortOrder,
     is_default: kind.isDefault,
   };
+  put(row, "template", kind.template);
   return id === undefined ? row : { id, ...row };
 }
 
@@ -244,6 +281,7 @@ export function fromKind(kind: Kind): KindRow {
   return {
     id: kind.id,
     ...fromNewKind(kind),
+    template: kind.template ?? null,
     deleted_at: kind.deletedAt,
     created_at: kind.createdAt,
     updated_at: kind.updatedAt,
@@ -257,6 +295,7 @@ export function fromKindPatch(patch: KindPatch): Partial<KindRow> {
   put(out, "color_dark", patch.colorDark);
   put(out, "sort_order", patch.sortOrder);
   put(out, "is_default", patch.isDefault);
+  put(out, "template", patch.template);
   return out;
 }
 
@@ -280,6 +319,7 @@ export function toEvent(row: EventRow): Event {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...toDateZone(row),
+    ...toDetails(row.details),
   };
 }
 
@@ -301,6 +341,7 @@ export function fromNewEvent(
     capture_job_id: event.captureJobId,
     ...fromDateZone(event),
   };
+  put(row, "details", event.details);
   return id === undefined ? row : { id, ...row };
 }
 
@@ -309,6 +350,7 @@ export function fromEvent(event: Event): EventRow {
     id: event.id,
     ...fromNewEvent(event),
     ...fromDateZoneFull(event),
+    details: event.details ?? null,
     deleted_at: event.deletedAt,
     created_at: event.createdAt,
     updated_at: event.updatedAt,
@@ -328,6 +370,7 @@ export function fromEventPatch(patch: EventPatch): Partial<EventRow> {
   put(out, "origin", patch.origin);
   put(out, "capture_job_id", patch.captureJobId);
   Object.assign(out, fromDateZone(patch));
+  put(out, "details", patch.details);
   return out;
 }
 
@@ -349,11 +392,12 @@ export function toEventOverride(row: EventOverrideRow): EventOverride {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...toDateZone(row),
+    ...toDetails(row.details),
   };
 }
 
 export function fromNewEventOverride(o: NewEventOverride): EventOverrideInsert {
-  return {
+  const row: EventOverrideInsert = {
     event_id: o.eventId,
     occurrence_date: o.occurrenceDate,
     cancelled: o.cancelled,
@@ -366,6 +410,8 @@ export function fromNewEventOverride(o: NewEventOverride): EventOverrideInsert {
     notes: o.notes,
     ...fromDateZone(o),
   };
+  put(row, "details", o.details);
+  return row;
 }
 
 export function fromEventOverride(o: EventOverride): EventOverrideRow {
@@ -373,6 +419,7 @@ export function fromEventOverride(o: EventOverride): EventOverrideRow {
     id: o.id,
     ...fromNewEventOverride(o),
     ...fromDateZoneFull(o),
+    details: o.details ?? null,
     created_at: o.createdAt,
     updated_at: o.updatedAt,
   };
@@ -393,6 +440,7 @@ export function fromEventOverridePatch(
   put(out, "location", patch.location);
   put(out, "notes", patch.notes);
   Object.assign(out, fromDateZone(patch));
+  put(out, "details", patch.details);
   return out;
 }
 

@@ -251,3 +251,19 @@ export async function upgradeCacheToV2(
   }
   await meta.bulkDelete(["mark:events", "mark:overrides"]);
 }
+
+/**
+ * CAL-137 Block 5: runs inside Dexie's version-change transaction when a
+ * version 2 cache (or a version 1 cache, after upgradeCacheToV2) is opened.
+ * It deletes `mark:kinds`, `mark:events` and `mark:overrides` and nothing
+ * else, so the first pass the server answers re-pulls the three tables from
+ * the epoch and the cache takes `template` and `details`, which a client
+ * older than CAL-137 dropped while advancing those marks. No row in any
+ * store and no outbox op is read or written: the kinds store is never
+ * emptied (an empty one would seed the defaults), and an absent key already
+ * reads as null, so nothing is added to a cached row.
+ */
+export async function upgradeCacheToV3(tx: Transaction): Promise<void> {
+  const meta: Table<MetaRow, string> = tx.table("meta");
+  await meta.bulkDelete(["mark:kinds", "mark:events", "mark:overrides"]);
+}

@@ -168,9 +168,9 @@ export function byId<T extends { id: string }>(rows: T[]): T[] {
  * CAL-119 Contract, Block 8: the cache as version 1 wrote it, over a given
  * factory and name, with plain Dexie and the version 1 schema written out as
  * a literal. The literal is history: it is not imported from db.ts, which
- * now declares version 2. Fill it, close it, then open the same name and
+ * now declares a later version. Fill it, close it, then open the same name and
  * factory with `new CalendarDb(name, { indexedDB, IDBKeyRange }, env)` to run
- * the upgrade.
+ * the upgrades.
  */
 export type V1Cache = Dexie & {
   kinds: Table<Kind, string>;
@@ -198,4 +198,30 @@ export function v1Cache(name: string, indexedDB: IDBFactory): V1Cache {
 export function freshName(): string {
   serial += 1;
   return `cal-119-upgrade-${serial}`;
+}
+
+/**
+ * CAL-137 Contract, Block 7: the cache as version 2 wrote it (CAL-119's
+ * schema), over a given factory and name, with plain Dexie and both schema
+ * literals written out - not imported from db.ts, which now declares a later
+ * version. No upgrade function: a cache this helper fills is already at
+ * version 2. Fill it, close it, then open the same name and factory with
+ * `new CalendarDb(name, { indexedDB, IDBKeyRange })` to run the next upgrade.
+ */
+export type V2Cache = V1Cache;
+
+export function v2Cache(name: string, indexedDB: IDBFactory): V2Cache {
+  const d = new Dexie(name, { indexedDB, IDBKeyRange }) as V2Cache;
+  d.version(1).stores({
+    kinds: "id, updatedAt",
+    events: "id, updatedAt, startsAt, endsAt",
+    overrides: "id, eventId, updatedAt",
+    reminders: "id, eventId",
+    outbox: "++seq",
+    meta: "key",
+  });
+  d.version(2).stores({
+    events: "id, updatedAt, startsAt, endsAt, startDate",
+  });
+  return d;
 }

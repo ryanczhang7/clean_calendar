@@ -1958,6 +1958,7 @@ describe("CAL-134 a repeating event's name says how it repeats (AC-1 to AC-4)", 
         end_date: null,
         start_tz: null,
         end_tz: null,
+        details: null,
       };
     }
 

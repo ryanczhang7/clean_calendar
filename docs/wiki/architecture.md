@@ -298,8 +298,18 @@ default kinds). Owner decision, 2026-12-05: an upgrade that **succeeds**
 deletes the same two marks, keeping its rows, so the next pass re-pulls both
 tables from the epoch and the cache takes the server's zones (the backfill
 did not move `updated_at`, so a pull by mark would never deliver them). Later v2
-columns (`template`, `details`, `icon`) are un-indexed object properties and
-need no further version.
+columns (`template`, `details`, `icon`) are un-indexed object properties, so
+no store or index changes for them. **Version 3 (CAL-137) exists only to
+delete `mark:kinds`, `mark:events` and `mark:overrides`** (`upgradeCacheToV3`
+in `src/sync/cacheUpgrade.ts`), keeping every row in every store and the
+outbox, so the first pass the server answers re-pulls the three tables from
+the epoch and the cache takes `template` and `details`, which a client older
+than CAL-137 dropped while advancing those marks. Nothing is written into a
+cached row: an absent key reads as null. The marks stay deleted until a pass
+writes them, so an offline first open does not spend the step. So `kinds` is
+no longer untouched by an upgrade as far as its mark goes, though its rows
+still are: the kinds store is never emptied, and no seed runs. A version 1
+cache runs both upgrades in one open.
 
 **Rows a v1 client writes** after the migration (stale tab, old outbox): a
 `before insert or update` trigger fills `start_date`/`end_date` by the same
@@ -446,6 +456,9 @@ for the rule's shape, which matters because the calendar's expansion has no
   an event's kind, or a kind's booking type, moves and loses nothing. `details`
   is kept on an event whose kind is no longer a flight, hidden, with an "Add
   to notes" offer.
+- **A `Kind` holds `template` as the server's string** and every reader asks
+  the registry, so a value the registry does not know is kept (on the `Kind`
+  and in the cache) and reads as none (CAL-137).
 - **Captured per-kind details go to notes, as the owner asked.** The capture
   reply gains `details: [{label, value, confidence}]` and `from`; the review
   screen shows the lines editable; on save they are written into `notes` as
@@ -545,3 +558,15 @@ for the rule's shape, which matters because the calendar's expansion has no
 - **`shared/kindTemplates.ts` may not import zod** unless it imports
   `shared/captureSchema.ts` first ("zod runs jitless" above). The guard that
   would enforce this is an open audit item and is not planned in v2.
+- **A kind or event with an edit still queued at the version 3 re-pull keeps
+  its cached copy without `template` or `details`** until that edit is sent or
+  discarded: the pull skips a row an op names and still moves the mark. Only
+  an edit that stays failed leaves it behind (CAL-137, owner decision 4).
+- **A default kind seeded by a client older than CAL-137 after 0007 has
+  `template` null on the server**, and the re-pull delivers that null; the
+  owner sets it in the kind editor (CAL-137, owner decision 3).
+- **A client older than CAL-137 can still open the version 3 cache** (Dexie 4
+  lets a class declaring version 2 open it, measured 2026-12-10) and write a
+  row it pulled or was streamed without `template` or `details`; the updated
+  client does not ask for that row again. Nothing fences it (CAL-137, owner
+  decision 6).

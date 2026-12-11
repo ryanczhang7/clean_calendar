@@ -33,25 +33,31 @@ function seededRows(): Kind[] {
 }
 
 // The eleven defaults written out by hand - the AC-3 oracle does not come
-// from the module whose content AC-1 pins separately.
-const ELEVEN = [
-  ["Movies", "#7E3FB8", "#CFA8F0"],
-  ["Entertainment", "#BD8200", "#F5CC6A"],
-  ["Flights", "#0B6E80", "#7AD4E4"],
-  ["Hotel stays", "#5147C9", "#B3AEF7"],
-  ["Other travel", "#0D7265", "#74D3C2"],
-  ["Restaurant reservations", "#BF4A17", "#F5A47C"],
-  ["Birthdays", "#C2185B", "#F39BBE"],
-  ["Gym", "#2E7D32", "#9BD69B"],
-  ["Work / meetings", "#2A5BD7", "#A3C0FA"],
-  ["Appointments", "#7D5234", "#D8B297"],
-  ["Social / personal", "#5E7114", "#C9D66B"],
-].map(([name, colorLight, colorDark], i) => ({
+// from the module whose content AC-1 pins separately. CAL-137 AC-4, Block 4:
+// the fourth column is each kind's booking type, read out of
+// kinds-palette.md, "v2 (2026-12-03)" - Movies, Flights and Hotel stays carry
+// one, the other eight carry null.
+const ELEVEN = (
+  [
+    ["Movies", "#7E3FB8", "#CFA8F0", "movie"],
+    ["Entertainment", "#BD8200", "#F5CC6A", null],
+    ["Flights", "#0B6E80", "#7AD4E4", "flight"],
+    ["Hotel stays", "#5147C9", "#B3AEF7", "hotel"],
+    ["Other travel", "#0D7265", "#74D3C2", null],
+    ["Restaurant reservations", "#BF4A17", "#F5A47C", null],
+    ["Birthdays", "#C2185B", "#F39BBE", null],
+    ["Gym", "#2E7D32", "#9BD69B", null],
+    ["Work / meetings", "#2A5BD7", "#A3C0FA", null],
+    ["Appointments", "#7D5234", "#D8B297", null],
+    ["Social / personal", "#5E7114", "#C9D66B", null],
+  ] as const
+).map(([name, colorLight, colorDark, template], i) => ({
   name,
   colorLight,
   colorDark,
   sortOrder: i + 1,
   isDefault: true,
+  template,
 }));
 
 type Fake = {
