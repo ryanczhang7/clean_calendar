@@ -424,3 +424,194 @@ describe("CAL-126: the response's zones", () => {
     ).toBe(false);
   });
 });
+
+// ================================================================ CAL-142
+//
+// CAL-142 Contract Blocks 1 and 5 (the schema's half of AC-5 and AC-7, and
+// PO decision 6). `details` and `from` are two new top-level keys of the
+// reply and of the response, beside `zones`, and nowhere else. Every
+// assertion below compares the PARSED data with what was given: today's
+// schemas parse a reply carrying either key and silently strip it, so a
+// bare `.success` would pass on arrival. The four new schemas are read
+// through `exported()` (above), so an absent export fails naming itself.
+//
+// Left out because they hold of today's schema (Block 5): a response or a
+// reply with neither key parses unchanged (already pinned above, "a response
+// without zones still parses" and "a reply with no zones key still parses"),
+// and `proposalSchema` refusing a `from` key ("a proposal with an extra key
+// fails").
+
+const CAL142_DETAILS = [
+  { label: "Confirmation number", value: "K7QX2M", confidence: 0.9 },
+  { label: "Flight number", value: "UA 328", confidence: 0.95 },
+  { label: "Arrive early", value: "2 hours before" },
+];
+
+const CAL142_FROM = { value: "San Francisco (SFO)", confidence: 0.7 };
+
+describe("CAL-142: the new exports", () => {
+  test("replyDetailSchema has exactly the keys label, value and confidence", () => {
+    expect(
+      Object.keys(exported<Schema>("replyDetailSchema").shape).sort(),
+    ).toEqual(["confidence", "label", "value"]);
+  });
+
+  test("replyFromSchema has exactly the keys value and confidence", () => {
+    expect(
+      Object.keys(exported<Schema>("replyFromSchema").shape).sort(),
+    ).toEqual(["confidence", "value"]);
+  });
+
+  test("detailSchema has exactly the keys label, value and confidence", () => {
+    expect(Object.keys(exported<Schema>("detailSchema").shape).sort()).toEqual([
+      "confidence",
+      "label",
+      "value",
+    ]);
+  });
+
+  test("fromSchema has exactly the keys value and confidence", () => {
+    expect(Object.keys(exported<Schema>("fromSchema").shape).sort()).toEqual([
+      "confidence",
+      "value",
+    ]);
+  });
+});
+
+describe("CAL-142: a model reply's details and from", () => {
+  test("a reply with three details and a From parses with both kept (AC-2's reply)", () => {
+    const reply = { ...REPLY, details: CAL142_DETAILS, from: CAL142_FROM };
+    expect(geminiReplySchema.parse(reply)).toEqual(reply);
+  });
+
+  test("a reply with details null parses with the null kept: null means no details (AC-5)", () => {
+    const reply = { ...REPLY, details: null };
+    expect(geminiReplySchema.parse(reply)).toEqual(reply);
+  });
+
+  test("a reply with from null parses with the null kept: null means no From (AC-5, AC-6)", () => {
+    const reply = { ...REPLY, from: null };
+    expect(geminiReplySchema.parse(reply)).toEqual(reply);
+  });
+
+  test("a reply with an empty from object parses with from {} kept: every key of from is optional", () => {
+    const reply = { ...REPLY, details: [], from: {} };
+    expect(geminiReplySchema.parse(reply)).toEqual(reply);
+  });
+
+  test("a detail with no value, and one with a null value, parse as given: dropping them is the function's job (AC-3)", () => {
+    const reply = {
+      ...REPLY,
+      details: [{ label: "Seats" }, { label: "Screen", value: null }],
+      from: { value: null },
+    };
+    expect(geminiReplySchema.parse(reply)).toEqual(reply);
+  });
+
+  test("an unknown key inside a detail or inside from is dropped, not refused: neither schema is strict", () => {
+    expect(
+      geminiReplySchema.parse({
+        ...REPLY,
+        details: [{ label: "Seats", value: "H12", note: "x" }],
+        from: { value: "SFO", airport: true },
+      }),
+    ).toEqual({
+      ...REPLY,
+      details: [{ label: "Seats", value: "H12" }],
+      from: { value: "SFO" },
+    });
+  });
+});
+
+describe("CAL-142: a model reply whose details or from has the wrong type is unreadable (PO decision 6)", () => {
+  test('details that is the string "x" fails', () => {
+    expect(
+      geminiReplySchema.safeParse({ ...REPLY, details: "x" }).success,
+    ).toBe(false);
+  });
+
+  test("a detail whose value is the number 5 fails", () => {
+    expect(
+      geminiReplySchema.safeParse({
+        ...REPLY,
+        details: [{ label: "Seats", value: 5 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  test("a detail confidence of 1.5 fails", () => {
+    expect(
+      geminiReplySchema.safeParse({
+        ...REPLY,
+        details: [{ label: "Seats", value: "H12", confidence: 1.5 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  test("a from.confidence of -0.1 fails", () => {
+    expect(
+      geminiReplySchema.safeParse({
+        ...REPLY,
+        from: { value: "SFO", confidence: -0.1 },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("a detail with no label fails", () => {
+    expect(
+      geminiReplySchema.safeParse({ ...REPLY, details: [{ value: "H12" }] })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe("CAL-142: the response's details and from", () => {
+  test("a response with details and a From parses with both kept (AC-7's v2 response)", () => {
+    const response = {
+      ...REPLY,
+      zones: NO_ZONES,
+      details: CAL142_DETAILS,
+      from: CAL142_FROM,
+      jobId: JOB_ID,
+    };
+    expect(captureResponseSchema.parse(response)).toEqual(response);
+  });
+
+  test("a response with no details and from null parses with both kept (AC-5)", () => {
+    const response = {
+      ...REPLY,
+      zones: NO_ZONES,
+      details: [],
+      from: null,
+      jobId: JOB_ID,
+    };
+    expect(captureResponseSchema.parse(response)).toEqual(response);
+  });
+
+  test("a response detail with a null value fails: the function answers a value for every detail it keeps", () => {
+    expect(
+      captureResponseSchema.safeParse({
+        ...REPLY,
+        details: [{ label: "Seats", value: null }],
+        jobId: JOB_ID,
+      }).success,
+    ).toBe(false);
+  });
+
+  test("a response from with no value fails: a From the function answers has one", () => {
+    expect(
+      captureResponseSchema.safeParse({ ...REPLY, from: {}, jobId: JOB_ID })
+        .success,
+    ).toBe(false);
+  });
+
+  test("a response detail confidence of 1.5 fails", () => {
+    expect(
+      captureResponseSchema.safeParse({
+        ...REPLY,
+        details: [{ label: "Seats", value: "H12", confidence: 1.5 }],
+        jobId: JOB_ID,
+      }).success,
+    ).toBe(false);
+  });
+});
