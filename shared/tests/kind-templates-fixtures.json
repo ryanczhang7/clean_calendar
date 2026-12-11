@@ -1,0 +1,23 @@
+{
+  "templates": ["flight", "hotel", "movie"],
+  "general": ["Arrive early", "What to wear", "What to bring", "Before you go"],
+  "own": {
+    "flight": ["Confirmation number", "Flight number"],
+    "hotel": ["Room type", "Room details", "Guests"],
+    "movie": ["Screen", "Seats"]
+  },
+  "eventFields": { "flight": ["from"], "hotel": [], "movie": [] },
+  "unknown": [
+    "",
+    "Flight",
+    "FLIGHT",
+    " flight",
+    "flight ",
+    "flights",
+    "none",
+    "constructor",
+    "toString",
+    "hasOwnProperty",
+    "__proto__"
+  ]
+}
