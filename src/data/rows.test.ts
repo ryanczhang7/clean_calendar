@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
+  asKindTemplate,
+  detailLabelsFor,
+  eventFieldsFor,
+  GENERAL_DETAIL_LABELS,
+} from "../../shared/kindTemplates";
+import {
   reminderFull,
   reminderNulls,
   reminderRowFull,
@@ -29,6 +35,7 @@ import {
   fromKindPatch,
   fromNewEvent,
   fromNewEventOverride,
+  fromNewKind,
   fromNewReminder,
   fromReminderPatch,
   toEvent,
@@ -484,6 +491,11 @@ const EVENT_DATE_ZONE_COLUMNS = [
   "end_tz",
 ] as const;
 const DATE_ZONE_FIELDS = ["startDate", "endDate", "startTz", "endTz"] as const;
+// CAL-137 Block 7: the fixtures now carry `details`, which a v1 client did
+// not know either, so "v1-shaped" leaves it out with the four date and zone
+// fields; otherwise the body below would gain a key from the fixture, not
+// from the mapper.
+const V1_EVENT_FIELDS = [...DATE_ZONE_FIELDS, "details"] as const;
 
 /** A copy of `value` without the named keys: what a v1-shaped row looks like. */
 function without<T extends object>(value: T, keys: readonly string[]): T {
@@ -569,7 +581,7 @@ describe("dates and zones map between a row and an Event (CAL-119 AC-1)", () => 
   });
 
   test("fromNewEvent of a v1-shaped event writes the same body as before, key for key, with no date or zone column", () => {
-    const body = fromNewEvent(without(eventFull, DATE_ZONE_FIELDS));
+    const body = fromNewEvent(without(eventFull, V1_EVENT_FIELDS));
     expect(Object.keys(body)).toStrictEqual([
       "title",
       "kind_id",
@@ -717,7 +729,7 @@ describe("dates and zones map between a row and an EventOverride (CAL-119 AC-1)"
   });
 
   test("fromNewEventOverride of a v1-shaped override writes the same body as before, key for key", () => {
-    const body = fromNewEventOverride(without(overrideFull, DATE_ZONE_FIELDS));
+    const body = fromNewEventOverride(without(overrideFull, V1_EVENT_FIELDS));
     expect(Object.keys(body)).toStrictEqual([
       "event_id",
       "occurrence_date",
@@ -764,4 +776,318 @@ describe("dates and zones map between a row and an EventOverride (CAL-119 AC-1)"
       fromEventOverridePatch({ endDate: null, startTz: undefined }),
     ).toStrictEqual({ end_date: null });
   });
+});
+
+// --- CAL-137: booking types on kinds, details on events and overrides --------
+//
+// Contract Blocks 2, 3 and 7. MECHANICAL, CAL-119's rule: `undefined` is "not
+// mentioned" and makes no key; `null` and a value are carried as they are.
+// The fixtures: kindRowFull is named "Work" and carries "flight" (so a mapper
+// that read the name could not pass); the series carries {from: "SFO"} and its
+// override {from: "LAX"} (so an override that took its series' could not).
+
+const KIND_V1_FIELDS = ["template"] as const;
+const DETAILS = ["details"] as const;
+
+/** Details deeper than one key, so "carried whole" is not one string compare. */
+const NESTED_DETAILS = {
+  from: "SFO",
+  seat: { row: 12, letter: "C", aisle: true },
+  legs: [{ to: "JFK" }, { to: "LHR", overnight: null }],
+  note: "",
+};
+
+describe("a kind's booking type maps between a row and a Kind and back (CAL-137 AC-1)", () => {
+  test("toKind carries template exactly as the row has it: flight on a kind named Work", () => {
+    const kind = toKind(kindRowFull);
+    expect(kind.template).toBe("flight");
+    expect(kind).toStrictEqual(kindFull);
+  });
+
+  test("toKind carries a null template as null, under its own key", () => {
+    const kind = toKind(kindRowNulls);
+    expect(Object.hasOwn(kind, "template")).toBe(true);
+    expect(kind.template).toBeNull();
+  });
+
+  test("toKind does not reconstruct a template from the name: a row named Flights with template null maps to null", () => {
+    expect(
+      toKind({ ...kindRowNulls, name: "Flights", template: null }).template,
+    ).toBeNull();
+  });
+
+  test.each([
+    ["flight", kindRowFull],
+    ["null", kindRowNulls],
+  ])(
+    "a kind row with template %s survives fromKind(toKind(row)) with template among its columns",
+    (_, row) => {
+      const back = fromKind(toKind(row));
+      expect(Object.hasOwn(back, "template")).toBe(true);
+      expect(back.template).toBe(row.template);
+      expect(roundTripMismatches(row, back, [])).toStrictEqual([]);
+    },
+  );
+
+  test("a v1-shaped kinds row (no template column) maps to a Kind with no template key at all", () => {
+    const kind = toKind(without(kindRowFull, KIND_V1_FIELDS));
+    expect(Object.hasOwn(kind, "template")).toBe(false);
+    expect(kind).toStrictEqual(without(kindFull, KIND_V1_FIELDS));
+  });
+
+  test("fromKind writes a Kind that has no template key as a full row with template null", () => {
+    const row = fromKind(without(kindFull, KIND_V1_FIELDS));
+    expect(Object.hasOwn(row, "template")).toBe(true);
+    expect(row.template).toBeNull();
+  });
+
+  test("fromNewKind of a v1-shaped kind writes the same body as before, key for key, with no template column", () => {
+    expect(
+      Object.keys(fromNewKind(without(kindFull, KIND_V1_FIELDS))),
+    ).toStrictEqual([
+      "name",
+      "color_light",
+      "color_dark",
+      "sort_order",
+      "is_default",
+    ]);
+    expect(
+      Object.hasOwn(
+        fromNewKind({
+          ...without(kindFull, KIND_V1_FIELDS),
+          template: undefined,
+        }),
+        "template",
+      ),
+    ).toBe(false);
+  });
+
+  test("fromNewKind writes the template it is given, a null included, and the client's id beside it", () => {
+    expect(fromNewKind(kindFull)).toMatchObject({ template: "flight" });
+    const body = fromNewKind(kindNulls, "client-chosen-id");
+    expect(Object.hasOwn(body, "template")).toBe(true);
+    expect(body).toMatchObject({ id: "client-chosen-id", template: null });
+  });
+
+  test("a kinds patch naming template writes it; template null writes null", () => {
+    expect(fromKindPatch({ template: "hotel" })).toStrictEqual({
+      template: "hotel",
+    });
+    expect(fromKindPatch({ template: null })).toStrictEqual({ template: null });
+  });
+
+  test("renaming a kind sends no template: a patch that does not name it, or names it undefined, has no such key", () => {
+    expect(fromKindPatch({ name: "Air travel" })).toStrictEqual({
+      name: "Air travel",
+    });
+    expect(
+      fromKindPatch({ name: "Air travel", template: undefined }),
+    ).toStrictEqual({ name: "Air travel" });
+  });
+});
+
+describe("an event's and an override's details map between a row and the domain and back (CAL-137 AC-2)", () => {
+  test("toEvent carries details whole: {from: SFO}, under its own key", () => {
+    const event = toEvent(eventRowFull);
+    expect(event.details).toStrictEqual({ from: "SFO" });
+    expect(event).toStrictEqual(eventFull);
+  });
+
+  test("toEventOverride carries the override's own details, not its series'", () => {
+    const o = toEventOverride(overrideRowFull);
+    expect(o.details).toStrictEqual({ from: "LAX" });
+    expect(o).toStrictEqual(overrideFull);
+  });
+
+  test("a null details maps to null under its own key, on an event and on an override", () => {
+    const event = toEvent(eventRowNulls);
+    const o = toEventOverride(overrideRowNulls);
+    expect(Object.hasOwn(event, "details")).toBe(true);
+    expect(event.details).toBeNull();
+    expect(Object.hasOwn(o, "details")).toBe(true);
+    expect(o.details).toBeNull();
+  });
+
+  test.each([
+    ["{from: SFO}", eventRowFull],
+    ["null", eventRowNulls],
+  ])(
+    "an events row with details %s survives fromEvent(toEvent(row)) with details among its columns",
+    (_, row) => {
+      const back = fromEvent(toEvent(row));
+      expect(Object.hasOwn(back, "details")).toBe(true);
+      expect(back.details).toStrictEqual(row.details);
+      expect(roundTripMismatches(row, back, EVENT_INSTANTS)).toStrictEqual([]);
+    },
+  );
+
+  test.each([
+    ["{from: LAX}", overrideRowFull],
+    ["null", overrideRowNulls],
+  ])(
+    "an event_overrides row with details %s survives fromEventOverride(toEventOverride(row)) with details among its columns",
+    (_, row) => {
+      const back = fromEventOverride(toEventOverride(row));
+      expect(Object.hasOwn(back, "details")).toBe(true);
+      expect(back.details).toStrictEqual(row.details);
+      expect(roundTripMismatches(row, back, EVENT_INSTANTS)).toStrictEqual([]);
+    },
+  );
+
+  test("a nested details object is carried whole, every key and value, none added, dropped or renamed, both ways", () => {
+    const row = { ...eventRowFull, details: NESTED_DETAILS };
+    expect(toEvent(row).details).toStrictEqual(NESTED_DETAILS);
+    expect(fromEvent(toEvent(row)).details).toStrictEqual(NESTED_DETAILS);
+    expect(
+      roundTripMismatches(row, fromEvent(toEvent(row)), EVENT_INSTANTS),
+    ).toStrictEqual([]);
+    const oRow = { ...overrideRowFull, details: NESTED_DETAILS };
+    expect(toEventOverride(oRow).details).toStrictEqual(NESTED_DETAILS);
+    expect(fromEventOverride(toEventOverride(oRow)).details).toStrictEqual(
+      NESTED_DETAILS,
+    );
+  });
+
+  test.each([
+    ["an array", [{ from: "SFO" }]],
+    ["a string", "SFO"],
+    ["a number", 7],
+    ["a boolean", true],
+  ])(
+    "details that are %s at run time map to null, and every other field is as stored",
+    (_, details) => {
+      expect(toEvent({ ...eventRowFull, details })).toStrictEqual({
+        ...eventFull,
+        details: null,
+      });
+      expect(toEventOverride({ ...overrideRowFull, details })).toStrictEqual({
+        ...overrideFull,
+        details: null,
+      });
+    },
+  );
+
+  test("a v1-shaped events row (no details column) maps to an Event with no details key at all", () => {
+    const event = toEvent(without(eventRowFull, DETAILS));
+    expect(Object.hasOwn(event, "details")).toBe(false);
+    expect(event).toStrictEqual(without(eventFull, DETAILS));
+  });
+
+  test("a v1-shaped event_overrides row maps to an EventOverride with no details key at all", () => {
+    const o = toEventOverride(without(overrideRowFull, DETAILS));
+    expect(Object.hasOwn(o, "details")).toBe(false);
+    expect(o).toStrictEqual(without(overrideFull, DETAILS));
+  });
+
+  test("fromEvent and fromEventOverride write an absent details as null: a full row", () => {
+    const row = fromEvent(without(eventFull, DETAILS));
+    expect(Object.hasOwn(row, "details")).toBe(true);
+    expect(row.details).toBeNull();
+    const oRow = fromEventOverride(without(overrideFull, DETAILS));
+    expect(Object.hasOwn(oRow, "details")).toBe(true);
+    expect(oRow.details).toBeNull();
+  });
+
+  test("fromNewEvent and fromNewEventOverride write the details they are given, a null included", () => {
+    expect(fromNewEvent(eventFull)).toMatchObject({
+      details: { from: "SFO" },
+    });
+    const body = fromNewEvent(eventNulls, "client-chosen-id");
+    expect(Object.hasOwn(body, "details")).toBe(true);
+    expect(body).toMatchObject({ id: "client-chosen-id", details: null });
+    expect(fromNewEventOverride(overrideFull)).toMatchObject({
+      details: { from: "LAX" },
+    });
+    const oBody = fromNewEventOverride(overrideNulls);
+    expect(Object.hasOwn(oBody, "details")).toBe(true);
+    expect(oBody.details).toBeNull();
+  });
+
+  test("fromNewEvent and fromNewEventOverride leave out a details that is present but undefined", () => {
+    expect(
+      Object.hasOwn(
+        fromNewEvent({ ...eventFull, details: undefined }),
+        "details",
+      ),
+    ).toBe(false);
+    expect(
+      Object.hasOwn(
+        fromNewEventOverride({ ...overrideFull, details: undefined }),
+        "details",
+      ),
+    ).toBe(false);
+  });
+
+  test("an events patch naming details writes it whole; details null writes null (how a client clears it)", () => {
+    expect(fromEventPatch({ details: { from: "SFO" } })).toStrictEqual({
+      details: { from: "SFO" },
+    });
+    expect(fromEventPatch({ details: NESTED_DETAILS })).toStrictEqual({
+      details: NESTED_DETAILS,
+    });
+    expect(fromEventPatch({ details: null })).toStrictEqual({ details: null });
+  });
+
+  test("an events patch that does not mention details does not write it", () => {
+    expect(fromEventPatch({ title: "Flight to Boston" })).toStrictEqual({
+      title: "Flight to Boston",
+    });
+    expect(
+      fromEventPatch({ title: "Flight to Boston", details: undefined }),
+    ).toStrictEqual({ title: "Flight to Boston" });
+  });
+
+  test("an event_overrides patch naming details writes it; details null writes null", () => {
+    expect(fromEventOverridePatch({ details: { from: "LAX" } })).toStrictEqual({
+      details: { from: "LAX" },
+    });
+    expect(fromEventOverridePatch({ details: null })).toStrictEqual({
+      details: null,
+    });
+  });
+
+  test("an event_overrides patch that does not mention details does not write it", () => {
+    expect(fromEventOverridePatch({ cancelled: true })).toStrictEqual({
+      cancelled: true,
+    });
+    expect(
+      fromEventOverridePatch({ cancelled: true, details: undefined }),
+    ).toStrictEqual({ cancelled: true });
+  });
+});
+
+describe("a booking type the registry does not know is kept, and the kind behaves as having none (CAL-137 AC-3)", () => {
+  test.each(["train", "Flight"])(
+    "a row with template %s maps to a Kind holding exactly that string, every other field mapped",
+    (template) => {
+      expect(toKind({ ...kindRowFull, template })).toStrictEqual({
+        ...kindFull,
+        template,
+      });
+    },
+  );
+
+  test.each(["train", "Flight"])(
+    "the kind with template %s is asked of the registry and answers none: no booking type, no event fields, the four general labels",
+    (template) => {
+      const kind = toKind({ ...kindRowFull, template });
+      expect(kind.template).toBe(template);
+      expect(asKindTemplate(kind.template)).toBeNull();
+      expect(eventFieldsFor(kind.template)).toStrictEqual([]);
+      expect(detailLabelsFor(kind.template)).toStrictEqual(
+        GENERAL_DETAIL_LABELS,
+      );
+    },
+  );
+
+  test.each(["train", "Flight"])(
+    "a kind with template %s survives fromKind(toKind(row)): the unknown string is written back as it came",
+    (template) => {
+      const row = { ...kindRowFull, template };
+      expect(fromKind(toKind(row)).template).toBe(template);
+      expect(roundTripMismatches(row, fromKind(toKind(row)), [])).toStrictEqual(
+        [],
+      );
+    },
+  );
 });

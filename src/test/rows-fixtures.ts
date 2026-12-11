@@ -43,6 +43,9 @@ export const kindRowFull: KindRow = {
   deleted_at: DELETED_AT,
   created_at: CREATED_AT,
   updated_at: UPDATED_AT,
+  // CAL-137 Block 7: a template the name does not suggest, so a mapper that
+  // reconstructed it from the name ("Work") could not pass.
+  template: "flight",
 };
 
 export const kindFull: Kind = {
@@ -55,6 +58,7 @@ export const kindFull: Kind = {
   deletedAt: DELETED_AT,
   createdAt: CREATED_AT,
   updatedAt: UPDATED_AT,
+  template: "flight",
 };
 
 export const kindRowNulls: KindRow = {
@@ -67,6 +71,7 @@ export const kindRowNulls: KindRow = {
   deleted_at: null,
   created_at: "2026-09-30T23:59:59.000001+00:00",
   updated_at: "2026-10-02T12:00:00.5+00:00",
+  template: null,
 };
 
 export const kindNulls: Kind = {
@@ -79,6 +84,7 @@ export const kindNulls: Kind = {
   deletedAt: null,
   createdAt: "2026-09-30T23:59:59.000001+00:00",
   updatedAt: "2026-10-02T12:00:00.5+00:00",
+  template: null,
 };
 
 // --- events ----------------------------------------------------------------
@@ -104,6 +110,8 @@ export const eventRowFull: EventRow = {
   end_date: "2026-10-22",
   start_tz: "Europe/London",
   end_tz: "America/New_York",
+  // CAL-137 Block 7: the series and its override carry different details.
+  details: { from: "SFO" },
 };
 
 export const eventFull: Event = {
@@ -125,6 +133,7 @@ export const eventFull: Event = {
   endDate: "2026-10-22",
   startTz: "Europe/London",
   endTz: "America/New_York",
+  details: { from: "SFO" },
 };
 
 export const eventRowNulls: EventRow = {
@@ -146,6 +155,7 @@ export const eventRowNulls: EventRow = {
   end_date: null,
   start_tz: null,
   end_tz: null,
+  details: null,
 };
 
 export const eventNulls: Event = {
@@ -167,6 +177,7 @@ export const eventNulls: Event = {
   endDate: null,
   startTz: null,
   endTz: null,
+  details: null,
 };
 
 // --- event_overrides ---------------------------------------------------------
@@ -189,6 +200,7 @@ export const overrideRowFull: EventOverrideRow = {
   end_date: "2026-10-28",
   start_tz: "Europe/London",
   end_tz: "Asia/Tokyo",
+  details: { from: "LAX" },
 };
 
 export const overrideFull: EventOverride = {
@@ -209,6 +221,7 @@ export const overrideFull: EventOverride = {
   endDate: "2026-10-28",
   startTz: "Europe/London",
   endTz: "Asia/Tokyo",
+  details: { from: "LAX" },
 };
 
 export const overrideRowNulls: EventOverrideRow = {
@@ -229,6 +242,7 @@ export const overrideRowNulls: EventOverrideRow = {
   end_date: null,
   start_tz: null,
   end_tz: null,
+  details: null,
 };
 
 export const overrideNulls: EventOverride = {
@@ -249,4 +263,5 @@ export const overrideNulls: EventOverride = {
   endDate: null,
   startTz: null,
   endTz: null,
+  details: null,
 };

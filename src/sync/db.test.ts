@@ -1,7 +1,15 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
+import { asKindTemplate, eventFieldsFor } from "../../shared/kindTemplates";
 import type { ListResult } from "../data/result";
-import type { Event, EventOverride, Kind, Reminder } from "../data/rows";
+import {
+  type Event,
+  type EventOverride,
+  fromEvent,
+  fromKind,
+  type Kind,
+  type Reminder,
+} from "../data/rows";
 import {
   at,
   byId,
@@ -19,6 +27,7 @@ import {
   T5,
   type V1Cache,
   v1Cache,
+  v2Cache,
 } from "../test/cache-fixtures";
 import {
   CalendarDb,
@@ -84,10 +93,10 @@ describe("the app's database (Block 1)", () => {
   });
 });
 
-describe("the schema, version 2 (Block 1; CAL-119 Block 5)", () => {
+describe("the schema, version 3 (Block 1; CAL-119 Block 5; CAL-137 Block 5)", () => {
   it("has exactly the six tables, each with its primary key and indexes", () => {
     const d = track(freshDb());
-    expect(d.verno).toBe(2);
+    expect(d.verno).toBe(3);
     expect(schemaOf(d)).toStrictEqual({
       kinds: { primKey: "id", auto: false, indexes: ["updatedAt"] },
       events: {
@@ -243,7 +252,7 @@ describe("the outbox record (CAL-015 Block 1)", () => {
       { ...insert, seq: 1 },
       { ...restore, seq: 2 },
     ]);
-    expect(d.verno).toBe(2);
+    expect(d.verno).toBe(3);
   });
 });
 
@@ -299,6 +308,8 @@ async function seedV1(
   v1.close();
 }
 
+// The app's class over a given factory: since CAL-137 it opens at version 3,
+// so a version 1 cache runs both upgrades and a version 2 cache runs the third.
 function openV2(
   factory: IDBFactory,
   name: string,
@@ -313,8 +324,10 @@ function ok<T>(rows: T[]): ListResult<T> {
 
 /** Fake repositories: each answers with the rows given, by default none. */
 function fakeRepos(answer: {
+  kinds?: Kind[];
   events?: Event[];
   overrides?: EventOverride[];
+  reminders?: Reminder[];
 }): SyncRepos & {
   kinds: { listSince: Mock<(since: string) => Promise<ListResult<Kind>>> };
   events: { listSince: Mock<(since: string) => Promise<ListResult<Event>>> };
@@ -326,10 +339,10 @@ function fakeRepos(answer: {
   };
 } {
   return {
-    kinds: { listSince: vi.fn(async () => ok<Kind>([])) },
+    kinds: { listSince: vi.fn(async () => ok(answer.kinds ?? [])) },
     events: { listSince: vi.fn(async () => ok(answer.events ?? [])) },
     overrides: { listSince: vi.fn(async () => ok(answer.overrides ?? [])) },
-    reminders: { listSince: vi.fn(async () => ok<Reminder>([])) },
+    reminders: { listSince: vi.fn(async () => ok(answer.reminders ?? [])) },
   };
 }
 
@@ -523,7 +536,7 @@ describe("opening a version 1 cache upgrades every event to dates and zones (CAL
         },
       ]),
     );
-    expect(d.verno).toBe(2);
+    expect(d.verno).toBe(3);
   });
 
   it("Auckland's all-day event is on the 15th, not the 14th a 12-hour shift would give", async () => {
@@ -580,7 +593,7 @@ describe("opening a version 1 cache upgrades every event to dates and zones (CAL
     expect(await d.reminders.toArray()).toStrictEqual([reminder(1)]);
   });
 
-  it("the device zone is asked once, when the upgrade runs - not at construction, not on a fresh version 2 open", async () => {
+  it("the device zone is asked once, when the upgrade runs - not at construction, not on a fresh version 3 open", async () => {
     const factory = new IDBFactory();
     const name = freshName();
     await seedV1(factory, name, (v1) => v1.events.put(e5Timed));
@@ -593,7 +606,7 @@ describe("opening a version 1 cache upgrades every event to dates and zones (CAL
     const fresh = vi.fn(() => TOKYO);
     const f = openV2(new IDBFactory(), freshName(), { deviceZone: fresh });
     await f.open();
-    expect(f.verno).toBe(2);
+    expect(f.verno).toBe(3);
     expect(fresh).not.toHaveBeenCalled();
   });
 
@@ -693,7 +706,10 @@ describe("opening a version 1 cache upgrades the pending outbox (CAL-119 AC-3)",
 });
 
 describe("a successful upgrade re-pulls events and overrides from the server (CAL-119 owner decision 1)", () => {
-  it("deletes mark:events and mark:overrides, and keeps mark:kinds and mark:reminders as they were", async () => {
+  // CAL-137 Block 7: a version 1 cache now runs upgradeCacheToV2 and then the
+  // version 3 step in the one open, so mark:kinds is gone too; the kinds
+  // themselves are kept.
+  it("deletes mark:events and mark:overrides, and - since a version 1 cache also runs the version 3 step - mark:kinds too, keeping the kinds and mark:reminders as they were", async () => {
     const factory = new IDBFactory();
     const name = freshName();
     await seedFullV1(factory, name);
@@ -701,7 +717,8 @@ describe("a successful upgrade re-pulls events and overrides from the server (CA
     expect(await d.events.count()).toBe(V1_EVENTS.length);
     expect(await d.meta.get("mark:events")).toBeUndefined();
     expect(await d.meta.get("mark:overrides")).toBeUndefined();
-    expect(await d.meta.get("mark:kinds")).toStrictEqual(MARKS[0]);
+    expect(await d.meta.get("mark:kinds")).toBeUndefined();
+    expect(await d.kinds.toArray()).toStrictEqual([kind(1)]);
     expect(await d.meta.get("mark:reminders")).toStrictEqual(MARKS[3]);
   });
 
@@ -736,7 +753,8 @@ describe("a successful upgrade re-pulls events and overrides from the server (CA
 
     expect(repos.events.listSince).toHaveBeenCalledWith(EPOCH);
     expect(repos.overrides.listSince).toHaveBeenCalledWith(EPOCH);
-    expect(repos.kinds.listSince).toHaveBeenCalledWith(T1);
+    // CAL-137 Block 7: the version 3 step deleted mark:kinds as well.
+    expect(repos.kinds.listSince).toHaveBeenCalledWith(EPOCH);
     expect(repos.reminders.listSince).toHaveBeenCalledWith(T4);
     expect(await d.events.get(e1Auckland.id)).toMatchObject({
       startTz: "America/Chicago",
@@ -783,13 +801,13 @@ describe("an upgrade that throws part-way keeps the outbox and rebuilds the cach
     expect(Number.isNaN(row?.startsAt.getTime())).toBe(true);
   });
 
-  it("the open still succeeds, at version 2", async () => {
+  it("the open still succeeds, at version 3 (both upgrades ran)", async () => {
     const factory = new IDBFactory();
     const name = freshName();
     await seedFaultyV1(factory, name);
     const d = openV2(factory, name);
     await expect(d.open()).resolves.toBe(d);
-    expect(d.verno).toBe(2);
+    expect(d.verno).toBe(3);
   });
 
   it("the outbox still holds every op it held, in the same order, each upgraded or untouched by the op rules", async () => {
@@ -897,7 +915,7 @@ describe("an upgrade that throws part-way keeps the outbox and rebuilds the cach
       expect(await d.overrides.toArray()).toStrictEqual([namedOverride]);
     });
 
-    it("the outbox is untouched and both marks are still deleted", async () => {
+    it("the outbox is untouched, both marks are still deleted, and the version 3 step deleted mark:kinds too", async () => {
       const factory = new IDBFactory();
       const name = freshName();
       await seed(factory, name);
@@ -907,18 +925,18 @@ describe("an upgrade that throws part-way keeps the outbox and rebuilds the cach
       );
       expect(await d.meta.get("mark:events")).toBeUndefined();
       expect(await d.meta.get("mark:overrides")).toBeUndefined();
-      expect(await d.meta.get("mark:kinds")).toStrictEqual(MARKS[0]);
+      expect(await d.meta.get("mark:kinds")).toBeUndefined();
     });
   });
 
-  it("kinds, reminders, mark:kinds and mark:reminders are left alone", async () => {
+  it("kinds, reminders and mark:reminders are left alone; mark:kinds is gone, deleted by the version 3 step that runs after the failed version 2 one", async () => {
     const factory = new IDBFactory();
     const name = freshName();
     await seedFaultyV1(factory, name);
     const d = openV2(factory, name);
     expect(await d.kinds.toArray()).toStrictEqual([kind(1)]);
     expect(await d.reminders.toArray()).toStrictEqual([reminder(1)]);
-    expect(await d.meta.get("mark:kinds")).toStrictEqual(MARKS[0]);
+    expect(await d.meta.get("mark:kinds")).toBeUndefined();
     expect(await d.meta.get("mark:reminders")).toStrictEqual(MARKS[3]);
   });
 
@@ -1016,7 +1034,7 @@ describe("all-day events are found through the startDate index (CAL-119 AC-5)", 
     ]);
   });
 
-  it("on a fresh version 2 cache the index reads the stored startDate property", async () => {
+  it("on a fresh version 3 cache the index reads the stored startDate property", async () => {
     const d = track(freshDb());
     await d.events.bulkPut([
       { ...e1Auckland, startDate: "2026-01-15", endDate: "2026-01-15" },
@@ -1029,5 +1047,325 @@ describe("all-day events are found through the startDate index (CAL-119 AC-5)", 
         .aboveOrEqual("2026-01-01")
         .primaryKeys(),
     ).toStrictEqual([e1Auckland.id]);
+  });
+});
+
+// --- CAL-137: the cache, version 3 -------------------------------------------------
+//
+// AC-5 (Contract Block 3): a Kind and an Event the cache holds without the new
+// keys - as every cache written before this story holds them - read as null.
+// AC-6 (Contract Blocks 5 and 6): a version 2 cache (cache-fixtures'
+// `v2Cache`, the schema as a literal) opened by the app's class runs the
+// version 3 step, which forgets mark:kinds, mark:events and mark:overrides and
+// keeps every row and the outbox; the next pass the server answers asks for
+// those three since EPOCH. SETTLED (owner decision): which marks are forgotten
+// and that every store is kept. MECHANICAL: how "asks" is observed - the
+// argument each fake listSince was called with, by call number.
+//
+// The fake server honours `since` the way PostgREST's `gt` does (string order,
+// hydrate.ts's comment): it returns only rows whose updatedAt is after it. Its
+// Flights and event carry the SAME updatedAt as the cached copies (0007's
+// backfill did not move it), so a pull by the old mark is answered without
+// them and only a pull since EPOCH brings `template` and `details` in.
+
+describe("a Kind and an Event cached without the new keys read as null (CAL-137 AC-5)", () => {
+  async function cachedV1Shaped() {
+    const d = track(freshDb());
+    await d.kinds.put(kind(1, { name: "Flights" }));
+    await d.events.put(ev(1, at(12, 1, 9), at(12, 1, 10)));
+    const k = await d.kinds.get(kind(1).id);
+    const e = await d.events.get(ev(1, at(12, 1, 9), at(12, 1, 10)).id);
+    if (k === undefined || e === undefined) throw new Error("not cached");
+    return { k, e };
+  }
+
+  it("the cache does not invent the keys: the kind read back has no template key and the event no details key", async () => {
+    const { k, e } = await cachedV1Shaped();
+    expect(Object.hasOwn(k, "template")).toBe(false);
+    expect(Object.hasOwn(e, "details")).toBe(false);
+  });
+
+  it("written back as full rows, the cached kind's template is null and the cached event's details is null", async () => {
+    const { k, e } = await cachedV1Shaped();
+    const kindRow = fromKind(k);
+    const eventRow = fromEvent(e);
+    expect(Object.hasOwn(kindRow, "template")).toBe(true);
+    expect(kindRow.template).toBeNull();
+    expect(Object.hasOwn(eventRow, "details")).toBe(true);
+    expect(eventRow.details).toBeNull();
+  });
+
+  it("asked of the registry, the cached kind has no booking type and adds no event fields", async () => {
+    const { k } = await cachedV1Shaped();
+    expect(asKindTemplate(k.template)).toBeNull();
+    expect(eventFieldsFor(k.template)).toStrictEqual([]);
+  });
+});
+
+// AC-6's "before" cache (Block 7): two kinds, one named Flights, neither with
+// a template key; two events in the version 2 shape (date and zone keys) with
+// no details key; one override; one reminder; two queued edits - one of the
+// kind that is not Flights, one of the second event; all four marks.
+const ZONED = { startDate: null, endDate: null, startTz: TOKYO, endTz: TOKYO };
+const kFlights = kind(1, { name: "Flights", updatedAt: T1 });
+const kGym = kind(2, { name: "Gym", updatedAt: T1 });
+const eFlight = ev(1, at(12, 1, 9), at(12, 1, 15), {
+  title: "Flight to Boston",
+  kindId: kFlights.id,
+  ...ZONED,
+  updatedAt: T2,
+});
+const eQueued = ev(2, at(12, 2, 9), at(12, 2, 10), { ...ZONED, updatedAt: T2 });
+const oBefore = override(1, "2026-12-08", {
+  eventId: eFlight.id,
+  startDate: null,
+  endDate: null,
+  startTz: null,
+  endTz: null,
+  updatedAt: T3,
+});
+const rBefore = reminder(1, { eventId: eFlight.id, updatedAt: T4 });
+const QUEUED: OutboxOp[] = [
+  {
+    op: "update",
+    table: "kinds",
+    id: kGym.id,
+    patch: { name: "Gym & pool" },
+    baseUpdatedAt: T1,
+    clientTs: CLIENT_TS,
+    status: "queued",
+  },
+  {
+    op: "update",
+    table: "events",
+    id: eQueued.id,
+    patch: { title: "Moved" },
+    baseUpdatedAt: T2,
+    clientTs: CLIENT_TS,
+    status: "queued",
+  },
+];
+
+// The server after 0007: the same rows under the same updatedAt, now with
+// their template and details, plus one kind and one event changed since the
+// old marks (T5), so every table answers at least one row and each writes a
+// mark the later pass can be asked since.
+const kNew = kind(3, { name: "Climbing", isDefault: false, updatedAt: T5 });
+const eNew = ev(3, at(12, 3, 9), at(12, 3, 10), { ...ZONED, updatedAt: T5 });
+const SERVER: {
+  kinds: Kind[];
+  events: Event[];
+  overrides: EventOverride[];
+  reminders: Reminder[];
+} = {
+  kinds: [
+    { ...kFlights, template: "flight" },
+    { ...kGym, template: "hotel" },
+    { ...kNew, template: null },
+  ],
+  events: [
+    { ...eFlight, details: { from: "SFO" } },
+    { ...eQueued, details: { from: "OAK" } },
+    { ...eNew, details: null },
+  ],
+  overrides: [{ ...oBefore, details: { from: "LAX" } }],
+  reminders: [],
+};
+
+/** A fake server whose listSince answers what is after `since`, as `gt` does. */
+function serverRepos(): ReturnType<typeof fakeRepos> {
+  const since =
+    <T extends { updatedAt: string }>(rows: T[]) =>
+    async (mark: string): Promise<ListResult<T>> =>
+      ok(rows.filter((r) => r.updatedAt > mark));
+  return {
+    kinds: { listSince: vi.fn(since(SERVER.kinds)) },
+    events: { listSince: vi.fn(since(SERVER.events)) },
+    overrides: { listSince: vi.fn(since(SERVER.overrides)) },
+    reminders: { listSince: vi.fn(since(SERVER.reminders)) },
+  };
+}
+
+/** Each listSince's argument, by call number. */
+function asked(repos: ReturnType<typeof fakeRepos>) {
+  return {
+    kinds: repos.kinds.listSince.mock.calls.map(([s]) => s),
+    events: repos.events.listSince.mock.calls.map(([s]) => s),
+    overrides: repos.overrides.listSince.mock.calls.map(([s]) => s),
+    reminders: repos.reminders.listSince.mock.calls.map(([s]) => s),
+  };
+}
+
+/** Fills a version 2 cache with AC-6's "before" and closes it. */
+async function seedBeforeV2(factory: IDBFactory, name: string): Promise<void> {
+  const v2 = v2Cache(name, factory);
+  await v2.open();
+  expect(v2.verno).toBe(2);
+  await v2.kinds.bulkPut([kFlights, kGym]);
+  await v2.events.bulkPut([eFlight, eQueued]);
+  await v2.overrides.put(oBefore);
+  await v2.reminders.put(rBefore);
+  for (const op of QUEUED) await v2.outbox.add(op);
+  await v2.meta.bulkPut(MARKS);
+  v2.close();
+}
+
+/** AC-6's "before" cache, opened by the updated app. */
+async function openedBefore() {
+  const factory = new IDBFactory();
+  const name = freshName();
+  await seedBeforeV2(factory, name);
+  const d = openV2(factory, name);
+  await d.open();
+  return { factory, name, d };
+}
+
+describe("the updated app opens a cache written before it (CAL-137 AC-6, before the first sync)", () => {
+  it("every cached kind, event, override and reminder and both queued edits are still there exactly as they were, with no key added", async () => {
+    const { d } = await openedBefore();
+    expect(byId(await d.kinds.toArray())).toStrictEqual(byId([kFlights, kGym]));
+    expect(byId(await d.events.toArray())).toStrictEqual(
+      byId([eFlight, eQueued]),
+    );
+    expect(await d.overrides.toArray()).toStrictEqual([oBefore]);
+    expect(await d.reminders.toArray()).toStrictEqual([rBefore]);
+    expect(await d.outbox.toArray()).toStrictEqual(
+      QUEUED.map((op, i) => ({ ...op, seq: i + 1 })),
+    );
+  });
+
+  it("the cache is at version 3, mark:kinds, mark:events and mark:overrides are gone, and mark:reminders holds its stamp", async () => {
+    const { d } = await openedBefore();
+    expect(d.verno).toBe(3);
+    expect(await d.meta.get("mark:kinds")).toBeUndefined();
+    expect(await d.meta.get("mark:events")).toBeUndefined();
+    expect(await d.meta.get("mark:overrides")).toBeUndefined();
+    expect(await d.meta.get("mark:reminders")).toStrictEqual({
+      key: "mark:reminders",
+      value: T4,
+    });
+  });
+});
+
+describe("the first sync after the update re-pulls kinds, events and overrides (CAL-137 AC-6)", () => {
+  it("asks for every kind, every event and every override since EPOCH, and for reminders only since their mark", async () => {
+    const { d } = await openedBefore();
+    const repos = serverRepos();
+    await expect(hydrate(d, repos)).resolves.toStrictEqual({ status: "ok" });
+    expect(asked(repos)).toStrictEqual({
+      kinds: [EPOCH],
+      events: [EPOCH],
+      overrides: [EPOCH],
+      reminders: [T4],
+    });
+  });
+
+  it("afterwards the cached Flights holds the server's template, and the cached event and override the server's details", async () => {
+    const { d } = await openedBefore();
+    await hydrate(d, serverRepos());
+    expect(await d.kinds.get(kFlights.id)).toStrictEqual({
+      ...kFlights,
+      template: "flight",
+    });
+    expect(await d.events.get(eFlight.id)).toStrictEqual({
+      ...eFlight,
+      details: { from: "SFO" },
+    });
+    expect(await d.overrides.get(oBefore.id)).toStrictEqual({
+      ...oBefore,
+      details: { from: "LAX" },
+    });
+  });
+
+  // Block 6, PO decision 4 (a recorded limit, pinned as behaviour): hydrate
+  // does not write a row a queued edit names, so those two keep their cached
+  // copy until the edit is sent or discarded.
+  it("the kind and the event a queued edit names keep their cached copies, without template or details", async () => {
+    const { d } = await openedBefore();
+    await hydrate(d, serverRepos());
+    expect(await d.kinds.get(kGym.id)).toStrictEqual(kGym);
+    expect(await d.events.get(eQueued.id)).toStrictEqual(eQueued);
+    expect(await d.outbox.count()).toBe(2);
+  });
+
+  it("a later sync, after the app is closed and opened again, asks for each of the four only since its last", async () => {
+    const { factory, name, d } = await openedBefore();
+    const first = serverRepos();
+    await hydrate(d, first);
+    d.close();
+
+    const again = openV2(factory, name);
+    await again.open();
+    const later = serverRepos();
+    await expect(hydrate(again, later)).resolves.toStrictEqual({
+      status: "ok",
+    });
+    expect(asked(later)).toStrictEqual({
+      kinds: [T5],
+      events: [T5],
+      overrides: [T3],
+      reminders: [T4],
+    });
+    expect(await again.kinds.get(kFlights.id)).toMatchObject({
+      template: "flight",
+    });
+  });
+});
+
+describe("a first open that reaches no server does not spend the re-pull (CAL-137 AC-6, Block 5)", () => {
+  it("offline at the first open, then reopened: the first pass the server answers asks kinds, events and overrides since EPOCH", async () => {
+    const { factory, name, d } = await openedBefore();
+    const offline = serverRepos();
+    offline.kinds.listSince.mockResolvedValueOnce({ status: "offline" });
+    await expect(hydrate(d, offline)).resolves.toStrictEqual({
+      status: "unavailable",
+    });
+    expect(asked(offline)).toStrictEqual({
+      kinds: [EPOCH],
+      events: [],
+      overrides: [],
+      reminders: [],
+    });
+    d.close();
+
+    const again = openV2(factory, name);
+    await again.open();
+    const answered = serverRepos();
+    await expect(hydrate(again, answered)).resolves.toStrictEqual({
+      status: "ok",
+    });
+    expect(asked(answered)).toStrictEqual({
+      kinds: [EPOCH],
+      events: [EPOCH],
+      overrides: [EPOCH],
+      reminders: [T4],
+    });
+    expect(await again.kinds.get(kFlights.id)).toMatchObject({
+      template: "flight",
+    });
+  });
+
+  it("a pass in which kinds is answered and events is not: the next asks kinds since its new mark, events and overrides since EPOCH", async () => {
+    const { d } = await openedBefore();
+    const partWay = serverRepos();
+    partWay.events.listSince.mockResolvedValueOnce({ status: "offline" });
+    await expect(hydrate(d, partWay)).resolves.toStrictEqual({
+      status: "unavailable",
+    });
+    expect(asked(partWay)).toStrictEqual({
+      kinds: [EPOCH],
+      events: [EPOCH],
+      overrides: [],
+      reminders: [],
+    });
+
+    const next = serverRepos();
+    await expect(hydrate(d, next)).resolves.toStrictEqual({ status: "ok" });
+    expect(asked(next)).toStrictEqual({
+      kinds: [T5],
+      events: [EPOCH],
+      overrides: [EPOCH],
+      reminders: [T4],
+    });
   });
 });
