@@ -2,6 +2,12 @@
 // JSON response schema, through an injected fetch. The key travels only in the
 // x-goog-api-key header - never in a URL, a log line, an error or a job row.
 
+import {
+  GENERAL_DETAIL_LABELS,
+  KIND_TEMPLATES,
+  TEMPLATE_DETAIL_LABELS,
+} from "../../../shared/kindTemplates.ts";
+
 export const GEMINI_MODEL = "gemini-3.8-flash";
 export const DEFAULT_GEMINI_API_BASE =
   "https://generativelanguage.googleapis.com";
@@ -15,6 +21,15 @@ const FIELDS = ["title", "startsAt", "endsAt", "location", "kind"];
 
 const nullableString = { type: "STRING", nullable: true };
 const rating = { type: "NUMBER", minimum: 0, maximum: 1 };
+
+/**
+ * CAL-142 Block 2: every label of the registry, each once - the templates'
+ * own labels in KIND_TEMPLATES order, then the general ones.
+ */
+const ALL_DETAIL_LABELS = [
+  ...KIND_TEMPLATES.flatMap((t) => TEMPLATE_DETAIL_LABELS[t]),
+  ...GENERAL_DETAIL_LABELS,
+];
 
 /**
  * The OpenAPI-subset mirror of `geminiReplySchema` in
@@ -65,8 +80,30 @@ export const geminiResponseSchema: Record<string, unknown> = {
       },
       required: ["startTz", "endTz"],
     },
+    // CAL-142: asked for every time, as the zones are; the handler keeps only
+    // the labels the proposed kind is asked for, and From only for a flight.
+    details: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          label: { type: "STRING", enum: ALL_DETAIL_LABELS },
+          value: { type: "STRING" },
+          confidence: rating,
+        },
+        required: ["label", "value", "confidence"],
+      },
+    },
+    from: {
+      type: "OBJECT",
+      properties: {
+        value: nullableString,
+        confidence: rating,
+      },
+      required: ["value"],
+    },
   },
-  required: ["proposal", "confidence", "missing", "zones"],
+  required: ["proposal", "confidence", "missing", "zones", "details", "from"],
 };
 
 /** An image sent inline (CAL-019 Block 2); `data` is the base64 as received. */

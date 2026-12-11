@@ -2,14 +2,54 @@
 // carries every live kind name verbatim; the wording is ours to change. The
 // text prompt carries the shared text between delimiters; the image prompt
 // carries no user text at all, because the message is the attached image.
+// CAL-142 Block 4: the kinds come with their booking type, and the details
+// lines each kind may use are read out of the registry.
+
+import {
+  asKindTemplate,
+  eventFieldsFor,
+  GENERAL_DETAIL_LABELS,
+  TEMPLATE_DETAIL_LABELS,
+} from "../../../shared/kindTemplates.ts";
+
+/** A live kind as the function reads it: its name and its booking type. */
+export type PromptKind = { name: string; template: string | null };
+
+/** Per kind with a booking type the registry knows, its details lines. */
+function detailsRules(kinds: readonly PromptKind[]): string[] {
+  const lines = [
+    "- details lists extra facts the message states, for the event's notes, each with a label, a value and a confidence from 0 to 1. Use only the labels the lines below allow for the kindName you chose, spelled exactly as written here. Leave out a label the message does not state, and never invent a value. Each value is a single line of text.",
+    `- For every event, whatever its kindName (null included), details may use: ${
+      GENERAL_DETAIL_LABELS.join("; ")
+    }.`,
+  ];
+  for (const { name, template } of kinds) {
+    const t = asKindTemplate(template);
+    if (t === null) continue;
+    lines.push(
+      `- When kindName is ${name}, details may also use: ${
+        TEMPLATE_DETAIL_LABELS[t].join("; ")
+      }.`,
+    );
+    if (eventFieldsFor(t).includes("from")) {
+      lines.push(
+        `- When kindName is ${name}, also give from.value: the place the flight departs from (an airport or a city), with from.confidence from 0 to 1. The place it arrives at stays in location.`,
+      );
+    }
+  }
+  lines.push(
+    "- from.value must be null unless a line above asks for it for the kindName you chose.",
+  );
+  return lines;
+}
 
 /** The rules both prompts share. */
-function rules(kindNames: readonly string[]): string[] {
-  const kinds = kindNames.length === 0
+function rules(kinds: readonly PromptKind[]): string[] {
+  const kindLine = kinds.length === 0
     ? "The owner has no event kinds, so kindName must be null."
     : [
       "kindName must be exactly one of these event kinds, or null if none fits:",
-      ...kindNames.map((name) => `- ${name}`),
+      ...kinds.map(({ name }) => `- ${name}`),
     ].join("\n");
   return [
     "Rules:",
@@ -17,21 +57,22 @@ function rules(kindNames: readonly string[]): string[] {
     "- Return null for any field the message does not state. Never invent a value.",
     "- startsAt and endsAt are ISO-8601 date-times as written or implied by the message, without inventing a time zone: give the clock time the message writes, with no UTC offset and never converted to another zone; for an all-day event use the date only and set allDay to true.",
     "- zones.startTz and zones.endTz are the IANA time zone ids of startsAt and endsAt, like America/Los_Angeles. Give one only when the message states a time zone (PST is America/Los_Angeles) or names a place that fixes it (an airport, a city, an address); otherwise null.",
-    `- ${kinds}`,
+    `- ${kindLine}`,
     "- confidence rates each field you filled from 0 to 1, keyed by title, startsAt, endsAt, location and kind.",
     "- missing lists every one of title, startsAt, endsAt, location and kind that you could not find.",
     "- zones.confidence rates startTz and endTz from 0 to 1, for each one you gave.",
+    ...detailsRules(kinds),
   ];
 }
 
 export function buildPrompt(
   text: string,
-  kindNames: readonly string[],
+  kinds: readonly PromptKind[],
 ): string {
   return [
     "Extract one calendar event from the message below, which the calendar's owner shared from another app (often a booking or confirmation e-mail).",
     "",
-    ...rules(kindNames),
+    ...rules(kinds),
     "",
     "Message:",
     "<<<",
@@ -40,11 +81,11 @@ export function buildPrompt(
   ].join("\n");
 }
 
-export function buildImagePrompt(kindNames: readonly string[]): string {
+export function buildImagePrompt(kinds: readonly PromptKind[]): string {
   return [
     "Extract one calendar event from the attached image, which the calendar's owner shared from another app. The image is the message: most often a screenshot of a booking or confirmation e-mail. Read the event from what the image shows.",
     "",
-    ...rules(kindNames),
+    ...rules(kinds),
     "",
     "Message: the attached image.",
   ].join("\n");

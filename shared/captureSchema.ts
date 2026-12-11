@@ -73,32 +73,71 @@ export const zonesSchema = z.object({
   missing: z.array(z.enum(ZONE_FIELDS)),
 });
 
+const rating = z.number().min(0).max(1);
+
+/**
+ * What the model may return as one detail (CAL-142). Not strict; a null or
+ * absent value means "nothing". The label is a string here: which labels a
+ * kind may use is the registry's (shared/kindTemplates.ts), not the schema's.
+ */
+export const replyDetailSchema = z.object({
+  label: z.string(),
+  value: z.string().nullable().optional(),
+  confidence: rating.optional(),
+});
+
+/** What the model may return under `from`. Every key optional. */
+export const replyFromSchema = z.object({
+  value: z.string().nullable().optional(),
+  confidence: rating.optional(),
+});
+
+/** One detail the function returns: a registry label, a one-line non-empty value. */
+export const detailSchema = z.object({
+  label: z.string(),
+  value: z.string(),
+  confidence: rating.optional(),
+});
+
+/** A flight's From as the function returns it; the response's `from` is this or null. */
+export const fromSchema = z.object({
+  value: z.string(),
+  confidence: rating.optional(),
+});
+
 /**
  * What the model must return (the Gemini responseSchema mirrors this). The
- * zones ride in their own key: `proposal` is strict and `confidence` and
- * `missing` are keyed by the capture vocabulary, so a v1 client would refuse
- * a zone anywhere else.
+ * zones, details and From ride in their own keys: `proposal` is strict and
+ * `confidence` and `missing` are keyed by the capture vocabulary, so a v1
+ * client would refuse them anywhere else.
  */
 export const geminiReplySchema = z.object({
   proposal: proposalSchema,
   confidence: confidenceSchema,
   missing: missingSchema,
   zones: replyZonesSchema.optional(),
+  details: z.array(replyDetailSchema).nullable().optional(),
+  from: replyFromSchema.nullable().optional(),
 });
 
 /**
- * What the function returns to the client. `zones` is optional so a client
- * still reads a function that has not been redeployed; this one always sends it.
+ * What the function returns to the client. `zones`, `details` and `from` are
+ * optional so a client still reads a function that has not been redeployed;
+ * this one always sends them.
  */
 export const captureResponseSchema = z.object({
   proposal: proposalSchema,
   confidence: confidenceSchema,
   missing: missingSchema,
   zones: zonesSchema.optional(),
+  details: z.array(detailSchema).optional(),
+  from: fromSchema.nullable().optional(),
   jobId: z.string().uuid(),
 });
 
 export type Proposal = z.infer<typeof proposalSchema>;
 export type Zones = z.infer<typeof zonesSchema>;
+export type CaptureDetail = z.infer<typeof detailSchema>;
+export type CaptureFrom = z.infer<typeof fromSchema>;
 export type GeminiReply = z.infer<typeof geminiReplySchema>;
 export type CaptureResponse = z.infer<typeof captureResponseSchema>;
