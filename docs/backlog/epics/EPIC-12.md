@@ -15,7 +15,7 @@ Brief section 5, "Richer capture, per kind" and "Kind-specific event fields". Af
 
 ## Done when
 
-Sharing a flight confirmation produces a review screen with From, To, both times in their own zones and "Confirmation: …", "Flight: …" lines; saving puts those lines in Notes; the week view shows "SFO → JFK"; a hotel and a movie capture bring their own lines; and renaming the Flights kind changes none of it.
+Sharing a flight confirmation produces a review screen with From, To, both times in their own zones and "Confirmation number: …", "Flight number: …" lines; saving puts those lines in Notes; the week view shows "SFO → JFK"; a hotel and a movie capture bring their own lines; and renaming the Flights kind changes none of it.
 
 ## Stories
 
