@@ -6,6 +6,11 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  asKindTemplate,
+  KIND_TEMPLATES,
+  type KindTemplate,
+} from "../../shared/kindTemplates";
 import type { Kind, KindPatch, NewKind } from "../data/rows";
 import {
   chipText,
@@ -38,6 +43,22 @@ const SURFACE: Record<Theme, string> = {
   dark: SURFACE_DARK,
 };
 const LABEL: Record<Theme, string> = { light: "Light", dark: "Dark" };
+
+// CAL-138, Contract Block 2: the booking type's words, from
+// docs/wiki/design/kind-templates.md, "Booking type in the kind editor".
+// A Record, so a template added to the registry is a type error until named.
+const TEMPLATE_NAME: Record<KindTemplate, string> = {
+  flight: "Flight",
+  hotel: "Hotel stay",
+  movie: "Movie",
+};
+const NONE_HELPER = "Events of this kind have the standard fields.";
+const TEMPLATE_HELPER: Record<KindTemplate, string> = {
+  flight:
+    "Events get From and To instead of Location. Capture also looks for the confirmation and flight numbers.",
+  hotel: "Capture also looks for the room and the number of guests.",
+  movie: "Capture also looks for the screen and the seats.",
+};
 
 const isHex = (hex: string) => HEX.test(hex);
 const paletteHex = (entry: NewKind, theme: Theme) =>
@@ -210,8 +231,15 @@ function Editor(props: EditorProps): JSX.Element {
   const nameId = useId();
   const nameErrorId = useId();
   const nameRef = useRef<HTMLInputElement>(null);
+  const templateId = useId();
+  const helperId = useId();
 
   const [name, setName] = useState(kind?.name ?? "");
+  // Block 3: an unknown stored type opens as None and is left alone (Block 4).
+  const initialTemplate = asKindTemplate(kind?.template);
+  const [template, setTemplate] = useState<KindTemplate | null>(
+    initialTemplate,
+  );
   const [light, setLight] = useState<Side>(() =>
     sideOf("light", kind?.colorLight ?? unusedPair(live).colorLight),
   );
@@ -277,13 +305,16 @@ function Editor(props: EditorProps): JSX.Element {
     let result: Awaited<ReturnType<KindActions["addKind"]>>;
     if (kind === null) {
       const last = Math.max(0, ...live.map((k) => k.sortOrder));
-      result = await actions.addKind({
+      // None sends no `template` key (PO decision 5).
+      const input: NewKind = {
         name: trimmed,
         colorLight,
         colorDark,
         sortOrder: last + 1,
         isDefault: false,
-      });
+      };
+      if (template !== null) input.template = template;
+      result = await actions.addKind(input);
     } else {
       // Only what changed; an unchanged kind still saves an empty patch.
       const patch: KindPatch = {};
@@ -294,6 +325,10 @@ function Editor(props: EditorProps): JSX.Element {
       if (colorDark !== kind.colorDark.toUpperCase()) {
         patch.colorDark = colorDark;
       }
+      // Against the opened value, not the raw stored string, so an unknown
+      // type survives a rename (Block 4).
+      const templateChanged = template !== initialTemplate;
+      if (templateChanged) patch.template = template;
       result = await actions.updateKind(kind, patch);
     }
     setBusy(false);
@@ -385,6 +420,26 @@ function Editor(props: EditorProps): JSX.Element {
                 {nameError}
               </p>
             ) : null}
+          </div>
+          <div className={styles.field}>
+            <label htmlFor={templateId}>Booking type</label>
+            <select
+              id={templateId}
+              className={styles.input}
+              aria-describedby={helperId}
+              value={template ?? ""}
+              onChange={(e) => setTemplate(asKindTemplate(e.target.value))}
+            >
+              <option value="">None</option>
+              {KIND_TEMPLATES.map((t) => (
+                <option key={t} value={t}>
+                  {TEMPLATE_NAME[t]}
+                </option>
+              ))}
+            </select>
+            <p id={helperId} className={styles.helper}>
+              {template === null ? NONE_HELPER : TEMPLATE_HELPER[template]}
+            </p>
           </div>
           {(["light", "dark"] as const).map((theme) => {
             const side = theme === "light" ? light : dark;
