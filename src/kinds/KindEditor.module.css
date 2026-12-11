@@ -25,6 +25,12 @@
   border-color: var(--color-danger);
 }
 
+.helper {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
 .theme {
   margin-bottom: var(--space-4);
 }
