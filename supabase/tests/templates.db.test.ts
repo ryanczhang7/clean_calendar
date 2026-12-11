@@ -748,7 +748,7 @@ async function runBackfill(rows: readonly KindFixture[]): Promise<Backfilled> {
                    (id, name, color_light, color_dark, is_default, deleted_at, updated_at)
                  values (${r.id}::uuid, ${r.name}, '#112233', '#445566', ${r.isDefault},
                    ${r.deleted ? DELETED_AT : null}::timestamptz,
-                   ${FIXED_UPDATED_AT}::timestamp at time zone 'UTC')`;
+                   ${FIXED_UPDATED_AT}::text::timestamp at time zone 'UTC')`;
       }
       // 4: each row's updated_at before, as text.
       const before = await tx<{ id: string; updated_at: string }[]>`
