@@ -7,7 +7,32 @@ import {
   geminiResponseSchema,
   geminiUrl,
 } from "./gemini.ts";
-import { buildPrompt } from "./prompt.ts";
+
+// CAL-142 Contract Block 8: `buildPrompt` and `buildImagePrompt` take the kinds
+// as `{ name, template }` rows. The tests written before CAL-142 pass names;
+// the two local wrappers (`buildPrompt` here, `buildImagePrompt` below, both
+// over the `promptModule` namespace import) turn each name into
+// `{ name, template: null }`, so those call sites stay as they were. A named
+// import would bind the old signature and fail deno-check at GREEN.
+
+/** CAL-142 Block 4's `PromptKind`. */
+type PromptKindShape = { name: string; template: string | null };
+
+function promptExport(
+  name: "buildPrompt" | "buildImagePrompt",
+): (...args: unknown[]) => string {
+  const fn = (promptModule as Record<string, unknown>)[name];
+  assertEquals(typeof fn, "function", `prompt.ts does not export ${name}`);
+  return fn as (...args: unknown[]) => string;
+}
+
+function asRows(kindNames: readonly string[]): PromptKindShape[] {
+  return kindNames.map((name) => ({ name, template: null }));
+}
+
+function buildPrompt(text: string, kindNames: readonly string[]): string {
+  return promptExport("buildPrompt")(text, asRows(kindNames));
+}
 
 // CAL-018 Contract Block 3 (AC-1). URL, model, headers and generationConfig
 // keys are SETTLED: read out of the Contract and the Gemini REST reference,
@@ -80,8 +105,9 @@ Deno.test("the request is one user turn carrying the prompt, asking for JSON aga
 });
 
 // CAL-126 Contract Block 7: corrected in place - the response schema gains
-// `zones` as a property and as a required key (Block 2).
-Deno.test("the response schema requires proposal, confidence, missing and zones", () => {
+// `zones` as a property and as a required key (Block 2). CAL-142 Block 7 (AC-9):
+// corrected again - it gains `details` and `from` the same way.
+Deno.test("the response schema requires proposal, confidence, missing, zones, details and from", () => {
   const s = geminiResponseSchema as {
     type: string;
     properties: Record<string, unknown>;
@@ -90,12 +116,16 @@ Deno.test("the response schema requires proposal, confidence, missing and zones"
   assertEquals(lower(s.type), "object");
   assertEquals(Object.keys(s.properties).sort(), [
     "confidence",
+    "details",
+    "from",
     "missing",
     "proposal",
     "zones",
   ]);
   assertEquals([...s.required].sort(), [
     "confidence",
+    "details",
+    "from",
     "missing",
     "proposal",
     "zones",
@@ -258,14 +288,9 @@ const callGeminiWithImage = geminiModule.callGemini as unknown as (
   args: Parameters<typeof callGemini>[0] & { image?: InlineImageShape },
 ) => ReturnType<typeof callGemini>;
 
+// CAL-142 Block 8: corrected in place - the names travel as template-less rows.
 function buildImagePrompt(kindNames: readonly string[]): string {
-  const fn = (promptModule as Record<string, unknown>).buildImagePrompt;
-  assertEquals(
-    typeof fn,
-    "function",
-    "prompt.ts does not export buildImagePrompt",
-  );
-  return (fn as (k: readonly string[]) => string)(kindNames);
+  return promptExport("buildImagePrompt")(asRows(kindNames));
 }
 
 const IMAGE: InlineImageShape = { mimeType: "image/webp", data: "//4AgA==" };
@@ -812,7 +837,10 @@ for (const [which, build] of CAL126_PROMPTS) {
     );
   });
 
-  Deno.test(`CAL-126 AC-4: the ${which} asks for a confidence for each zone given, as the rule directly after missing`, () => {
+  // CAL-142 Block 7: corrected in place. Block 4 puts the details rule lines
+  // after this one, so it is no longer the last of the rules; it is followed
+  // directly by the first of them. (It still directly follows `missing`.)
+  Deno.test(`CAL-126 AC-4: the ${which} asks for a confidence for each zone given, as the rule directly after missing and directly before the details rules`, () => {
     const lines = build().split("\n");
     const at = lines.indexOf(CAL126_ZONE_CONFIDENCE_LINE);
     assert(
@@ -828,8 +856,325 @@ for (const [which, build] of CAL126_PROMPTS) {
     );
     assertEquals(
       lines[at + 1],
-      "",
-      `the ${which}'s zone-confidence line is not the last of the rules`,
+      CAL142_DETAILS_LINE,
+      `the ${which}'s zone-confidence line is not directly followed by the details rule`,
     );
+  });
+}
+
+// ================================================================ CAL-142
+//
+// CAL-142 Contract Blocks 2 and 4. AC-9 (the response schema's `details` and
+// `from`) is MECHANICAL and read against the shared modules: the property keys
+// against `replyDetailSchema.shape` and `replyFromSchema.shape`, the label enum
+// against the registry, with an 11-entry literal pin so the derivation cannot
+// be empty. AC-1 (the prompt's details lines) is SETTLED: each line is Block
+// 4's literal, asserted as a whole line of both prompts.
+//
+// The new shared exports are read through `sharedExport` (above), so an absent
+// one fails naming itself; the prompt builders through `promptExport` (top of
+// the file), so the rows signature does not have to exist to type-check.
+
+import {
+  GENERAL_DETAIL_LABELS,
+  KIND_TEMPLATES,
+  TEMPLATE_DETAIL_LABELS,
+} from "../../../shared/kindTemplates.ts";
+
+type Cal142SchemaProp = SchemaProp & {
+  enum?: string[];
+  items?: Cal142SchemaProp;
+  properties?: Record<string, Cal142SchemaProp>;
+  required?: string[];
+};
+
+/** The response schema's `details` or `from`, or a failed assertion saying it is absent. */
+function cal142Prop(key: "details" | "from"): Cal142SchemaProp {
+  const props = (geminiResponseSchema as {
+    properties: Record<string, unknown>;
+  }).properties;
+  const prop = props[key] as Cal142SchemaProp | undefined;
+  assert(
+    prop !== undefined,
+    `the Gemini response schema has no ${key} property, so the model is never asked for ${key}`,
+  );
+  return prop;
+}
+
+function cal142Shape(name: string): Record<string, unknown> {
+  return sharedExport<{ shape: Record<string, unknown> }>(name).shape;
+}
+
+// ---------------------------------------------------------------- AC-9
+
+Deno.test("CAL-142 AC-9: the response schema's details is an ARRAY of OBJECTs whose properties are exactly the keys of the shared replyDetailSchema", () => {
+  const details = cal142Prop("details");
+  assertEquals(lower(details.type), "array");
+  assertEquals(lower(details.items?.type), "object");
+  assertEquals(
+    Object.keys(details.items?.properties ?? {}).sort(),
+    Object.keys(cal142Shape("replyDetailSchema")).sort(),
+    "the response schema's detail keys differ from replyDetailSchema's",
+  );
+});
+
+Deno.test("CAL-142 AC-9: the response schema's from is an OBJECT whose properties are exactly the keys of the shared replyFromSchema", () => {
+  const from = cal142Prop("from");
+  assertEquals(lower(from.type), "object");
+  assertEquals(
+    Object.keys(from.properties ?? {}).sort(),
+    Object.keys(cal142Shape("replyFromSchema")).sort(),
+    "the response schema's from keys differ from replyFromSchema's",
+  );
+});
+
+Deno.test("CAL-142 AC-9: a detail's label is a STRING enum of every registry label, each once - the templates' own in KIND_TEMPLATES order, then the general four (11: Confirmation number ... Before you go)", () => {
+  const label = cal142Prop("details").items?.properties?.label;
+  assert(label !== undefined, "a detail in the response schema has no label");
+  assertEquals(label.type, "STRING");
+  const expected = [
+    ...KIND_TEMPLATES.flatMap((t) => TEMPLATE_DETAIL_LABELS[t]),
+    ...GENERAL_DETAIL_LABELS,
+  ];
+  // Literal pin (Contract Block 2): the derivation cannot quietly be empty.
+  assertEquals(expected.length, 11, `the registry gives ${expected}`);
+  assertEquals(expected[0], "Confirmation number");
+  assertEquals(expected[10], "Before you go");
+  assertEquals(
+    label.enum,
+    expected,
+    "the response schema's label enum is not the registry's labels in registry order",
+  );
+});
+
+Deno.test("CAL-142 AC-9: each confidence of details and from is a NUMBER bounded to 0..1; a detail's value is a STRING; from.value is a STRING the model may answer null for", () => {
+  const detail = cal142Prop("details").items?.properties ?? {};
+  const from = cal142Prop("from").properties ?? {};
+  for (
+    const [where, p] of [
+      ["details[].confidence", detail.confidence],
+      ["from.confidence", from.confidence],
+    ] as const
+  ) {
+    assertEquals(
+      { where, type: p?.type, minimum: p?.minimum, maximum: p?.maximum },
+      { where, type: "NUMBER", minimum: 0, maximum: 1 },
+      `${where} must be a NUMBER with minimum 0 and maximum 1`,
+    );
+  }
+  assertEquals(detail.value?.type, "STRING", "details[].value is not a STRING");
+  assertEquals(
+    { type: from.value?.type, nullable: from.value?.nullable },
+    { type: "STRING", nullable: true },
+    "from.value must be a STRING the model may answer null for",
+  );
+});
+
+// R-1 (diff review round 1, finding 1): the inner `required` lists of Contract
+// Block 2 were unpinned, so deleting either left every suite green.
+Deno.test("CAL-142 AC-9 (R-1): a detail requires exactly label, value and confidence, and from requires exactly value", () => {
+  assertEquals(
+    [...(cal142Prop("details").items?.required ?? [])].sort(),
+    ["confidence", "label", "value"],
+    "details.items.required is not exactly label, value and confidence, so the model may omit part of a detail",
+  );
+  assertEquals(
+    [...(cal142Prop("from").required ?? [])].sort(),
+    ["value"],
+    "from.required is not exactly [value], so the model may omit from.value",
+  );
+});
+
+// ---------------------------------------------------------------- AC-1
+
+// Contract Block 4, verbatim. Each is one whole line of both prompts.
+const CAL142_DETAILS_LINE =
+  "- details lists extra facts the message states, for the event's notes, each with a label, a value and a confidence from 0 to 1. Use only the labels the lines below allow for the kindName you chose, spelled exactly as written here. Leave out a label the message does not state, and never invent a value. Each value is a single line of text.";
+const CAL142_GENERAL_LINE =
+  "- For every event, whatever its kindName (null included), details may use: Arrive early; What to wear; What to bring; Before you go.";
+const CAL142_FLIGHTS_LINE =
+  "- When kindName is Flights, details may also use: Confirmation number; Flight number.";
+const CAL142_HOTEL_LINE =
+  "- When kindName is Hotel stays, details may also use: Room type; Room details; Guests.";
+const CAL142_MOVIES_LINE =
+  "- When kindName is Movies, details may also use: Screen; Seats.";
+const CAL142_FLIGHTS_FROM_LINE =
+  "- When kindName is Flights, also give from.value: the place the flight departs from (an airport or a city), with from.confidence from 0 to 1. The place it arrives at stays in location.";
+/** Block 4's lines for a second flight kind, under its own name. */
+const CAL142_WORK_TRIPS_LINE =
+  "- When kindName is Work trips, details may also use: Confirmation number; Flight number.";
+const CAL142_WORK_TRIPS_FROM_LINE =
+  "- When kindName is Work trips, also give from.value: the place the flight departs from (an airport or a city), with from.confidence from 0 to 1. The place it arrives at stays in location.";
+const CAL142_LAST_LINE =
+  "- from.value must be null unless a line above asks for it for the kindName you chose.";
+
+/** Block 6's AC-1 kinds: two flight kinds, a hotel and a kind with no booking type. */
+const CAL142_KINDS: PromptKindShape[] = [
+  { name: "Flights", template: "flight" },
+  { name: "Hotel stays", template: "hotel" },
+  { name: "Work", template: null },
+  { name: "Work trips", template: "flight" },
+];
+
+/** No flight kind: a hotel, a movie, no booking type, and a template the registry does not know. */
+const CAL142_NO_FLIGHT_KINDS: PromptKindShape[] = [
+  { name: "Hotel stays", template: "hotel" },
+  { name: "Movies", template: "movie" },
+  { name: "Work", template: null },
+  { name: "Cruises", template: "cruise" },
+];
+
+const CAL142_PROMPTS: [string, (kinds: PromptKindShape[]) => string][] = [
+  ["text prompt", (kinds) => promptExport("buildPrompt")(CAL101_TEXT, kinds)],
+  ["image prompt", (kinds) => promptExport("buildImagePrompt")(kinds)],
+];
+
+function cal142AssertLines(
+  which: string,
+  prompt: string,
+  expected: readonly string[],
+): void {
+  const lines = prompt.split("\n");
+  const absent = expected.filter((line) => !lines.includes(line));
+  assertEquals(
+    absent,
+    [],
+    `the ${which} lacks ${absent.length} line(s), exactly as above\n---\n${prompt}`,
+  );
+}
+
+for (const [which, build] of CAL142_PROMPTS) {
+  Deno.test(`CAL-142 AC-1: the ${which} asks for details, with the general labels for every kind`, () => {
+    cal142AssertLines(which, build(CAL142_KINDS), [
+      CAL142_DETAILS_LINE,
+      CAL142_GENERAL_LINE,
+    ]);
+  });
+
+  Deno.test(`CAL-142 AC-1: the ${which} names Confirmation number and Flight number for the flight kind Flights`, () => {
+    cal142AssertLines(which, build(CAL142_KINDS), [CAL142_FLIGHTS_LINE]);
+  });
+
+  Deno.test(`CAL-142 AC-1: the ${which} names Room type, Room details and Guests for the hotel kind, and offers it no Confirmation number`, () => {
+    const prompt = build(CAL142_KINDS);
+    cal142AssertLines(which, prompt, [CAL142_HOTEL_LINE]);
+    const hotelLines = prompt.split("\n").filter((line) =>
+      line.startsWith("- When kindName is Hotel stays,")
+    );
+    assertEquals(
+      hotelLines.filter((line) => line.includes("Confirmation number")),
+      [],
+      `the ${which} offers a hotel a confirmation number`,
+    );
+  });
+
+  Deno.test(`CAL-142 AC-1: the ${which} asks for from.value for each flight kind, under its own name, and for no other kind`, () => {
+    const prompt = build(CAL142_KINDS);
+    cal142AssertLines(which, prompt, [
+      CAL142_FLIGHTS_FROM_LINE,
+      CAL142_WORK_TRIPS_LINE,
+      CAL142_WORK_TRIPS_FROM_LINE,
+    ]);
+    assertEquals(
+      prompt.split("\n").filter((line) =>
+        line.includes("also give from.value")
+      ),
+      [CAL142_FLIGHTS_FROM_LINE, CAL142_WORK_TRIPS_FROM_LINE],
+      `the ${which} asks for from.value for a kind that is not a flight`,
+    );
+  });
+
+  Deno.test(`CAL-142 AC-1: the ${which} gives a kind with no booking type (Work) no line of its own`, () => {
+    const prompt = build(CAL142_KINDS);
+    cal142AssertLines(which, prompt, [CAL142_GENERAL_LINE]);
+    assertEquals(
+      prompt.split("\n").filter((line) =>
+        line.startsWith("- When kindName is Work,")
+      ),
+      [],
+      `the ${which} has a line of its own for Work, whose template is null`,
+    );
+  });
+
+  Deno.test(`CAL-142 AC-1: the ${which}'s details lines come in Block 4's order, directly after zones.confidence, and are the last of the rules`, () => {
+    const lines = build(CAL142_KINDS).split("\n");
+    const at = lines.indexOf(CAL126_ZONE_CONFIDENCE_LINE);
+    assert(at >= 0, `the ${which} lost the zones.confidence line`);
+    const expected = [
+      CAL142_DETAILS_LINE,
+      CAL142_GENERAL_LINE,
+      CAL142_FLIGHTS_LINE,
+      CAL142_FLIGHTS_FROM_LINE,
+      CAL142_HOTEL_LINE,
+      CAL142_WORK_TRIPS_LINE,
+      CAL142_WORK_TRIPS_FROM_LINE,
+      CAL142_LAST_LINE,
+      "",
+    ];
+    assertEquals(
+      lines.slice(at + 1, at + 1 + expected.length),
+      expected,
+      `the ${which}'s rules after zones.confidence are not Block 4's lines in Block 4's order`,
+    );
+  });
+
+  Deno.test(`CAL-142 AC-1: the ${which} with no flight kind asks for from.value for nobody, still ends with the from-must-be-null line, and names the movie kind's labels`, () => {
+    const prompt = build(CAL142_NO_FLIGHT_KINDS);
+    cal142AssertLines(which, prompt, [
+      CAL142_DETAILS_LINE,
+      CAL142_GENERAL_LINE,
+      CAL142_HOTEL_LINE,
+      CAL142_MOVIES_LINE,
+      CAL142_LAST_LINE,
+    ]);
+    const lines = prompt.split("\n");
+    assertEquals(
+      lines.filter((line) => line.includes("also give from.value")),
+      [],
+      `the ${which} asks for from.value with no flight kind`,
+    );
+    assertEquals(
+      lines.filter((line) =>
+        line.startsWith("- When kindName is Cruises,") ||
+        line.startsWith("- When kindName is Work,")
+      ),
+      [],
+      `the ${which} has a line of its own for a kind whose template the registry does not know`,
+    );
+  });
+
+  Deno.test(`CAL-142 AC-1: the ${which} for an owner with no kinds asks for the general labels only, and from.value for nobody`, () => {
+    const lines = build([]).split("\n");
+    const at = lines.indexOf(CAL126_ZONE_CONFIDENCE_LINE);
+    assert(at >= 0, `the ${which} lost the zones.confidence line`);
+    assertEquals(
+      lines.slice(at + 1, at + 5),
+      [CAL142_DETAILS_LINE, CAL142_GENERAL_LINE, CAL142_LAST_LINE, ""],
+      `the ${which} for no kinds is not the details line, the general line and the last line`,
+    );
+    assertEquals(
+      lines.filter((line) => line.includes("also give from.value")),
+      [],
+    );
+  });
+
+  // Block 4: "a second assertion may rebuild them from the registry, but never
+  // only that". The literals above are the first assertion; this is the second.
+  Deno.test(`CAL-142 AC-1: the ${which}'s labels are the registry's, joined with "; ", for every booking type`, () => {
+    const kinds = KIND_TEMPLATES.map((t) => ({
+      name: `Kind ${t}`,
+      template: t,
+    }));
+    const prompt = build(kinds);
+    cal142AssertLines(which, prompt, [
+      `- For every event, whatever its kindName (null included), details may use: ${
+        GENERAL_DETAIL_LABELS.join("; ")
+      }.`,
+      ...KIND_TEMPLATES.map((t) =>
+        `- When kindName is Kind ${t}, details may also use: ${
+          TEMPLATE_DETAIL_LABELS[t].join("; ")
+        }.`
+      ),
+    ]);
   });
 }

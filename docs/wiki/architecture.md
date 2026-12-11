@@ -460,7 +460,10 @@ for the rule's shape, which matters because the calendar's expansion has no
   the registry, so a value the registry does not know is kept (on the `Kind`
   and in the cache) and reads as none (CAL-137).
 - **Captured per-kind details go to notes, as the owner asked.** The capture
-  reply gains `details: [{label, value, confidence}]` and `from`; the review
+  reply gains `details: [{label, value, confidence}]` and `from` as top-level
+  keys beside `proposal`, never inside it (the `v1.0.0` client's strict
+  proposal schema refuses an unknown key there, measured for CAL-142); `from`
+  is `{value, confidence?}` or null; the review
   screen shows the lines editable; on save they are written into `notes` as
   `Label: value` lines and are plain text from then on. Nothing structured is
   stored for them. The four "event confirmation" items (arrive early, what to

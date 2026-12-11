@@ -4,16 +4,22 @@
 // check passes. Every outbound call goes through deps.fetch.
 
 import {
+  type CaptureDetail,
+  type CaptureFrom,
   type GeminiReply,
   geminiReplySchema,
   ZONE_FIELDS,
   type Zones,
 } from "../../../shared/captureSchema.ts";
+import {
+  detailLabelsFor,
+  eventFieldsFor,
+} from "../../../shared/kindTemplates.ts";
 import { isZone } from "../../../shared/zone.ts";
 import { preflight } from "../_shared/cors.ts";
 import { bearer, jsonResponse, requireOwner } from "../_shared/owner.ts";
 import { callGemini, DEFAULT_GEMINI_API_BASE, GEMINI_MODEL } from "./gemini.ts";
-import { buildImagePrompt, buildPrompt } from "./prompt.ts";
+import { buildImagePrompt, buildPrompt, type PromptKind } from "./prompt.ts";
 
 export type CaptureDeps = {
   fetch: typeof fetch;
@@ -38,7 +44,12 @@ type JobRow = {
   input_kind: "text" | "image";
   input_hash: string;
   model: string;
-  proposal: GeminiReply["proposal"] | null;
+  proposal:
+    | (GeminiReply["proposal"] & {
+      details: CaptureDetail[];
+      from: CaptureFrom | null;
+    })
+    | null;
   confidence: GeminiReply["confidence"] | null;
   status: "proposed" | "discarded";
   error: string | null;
@@ -151,26 +162,86 @@ function normalise(name: string): string {
 
 /**
  * AC-2: a kindName the owner has no live kind for becomes null and "kind" is
- * missing; a match (case-insensitive, trimmed) takes the stored spelling.
- * `missing` keeps its order and loses duplicates.
+ * missing; a match (case-insensitive, trimmed) takes the stored spelling of
+ * the first matching row, whose template it also returns (CAL-142 Block 3,
+ * step 7). `missing` keeps its order and loses duplicates.
  */
 function mapKind(
   reply: GeminiReply,
-  kindNames: readonly string[],
-): GeminiReply {
+  kinds: readonly PromptKind[],
+): { reply: GeminiReply; template: string | null } {
   const missing = [...new Set(reply.missing)];
   const said = reply.proposal.kindName;
-  if (said === null) return { ...reply, missing };
-  const stored = kindNames.find((k) => normalise(k) === normalise(said));
+  if (said === null) return { reply: { ...reply, missing }, template: null };
+  const stored = kinds.find((k) => normalise(k.name) === normalise(said));
   if (stored !== undefined) {
     return {
-      ...reply,
-      proposal: { ...reply.proposal, kindName: stored },
-      missing,
+      reply: {
+        ...reply,
+        proposal: { ...reply.proposal, kindName: stored.name },
+        missing,
+      },
+      template: stored.template,
     };
   }
   if (!missing.includes("kind")) missing.push("kind");
-  return { ...reply, proposal: { ...reply.proposal, kindName: null }, missing };
+  return {
+    reply: {
+      ...reply,
+      proposal: { ...reply.proposal, kindName: null },
+      missing,
+    },
+    template: null,
+  };
+}
+
+/** CAL-142 Block 3 rule 1: absent is "", each run of CR/LF one space, trimmed. */
+function oneLine(value: string | null | undefined): string {
+  return (value ?? "").replace(/[\r\n]+/g, " ").trim();
+}
+
+/**
+ * CAL-142 Block 3, the details: rules 1 to 6 in order. `labels` is the
+ * registry's list for the proposed kind's template, asked once per capture.
+ */
+function replyDetails(
+  reply: GeminiReply,
+  labels: readonly string[],
+): CaptureDetail[] {
+  const wanted = labels.map(normalise);
+  const kept: { at: number; detail: CaptureDetail }[] = [];
+  for (const said of reply.details ?? []) {
+    // Rule 1, value.
+    const value = oneLine(said.value);
+    // Rule 2, label: only one the proposed kind is asked for, registry spelling.
+    const at = wanted.indexOf(normalise(said.label));
+    if (at === -1) continue;
+    // Rule 3, empty.
+    if (value === "") continue;
+    // Rule 4, duplicate: the first left for a label wins.
+    if (kept.some((k) => k.at === at)) continue;
+    // Rule 6, shape.
+    const detail: CaptureDetail = { label: labels[at], value };
+    if (said.confidence !== undefined) detail.confidence = said.confidence;
+    kept.push({ at, detail });
+  }
+  // Rule 5, order: the registry's.
+  kept.sort((a, b) => a.at - b.at);
+  return kept.map((k) => k.detail);
+}
+
+/** CAL-142 Block 3, From: null unless the template asks for it. */
+function replyFrom(
+  reply: GeminiReply,
+  template: string | null,
+): CaptureFrom | null {
+  if (!eventFieldsFor(template).includes("from")) return null;
+  const value = oneLine(reply.from?.value);
+  if (value === "") return null;
+  const from: CaptureFrom = { value };
+  const rated = reply.from?.confidence;
+  if (rated !== undefined) from.confidence = rated;
+  return from;
 }
 
 /**
@@ -253,11 +324,11 @@ export async function handleCapture(
   };
   const upstream = () => jsonResponse({ error: "upstream" }, 502);
 
-  // 5. The owner's live kind names; RLS scopes the read.
-  let kindNames: string[];
+  // 5. The owner's live kinds, each with its booking type; RLS scopes the read.
+  let kinds: PromptKind[];
   try {
     const query = new URLSearchParams({
-      select: "name",
+      select: "name,template",
       deleted_at: "is.null",
       order: "sort_order.asc",
     });
@@ -268,9 +339,18 @@ export async function handleCapture(
     if (!res.ok) return upstream();
     const rows: unknown = await res.json();
     if (!Array.isArray(rows)) return upstream();
-    kindNames = rows
-      .map((r) => (r as { name?: unknown } | null)?.name)
-      .filter((n): n is string => typeof n === "string");
+    kinds = [];
+    for (const r of rows) {
+      const { name, template } = (r ?? {}) as {
+        name?: unknown;
+        template?: unknown;
+      };
+      if (typeof name !== "string") continue;
+      kinds.push({
+        name,
+        template: typeof template === "string" ? template : null,
+      });
+    }
   } catch {
     return upstream();
   }
@@ -279,10 +359,10 @@ export async function handleCapture(
   const outcome = await callGemini({
     ...(input.kind === "image"
       ? {
-        prompt: buildImagePrompt(kindNames),
+        prompt: buildImagePrompt(kinds),
         image: { mimeType: input.mimeType, data: input.data },
       }
-      : { prompt: buildPrompt(input.text, kindNames) }),
+      : { prompt: buildPrompt(input.text, kinds) }),
     apiKey: deps.env("GEMINI_API_KEY") ?? "",
     base: deps.env("GEMINI_API_BASE") ?? DEFAULT_GEMINI_API_BASE,
     fetch: deps.fetch,
@@ -303,6 +383,8 @@ export async function handleCapture(
   };
   let failure: Response | null = null;
   let reply: GeminiReply | null = null;
+  let details: CaptureDetail[] = [];
+  let from: CaptureFrom | null = null;
 
   if (outcome.kind === "network") {
     row.error = "upstream fetch";
@@ -316,9 +398,13 @@ export async function handleCapture(
       row.error = read;
       failure = jsonResponse({ error: "unreadable" }, 502);
     } else {
-      // 7. Map the kind against the live names.
-      reply = mapKind(read, kindNames);
-      row.proposal = reply.proposal;
+      // 7. Map the kind against the live names; then the details and From
+      // its template asks for (CAL-142 Block 3).
+      const mapped = mapKind(read, kinds);
+      reply = mapped.reply;
+      details = replyDetails(reply, detailLabelsFor(mapped.template));
+      from = replyFrom(reply, mapped.template);
+      row.proposal = { ...reply.proposal, details, from };
       row.confidence = reply.confidence;
       row.status = "proposed";
     }
@@ -351,10 +437,12 @@ export async function handleCapture(
   if (typeof jobId !== "string" || reply === null) return upstream();
 
   // 9. The proposal, with the zones built here rather than the model's
-  // `zones` (which `mapKind`'s spread carries) passed through.
+  // `zones` (which `mapKind`'s spread carries) passed through; the details
+  // and From are the ones built in step 7, not the model's.
   const { proposal, confidence, missing } = reply;
+  const zones = replyZones(reply);
   return jsonResponse(
-    { proposal, confidence, missing, zones: replyZones(reply), jobId },
+    { proposal, confidence, missing, zones, details, from, jobId },
     200,
   );
 }

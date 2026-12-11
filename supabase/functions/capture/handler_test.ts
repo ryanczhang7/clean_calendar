@@ -54,6 +54,20 @@ const NO_ZONES = {
   missing: ["startTz", "endTz"],
 };
 
+/**
+ * CAL-142 Contract Block 3, the "keys absent" row: what the function answers
+ * under `details` and `from` for a reply with neither (GOOD_REPLY has neither).
+ * Block 7: every whole 200 body gains these two keys.
+ */
+const NO_DETAILS = { details: [], from: null };
+
+/**
+ * CAL-142 PO decision 9 and Block 3 step 8: the stored proposal for GOOD_REPLY
+ * is the six-key proposal plus `details` and `from`, always both. Block 7:
+ * every whole job-row comparison's `proposal` becomes this.
+ */
+const GOOD_ROW_PROPOSAL = { ...GOOD_REPLY.proposal, ...NO_DETAILS };
+
 type Call = {
   key: string;
   url: URL;
@@ -167,7 +181,9 @@ async function run(w: ReturnType<typeof world>, req: Request) {
   const res = await handleCapture(req, w.deps);
   assert(
     (res.headers.get("content-type") ?? "").startsWith("application/json"),
-    `response ${res.status} has content-type ${res.headers.get("content-type")}`,
+    `response ${res.status} has content-type ${
+      res.headers.get("content-type")
+    }`,
   );
   // CAL-047 AC-2: every reply the handler produces is readable cross-origin.
   assertEquals(
@@ -396,7 +412,8 @@ Deno.test("live kinds are read with the anon key and the caller's JWT, not delet
   const w = world();
   await run(w, post({ text: TEXT }));
   const call = w.call(KINDS);
-  assertEquals(call.url.searchParams.get("select"), "name");
+  // CAL-142 Contract Block 7 (PO decision 7): the template too, same door.
+  assertEquals(call.url.searchParams.get("select"), "name,template");
   assertEquals(call.url.searchParams.get("deleted_at"), "is.null");
   assertEquals(call.url.searchParams.get("order"), "sort_order.asc");
   assertEquals(call.headers.get("apikey"), ANON);
@@ -418,7 +435,13 @@ Deno.test("AC-1: the owner's capture returns 200 with the proposal, confidence, 
   const { status, body } = await run(w, post({ text: TEXT }));
   assertEquals(status, 200);
   // CAL-126 Contract Block 7: the 200 body gains `zones`.
-  assertEquals(body, { ...GOOD_REPLY, zones: NO_ZONES, jobId: JOB_ID });
+  // CAL-142 Contract Block 7: and `details` and `from`.
+  assertEquals(body, {
+    ...GOOD_REPLY,
+    zones: NO_ZONES,
+    ...NO_DETAILS,
+    jobId: JOB_ID,
+  });
   assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
 });
 
@@ -487,7 +510,7 @@ Deno.test("AC-5: a successful capture's job row is input_kind text, the SHA-256 
     input_kind: "text",
     input_hash: await sha256Hex(TEXT),
     model: "gemini-3.8-flash",
-    proposal: GOOD_REPLY.proposal,
+    proposal: GOOD_ROW_PROPOSAL, // CAL-142 Block 7
     confidence: GOOD_REPLY.confidence,
     status: "proposed",
     error: null,
@@ -835,7 +858,13 @@ for (const mime of ["image/png", "image/jpeg", "image/webp"]) {
     const { status, body } = await run(w, post({ image: ABC_B64, mime }));
     assertEquals(status, 200);
     // CAL-126 Contract Block 7: the 200 body gains `zones`.
-    assertEquals(body, { ...GOOD_REPLY, zones: NO_ZONES, jobId: JOB_ID });
+    // CAL-142 Contract Block 7: and `details` and `from`.
+    assertEquals(body, {
+      ...GOOD_REPLY,
+      zones: NO_ZONES,
+      ...NO_DETAILS,
+      jobId: JOB_ID,
+    });
     assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
   });
 
@@ -964,7 +993,7 @@ Deno.test("CAL-019 AC-4: an image capture's job row is input_kind image, the SHA
     input_kind: "image",
     input_hash: ABC_BYTES_SHA256,
     model: "gemini-3.8-flash",
-    proposal: GOOD_REPLY.proposal,
+    proposal: GOOD_ROW_PROPOSAL, // CAL-142 Block 7
     confidence: GOOD_REPLY.confidence,
     status: "proposed",
     error: null,
@@ -1404,7 +1433,8 @@ async function captureWithZones(zones: unknown) {
 
 /** The whole 200 body for GOOD_REPLY (kind-mapped: unchanged) with these zones. */
 function bodyWithZones(zones: unknown) {
-  return { ...GOOD_REPLY, zones, jobId: JOB_ID };
+  // CAL-142 Contract Block 7: the 200 body gains `details` and `from`.
+  return { ...GOOD_REPLY, zones, ...NO_DETAILS, jobId: JOB_ID };
 }
 
 // Block 3, row 1 (AC-1): two different zones and two different confidences,
@@ -1479,14 +1509,17 @@ Deno.test("CAL-126 AC-1: UTC and Asia/Kolkata are both kept, though neither is i
   );
 });
 
-Deno.test("CAL-126 AC-1: the job row is unchanged by a reply with zones - the six-key proposal, the five-key confidence, and no zone anywhere", async () => {
+// CAL-142 Contract Block 7: title corrected. The stored proposal is no longer
+// the bare six keys: it carries `details` and `from` (CAL-142 PO decision 9).
+// The zones are still not recorded, and the two zone needles below still pin it.
+Deno.test("CAL-126 AC-1: a reply with zones leaves no zone in the job row - the six-key proposal plus details and from, the five-key confidence, and no zone anywhere", async () => {
   // PO decision 3: the zones travel in the reply only.
   const { row, w } = await captureWithZones(AC1_REPLY_ZONES);
   assertEquals(row, {
     input_kind: "text",
     input_hash: await sha256Hex(TEXT),
     model: "gemini-3.8-flash",
-    proposal: GOOD_REPLY.proposal,
+    proposal: GOOD_ROW_PROPOSAL, // CAL-142 Block 7
     confidence: GOOD_REPLY.confidence,
     status: "proposed",
     error: null,
@@ -1612,6 +1645,7 @@ Deno.test("CAL-126 AC-2: a nulled zone leaves the kind mapping alone - an unknow
     confidence: GOOD_REPLY.confidence,
     missing: ["endsAt", "kind"],
     zones: PST_RESPONSE_ZONES,
+    ...NO_DETAILS, // CAL-142 Block 7
     jobId: JOB_ID,
   });
 });
@@ -1727,7 +1761,599 @@ for (
         JSON.stringify(parsed.error?.issues)
       }`,
     );
-    const { zones: _v2Only, ...v1Part } = body;
+    // CAL-142 Block 7: `details` and `from` are v2-only too, and v1 strips them.
+    const { zones: _v2Only, details: _d, from: _f, ...v1Part } = body;
     assertEquals(parsed.data, v1Part);
   });
 }
+
+// ================================================================ CAL-142
+//
+// CAL-142 Contract Block 3: the kinds read gains `template`, and the 200 body
+// gains `details` (the proposed kind's registry labels only, cleaned, one per
+// label, in registry order) and `from` (a flight kind's departure place, or
+// null). Every expected value is READ OUT of Block 3's worked-example table or,
+// where a test says so, out of Block 3's numbered rules - never derived from
+// the registry by the test. Every 200 assertion is the WHOLE body, so "the
+// proposal is otherwise kept" and the order of the details are part of every
+// check (Block 6: AC-2, AC-5 and AC-8 mechanical; AC-3, AC-4, AC-6, AC-7
+// settled).
+
+/** Block 3's owner kinds, as the read returns them. */
+const CAL142_KINDS = [
+  { name: "Flights", template: "flight" },
+  { name: "Hotel stays", template: "hotel" },
+  { name: "Movies", template: "movie" },
+  { name: "Work", template: null },
+];
+
+type Cal142Options = { image?: boolean; kinds?: unknown[] };
+
+/**
+ * A capture whose model reply is GOOD_REPLY with `kindName` and `extra` (keys
+ * whose value is undefined are absent from the reply's JSON), against
+ * Block 3's kinds unless `kinds` is given.
+ */
+async function cal142Capture(
+  kindName: string | null,
+  extra: Record<string, unknown>,
+  opts: Cal142Options = {},
+) {
+  const reply = {
+    ...GOOD_REPLY,
+    proposal: { ...GOOD_REPLY.proposal, kindName },
+    ...extra,
+  };
+  const w = world({
+    kinds: () => json(opts.kinds ?? CAL142_KINDS),
+    gemini: () => geminiEnvelope(JSON.stringify(reply)),
+  });
+  const res = await run(
+    w,
+    post(opts.image === true ? { image: ABC_B64, mime: PNG } : { text: TEXT }),
+  );
+  assertEquals(
+    res.status,
+    200,
+    `the capture answered ${res.status} ${JSON.stringify(res.body)}`,
+  );
+  return { body: res.body, row: jobBody(w), w };
+}
+
+/** The whole 200 body for GOOD_REPLY mapped to `kindName`, no zones, these details and From. */
+function cal142Body(
+  kindName: string | null,
+  details: unknown[],
+  from: unknown,
+  missing: string[] = GOOD_REPLY.missing,
+) {
+  return {
+    proposal: { ...GOOD_REPLY.proposal, kindName },
+    confidence: GOOD_REPLY.confidence,
+    missing,
+    zones: NO_ZONES,
+    details,
+    from,
+    jobId: JOB_ID,
+  };
+}
+
+// Block 3, row 1 (AC-2): three details out of registry order, three different
+// confidences, so a wrong order (DV-2) and a swapped confidence both show.
+const CAL142_FLIGHT_DETAILS = [
+  { label: "Arrive early", value: "2 hours before", confidence: 0.6 },
+  { label: "Flight number", value: "UA 328", confidence: 0.95 },
+  { label: "Confirmation number", value: "K7QX2M", confidence: 0.9 },
+];
+const CAL142_FLIGHT_FROM = { value: "San Francisco (SFO)", confidence: 0.7 };
+const CAL142_FLIGHT_ANSWER = [
+  { label: "Confirmation number", value: "K7QX2M", confidence: 0.9 },
+  { label: "Flight number", value: "UA 328", confidence: 0.95 },
+  { label: "Arrive early", value: "2 hours before", confidence: 0.6 },
+];
+const CAL142_FLIGHT_FROM_ANSWER = {
+  value: "San Francisco (SFO)",
+  confidence: 0.7,
+};
+
+// Block 3, row 2 (AC-3): every rule at once, under Movies.
+const CAL142_MOVIE_DETAILS = [
+  { label: "Seats", value: "" },
+  { label: "seats ", value: "H12,\r\nH13", confidence: 0.9 },
+  { label: "Seats", value: "J1", confidence: 0.5 },
+  { label: "Flight number", value: "UA 328", confidence: 0.9 },
+  { label: "Popcorn", value: "large", confidence: 0.9 },
+  { label: "Screen", value: " \n " },
+  { label: "What to bring", value: "Photo ID\nand the booking email" },
+];
+const CAL142_MOVIE_ANSWER = [
+  { label: "Seats", value: "H12, H13", confidence: 0.9 },
+  { label: "What to bring", value: "Photo ID and the booking email" },
+];
+
+// ---------------------------------------------------------------- AC-1, step 5
+
+for (const image of [false, true]) {
+  const which = image ? "image" : "text";
+  Deno.test(`CAL-142 AC-1: the ${which} prompt the function sends names each kind's labels from the template it read, asks a flight kind for from.value, and gives Work no line`, async () => {
+    const w = world({ kinds: () => json(CAL142_KINDS) });
+    await run(
+      w,
+      post(image ? { image: ABC_B64, mime: PNG } : { text: TEXT }),
+    );
+    const parts = geminiBody(w).contents[0]!.parts;
+    const lines = String(parts[parts.length - 1]!.text).split("\n");
+    for (
+      const line of [
+        "- When kindName is Flights, details may also use: Confirmation number; Flight number.",
+        "- When kindName is Flights, also give from.value: the place the flight departs from (an airport or a city), with from.confidence from 0 to 1. The place it arrives at stays in location.",
+        "- When kindName is Hotel stays, details may also use: Room type; Room details; Guests.",
+        "- When kindName is Movies, details may also use: Screen; Seats.",
+      ]
+    ) {
+      assert(
+        lines.includes(line),
+        `the ${which} prompt has no line, exactly:\n${line}\n---\n${
+          lines.join("\n")
+        }`,
+      );
+    }
+    assertEquals(
+      lines.filter((l) => l.startsWith("- When kindName is Work,")),
+      [],
+      "the prompt has a line of its own for Work, whose template is null",
+    );
+  });
+}
+
+// ---------------------------------------------------------------- AC-2
+
+Deno.test("CAL-142 AC-2: a flight's three details given out of registry order come back in the registry's order, each with its own confidence, beside the flight's From", async () => {
+  // Block 3, row 1.
+  const { body } = await cal142Capture("Flights", {
+    details: CAL142_FLIGHT_DETAILS,
+    from: CAL142_FLIGHT_FROM,
+  });
+  assertEquals(
+    body,
+    cal142Body("Flights", CAL142_FLIGHT_ANSWER, CAL142_FLIGHT_FROM_ANSWER),
+  );
+});
+
+Deno.test("CAL-142 AC-2: an image capture answers the same details and From as a text capture", async () => {
+  const { body } = await cal142Capture("Flights", {
+    details: CAL142_FLIGHT_DETAILS,
+    from: CAL142_FLIGHT_FROM,
+  }, { image: true });
+  assertEquals(
+    body,
+    cal142Body("Flights", CAL142_FLIGHT_ANSWER, CAL142_FLIGHT_FROM_ANSWER),
+  );
+});
+
+Deno.test("CAL-142 AC-2: a label matched ignoring case and surrounding spaces takes the registry's spelling (PO decision 5)", async () => {
+  const { body } = await cal142Capture("Flights", {
+    details: [
+      { label: " flight NUMBER ", value: "UA 328", confidence: 0.95 },
+      { label: "arrive early", value: "2 hours before" },
+    ],
+  });
+  assertEquals(
+    body,
+    cal142Body("Flights", [
+      { label: "Flight number", value: "UA 328", confidence: 0.95 },
+      { label: "Arrive early", value: "2 hours before" },
+    ], null),
+  );
+});
+
+Deno.test("CAL-142 AC-2: the template is that of the kind row the mapping took its spelling from - the first match in the order read", async () => {
+  // Block 3 step 7: `FLIGHTS` maps to the first row, `Flights` (a flight),
+  // not to the later `flights` (a movie).
+  const { body } = await cal142Capture("FLIGHTS", {
+    details: [
+      { label: "Seats", value: "H12" },
+      { label: "Flight number", value: "UA 328" },
+    ],
+    from: { value: "SFO" },
+  }, {
+    kinds: [
+      { name: "Flights", template: "flight" },
+      { name: "flights", template: "movie" },
+    ],
+  });
+  assertEquals(
+    body,
+    cal142Body(
+      "Flights",
+      [{ label: "Flight number", value: "UA 328" }],
+      { value: "SFO" },
+    ),
+  );
+});
+
+// ---------------------------------------------------------------- AC-3
+
+Deno.test("CAL-142 AC-3: under Movies the unknown and the empty are dropped, the first Seats wins, line breaks become spaces, and the proposal is otherwise kept", async () => {
+  // Block 3, row 2.
+  const { body } = await cal142Capture("Movies", {
+    details: CAL142_MOVIE_DETAILS,
+  });
+  assertEquals(body, cal142Body("Movies", CAL142_MOVIE_ANSWER, null));
+  // Block 6: the proposal, confidence, missing and zones are those of the
+  // same reply without details.
+  const plain = await cal142Capture("Movies", {});
+  const { details: _d, from: _f, ...rest } = body;
+  const { details: _pd, from: _pf, ...plainRest } = plain.body;
+  assertEquals(rest, plainRest);
+});
+
+Deno.test("CAL-142 AC-3: a label Movies is not asked for - another kind's (Flight number) or none's (Popcorn) - is dropped (Block 3 rule 2)", async () => {
+  const { body } = await cal142Capture("Movies", {
+    details: [
+      { label: "Popcorn", value: "large", confidence: 0.9 },
+      { label: "Flight number", value: "UA 328", confidence: 0.9 },
+      { label: "Seats", value: "H12", confidence: 0.9 },
+    ],
+  });
+  assertEquals(
+    body,
+    cal142Body(
+      "Movies",
+      [{ label: "Seats", value: "H12", confidence: 0.9 }],
+      null,
+    ),
+  );
+});
+
+Deno.test("CAL-142 AC-3: a detail whose value is empty, blank, null or absent is dropped (Block 3 rules 1 and 3)", async () => {
+  const { body } = await cal142Capture("Movies", {
+    details: [
+      { label: "Screen", value: " \n " },
+      { label: "What to wear" },
+      { label: "What to bring", value: null, confidence: 0.9 },
+      { label: "Arrive early", value: "" },
+      { label: "Seats", value: "H12", confidence: 0.9 },
+    ],
+  });
+  assertEquals(
+    body,
+    cal142Body(
+      "Movies",
+      [{ label: "Seats", value: "H12", confidence: 0.9 }],
+      null,
+    ),
+  );
+});
+
+Deno.test("CAL-142 AC-3: of two details with the same label, ignoring case and spaces, the first wins with its own confidence (Block 3 rule 4)", async () => {
+  const { body } = await cal142Capture("Movies", {
+    details: [
+      { label: "Seats", value: "H12", confidence: 0.9 },
+      { label: "seats ", value: "J1", confidence: 0.5 },
+      { label: "SEATS", value: "K3" },
+    ],
+  });
+  assertEquals(
+    body,
+    cal142Body(
+      "Movies",
+      [{ label: "Seats", value: "H12", confidence: 0.9 }],
+      null,
+    ),
+  );
+});
+
+Deno.test("CAL-142 AC-3: an empty Seats before Seats H12 does not win: the empty is dropped before the first is chosen", async () => {
+  const { body } = await cal142Capture("Movies", {
+    details: [
+      { label: "Seats", value: "" },
+      { label: "Seats", value: "H12", confidence: 0.8 },
+    ],
+  });
+  assertEquals(
+    body,
+    cal142Body(
+      "Movies",
+      [{ label: "Seats", value: "H12", confidence: 0.8 }],
+      null,
+    ),
+  );
+});
+
+Deno.test("CAL-142 AC-3: each run of line breaks in a value becomes one space and the value is trimmed (Block 3 rule 1)", async () => {
+  const { body } = await cal142Capture("Movies", {
+    details: [
+      {
+        label: "What to bring",
+        value: "Photo ID\r\n\r\nand the booking email",
+      },
+      { label: "Seats", value: "H12,\r\nH13", confidence: 0.9 },
+      { label: "Screen", value: " Screen 7\n" },
+    ],
+  });
+  assertEquals(
+    body,
+    cal142Body("Movies", [
+      { label: "Screen", value: "Screen 7" },
+      { label: "Seats", value: "H12, H13", confidence: 0.9 },
+      { label: "What to bring", value: "Photo ID and the booking email" },
+    ], null),
+  );
+});
+
+// ---------------------------------------------------------------- AC-4
+
+Deno.test("CAL-142 AC-4, AC-6: a hotel's confirmation number is not in the response, its Guests are, and its From is null", async () => {
+  // Block 3, row 3.
+  const { body } = await cal142Capture("Hotel stays", {
+    details: [
+      { label: "Confirmation number", value: "HX-9912", confidence: 0.99 },
+      { label: "Guests", value: "2 adults", confidence: 0.9 },
+    ],
+    from: { value: "SFO", confidence: 0.9 },
+  });
+  assertEquals(
+    body,
+    cal142Body(
+      "Hotel stays",
+      [{ label: "Guests", value: "2 adults", confidence: 0.9 }],
+      null,
+    ),
+  );
+});
+
+Deno.test("CAL-142 AC-4: the same confirmation number under Flights is kept - it is the kind that drops it, not the label", async () => {
+  const { body } = await cal142Capture("Flights", {
+    details: [
+      { label: "Confirmation number", value: "HX-9912", confidence: 0.99 },
+      { label: "Guests", value: "2 adults", confidence: 0.9 },
+    ],
+  });
+  assertEquals(
+    body,
+    cal142Body(
+      "Flights",
+      [{ label: "Confirmation number", value: "HX-9912", confidence: 0.99 }],
+      null,
+    ),
+  );
+});
+
+// ---------------------------------------------------------------- AC-5
+
+for (const image of [false, true]) {
+  Deno.test(`CAL-142 AC-5: ${image ? "an image" : "a text"} capture whose reply has no details key and no from is accepted with details [] and from null`, async () => {
+    // Block 3, "keys absent".
+    const { body } = await cal142Capture("Flights", {}, { image });
+    assertEquals(body, cal142Body("Flights", [], null));
+  });
+}
+
+for (
+  const [name, extra] of [
+    ["details null and from null", { details: null, from: null }],
+    ["details [] and from {}", { details: [], from: {} }],
+    ["from with a null value", { from: { value: null, confidence: 0.4 } }],
+  ] as const
+) {
+  Deno.test(`CAL-142 AC-5: a reply with ${name} is accepted with details [] and from null, as with the keys absent`, async () => {
+    // Block 1: absent, null and empty are the same thing.
+    const { body } = await cal142Capture("Flights", extra);
+    assertEquals(body, cal142Body("Flights", [], null));
+  });
+}
+
+// ---------------------------------------------------------------- AC-6
+
+Deno.test("CAL-142 AC-6: under Work, a kind with no booking type, only the general details are kept and the From is null", async () => {
+  // Block 3, row 4.
+  const { body } = await cal142Capture("Work", {
+    details: [
+      { label: "Screen", value: "Screen 7", confidence: 0.9 },
+      {
+        label: "Before you go",
+        value: "Bring the signed form",
+        confidence: 0.8,
+      },
+    ],
+    from: { value: "Home" },
+  });
+  assertEquals(
+    body,
+    cal142Body("Work", [
+      {
+        label: "Before you go",
+        value: "Bring the signed form",
+        confidence: 0.8,
+      },
+    ], null),
+  );
+});
+
+for (
+  const [said, missing] of [
+    ["Trips", ["endsAt", "kind"]],
+    [null, ["endsAt"]],
+  ] as const
+) {
+  Deno.test(`CAL-142 AC-6: with no kind (the model said ${JSON.stringify(said)}), only the general details are kept and the From is null`, async () => {
+    // Block 3, row 5 (PO decision 4: no kind at all is asked the general four).
+    const { body } = await cal142Capture(said, {
+      details: [
+        { label: "Flight number", value: "UA 328", confidence: 0.9 },
+        { label: "What to wear", value: "Smart casual" },
+      ],
+      from: { value: "SFO", confidence: 0.9 },
+    });
+    assertEquals(
+      body,
+      cal142Body(
+        null,
+        [{ label: "What to wear", value: "Smart casual" }],
+        null,
+        [...missing],
+      ),
+    );
+  });
+}
+
+Deno.test("CAL-142 AC-6: a kind whose row says template cruise, which the registry does not know, keeps the general details only and its From is null", async () => {
+  // Block 3, row 9.
+  const { body } = await cal142Capture("Cruises", {
+    details: [
+      { label: "Flight number", value: "UA 328" },
+      { label: "Arrive early", value: "1 hour" },
+    ],
+    from: { value: "Dock 4" },
+  }, { kinds: [...CAL142_KINDS, { name: "Cruises", template: "cruise" }] });
+  assertEquals(
+    body,
+    cal142Body("Cruises", [{ label: "Arrive early", value: "1 hour" }], null),
+  );
+});
+
+Deno.test("CAL-142 AC-6: a kind row whose template is not a string reads as no booking type", async () => {
+  // Block 3 step 5: "anything else (absent, null, a number) is null".
+  const { body } = await cal142Capture("Flights", {
+    details: CAL142_FLIGHT_DETAILS,
+    from: CAL142_FLIGHT_FROM,
+  }, { kinds: [{ name: "Flights", template: 5 }] });
+  assertEquals(
+    body,
+    cal142Body(
+      "Flights",
+      [{ label: "Arrive early", value: "2 hours before", confidence: 0.6 }],
+      null,
+    ),
+  );
+});
+
+Deno.test("CAL-142 AC-6: a flight's From that is only blank and line breaks is null", async () => {
+  // Block 3, row 7.
+  const { body } = await cal142Capture("Flights", {
+    from: { value: " \n ", confidence: 0.9 },
+  });
+  assertEquals(body, cal142Body("Flights", [], null));
+});
+
+Deno.test("CAL-142 AC-6: a flight keeps its From, its line break a space, with no confidence key when the model gave none", async () => {
+  // Block 3, row 8: so "from is always null" does not pass.
+  const { body } = await cal142Capture("Flights", {
+    from: { value: "San\nFrancisco" },
+  });
+  assertEquals(body, cal142Body("Flights", [], { value: "San Francisco" }));
+});
+
+// ------------------------------------------- Block 1: a wrong type is unreadable
+
+for (
+  const [name, extra, path] of [
+    ['details that is the string "x"', { details: "x" }, "details"],
+    [
+      "a detail whose value is the number 5",
+      { details: [{ label: "Seats", value: 5 }] },
+      "details",
+    ],
+    [
+      "a detail confidence of 1.5",
+      { details: [{ label: "Seats", value: "H12", confidence: 1.5 }] },
+      "details",
+    ],
+    ['from that is the string "SFO"', { from: "SFO" }, "from"],
+    [
+      "a from.confidence of -0.1",
+      { from: { value: "SFO", confidence: -0.1 } },
+      "from",
+    ],
+  ] as const
+) {
+  Deno.test(`CAL-142: a reply with ${name} is 502 unreadable, not a 200 with the detail dropped (PO decision 6)`, async () => {
+    const error = await unreadable(JSON.stringify({ ...GOOD_REPLY, ...extra }));
+    assertMatch(error, /^unreadable: /);
+    assert(error.includes(path), `error ${error} does not name ${path}`);
+  });
+}
+
+// ---------------------------------------------------------------- AC-7
+
+for (
+  const [name, kindName, extra] of [
+    [
+      "a flight with three details and a From (Block 3, row 1)",
+      "Flights",
+      { details: CAL142_FLIGHT_DETAILS, from: CAL142_FLIGHT_FROM },
+    ],
+    [
+      "the AC-3 reply under Movies (Block 3, row 2)",
+      "Movies",
+      { details: CAL142_MOVIE_DETAILS },
+    ],
+  ] as const
+) {
+  Deno.test(`CAL-142 AC-7: the v2 body for ${name} parses under the v1.0.0 client schema, which reads the same proposal, confidence and missing`, async () => {
+    const { body } = await cal142Capture(kindName, extra);
+    // It must be the v2 body that is parsed: without both keys this proves nothing.
+    assert(
+      Object.hasOwn(body, "details") && Object.hasOwn(body, "from"),
+      `the 200 body lacks details or from, so this is not the v2 response: ${
+        JSON.stringify(Object.keys(body))
+      }`,
+    );
+    const parsed = v1CaptureResponseSchema.safeParse(body);
+    assert(
+      parsed.success,
+      `a v1 client refuses the v2 response: ${
+        JSON.stringify(parsed.error?.issues)
+      }`,
+    );
+    assertEquals(parsed.data.proposal, body.proposal);
+    assertEquals(parsed.data.confidence, body.confidence);
+    assertEquals(parsed.data.missing, body.missing);
+  });
+}
+
+// ---------------------------------------------------------------- AC-8
+
+Deno.test("CAL-142 AC-8: the job row's stored proposal is the six keys plus the answered details and From; its confidence is unchanged and no zone is recorded", async () => {
+  const { body, row, w } = await cal142Capture("Flights", {
+    details: CAL142_FLIGHT_DETAILS,
+    from: CAL142_FLIGHT_FROM,
+    zones: AC1_REPLY_ZONES,
+  });
+  assertEquals(row, {
+    input_kind: "text",
+    input_hash: await sha256Hex(TEXT),
+    model: "gemini-3.8-flash",
+    proposal: {
+      ...GOOD_REPLY.proposal,
+      kindName: "Flights",
+      details: CAL142_FLIGHT_ANSWER,
+      from: CAL142_FLIGHT_FROM_ANSWER,
+    },
+    confidence: GOOD_REPLY.confidence,
+    status: "proposed",
+    error: null,
+    latency_ms: 1235,
+  });
+  const stored = row.proposal as { details: unknown; from: unknown };
+  assertEquals(
+    stored.details,
+    body.details,
+    "stored details differ from answered",
+  );
+  assertEquals(stored.from, body.from, "stored From differs from answered");
+  const raw = w.call(JOBS).body;
+  assert(!raw.includes("America/"), "the job row carries a zone");
+  assert(!raw.includes("Tz"), "the job row carries a zone key");
+});
+
+Deno.test("CAL-142 AC-8: for a reply with neither key the stored proposal carries details [] and from null - both, always", async () => {
+  const { row } = await cal142Capture("Flights", {});
+  assertEquals(row.proposal, {
+    ...GOOD_REPLY.proposal,
+    kindName: "Flights",
+    details: [],
+    from: null,
+  });
+});
