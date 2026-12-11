@@ -1,6 +1,6 @@
 import Dexie, { type DexieOptions, type Table } from "dexie";
 import type { Event, EventOverride, Kind, Reminder } from "../data/rows";
-import { deviceZone, upgradeCacheToV2 } from "./cacheUpgrade";
+import { deviceZone, upgradeCacheToV2, upgradeCacheToV3 } from "./cacheUpgrade";
 
 // The local cache (CAL-014 Contract, Block 1; architecture.md, "Where state
 // lives"): the UI renders only from this copy. Rows are the domain objects of
@@ -71,6 +71,10 @@ export class CalendarDb extends Dexie {
         }
         return upgradeCacheToV2(tx, zone);
       });
+    // CAL-137 Block 5: version 3 changes no store or index; its upgrade only
+    // forgets three marks so the next answered pass re-pulls kinds, events
+    // and overrides with `template` and `details`.
+    this.version(3).upgrade((tx) => upgradeCacheToV3(tx));
   }
 }
 
