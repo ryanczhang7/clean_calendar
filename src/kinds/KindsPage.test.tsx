@@ -425,3 +425,65 @@ describe("the editor closes, and ?kind=new waits for the kinds (CAL-095)", () =>
     ]);
   });
 });
+
+// CAL-138 AC-2 ("when the kind is read") and AC-4, Contract Block 6: the page
+// renders the one KindEditor, so the select is there from both openings, and
+// a type saved through it reaches the repository and comes back on reopening.
+describe("the booking type from the kinds page (CAL-138 AC-2, AC-4)", () => {
+  const OPTION_TEXTS = ["None", "Flight", "Hotel stay", "Movie"];
+
+  function bookingTypeIn(dialog: HTMLElement): HTMLElement {
+    return within(dialog).getByRole("combobox", { name: "Booking type" });
+  }
+
+  function optionTexts(select: HTMLElement): (string | null)[] {
+    return within(select)
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+  }
+
+  it("the editor opened by a row's Edit has the Booking type select with its four options (AC-4)", async () => {
+    repo.listAll.mockResolvedValue(rows(MOVIES, GYM));
+    const { user } = await renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit Gym" }));
+    const select = bookingTypeIn(
+      screen.getByRole("dialog", { name: "Edit Gym" }),
+    );
+    expect(optionTexts(select)).toStrictEqual(OPTION_TEXTS);
+    expect(select).toHaveDisplayValue("None");
+  });
+
+  it("the editor opened by Add kind has the Booking type select with its four options, None chosen (AC-4)", async () => {
+    repo.listAll.mockResolvedValue(rows(MOVIES));
+    const { user } = await renderPage();
+    await screen.findByRole("button", { name: "Edit Movies" });
+    await user.click(screen.getByRole("button", { name: "Add kind" }));
+    const select = bookingTypeIn(
+      screen.getByRole("dialog", { name: "Add kind" }),
+    );
+    expect(optionTexts(select)).toStrictEqual(OPTION_TEXTS);
+    expect(select).toHaveDisplayValue("None");
+  });
+
+  it('Flight saved from the page reaches repo.update as (id, { template: "flight" }, updatedAt), the list carries it, and reopening shows Flight (AC-2)', async () => {
+    const typed = { ...GYM, template: "flight", updatedAt: LATER };
+    repo.listAll
+      .mockResolvedValueOnce(rows(MOVIES, GYM))
+      .mockResolvedValue(rows(MOVIES, typed));
+    repo.update.mockResolvedValue({ status: "ok", row: typed });
+    const { user, store } = await renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit Gym" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit Gym" });
+    await user.selectOptions(bookingTypeIn(dialog), "Flight");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(repo.update.mock.calls).toStrictEqual([
+      [GYM.id, { template: "flight" }, GYM.updatedAt],
+    ]);
+    expect(store.getSnapshot().byId(GYM.id)?.template).toBe("flight");
+    await user.click(screen.getByRole("button", { name: "Edit Gym" }));
+    const reopened = screen.getByRole("dialog", { name: "Edit Gym" });
+    expect(bookingTypeIn(reopened)).toHaveValue("flight");
+    expect(bookingTypeIn(reopened)).toHaveDisplayValue("Flight");
+  });
+});

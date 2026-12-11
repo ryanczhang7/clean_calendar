@@ -336,3 +336,37 @@ describe('"Done, show my calendar" (AC-7, Block 6)', () => {
     expect(done()).toHaveAttribute("aria-disabled", "true");
   });
 });
+
+// CAL-138 AC-4, Contract Block 6: the walkthrough renders the one KindEditor,
+// so the Booking type select is there from both of its openings.
+describe("the booking type in the walkthrough's editor (CAL-138 AC-4)", () => {
+  const OPTION_TEXTS = ["None", "Flight", "Hotel stay", "Movie"];
+
+  function optionTexts(dialog: HTMLElement): (string | null)[] {
+    const select = within(dialog).getByRole("combobox", {
+      name: "Booking type",
+    });
+    return within(select)
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+  }
+
+  it("the editor opened by a row's Edit has the Booking type select with its four options (AC-4)", async () => {
+    repo.listAll.mockResolvedValue(rows(MOVIES, GYM));
+    const { user } = renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit Gym" }));
+    expect(
+      optionTexts(screen.getByRole("dialog", { name: "Edit Gym" })),
+    ).toStrictEqual(OPTION_TEXTS);
+  });
+
+  it("the editor opened by Add kind has the Booking type select with its four options (AC-4)", async () => {
+    repo.listAll.mockResolvedValue(rows(MOVIES));
+    const { user } = renderPage();
+    await screen.findByRole("button", { name: "Edit Movies" });
+    await user.click(screen.getByRole("button", { name: "Add kind" }));
+    expect(
+      optionTexts(screen.getByRole("dialog", { name: "Add kind" })),
+    ).toStrictEqual(OPTION_TEXTS);
+  });
+});

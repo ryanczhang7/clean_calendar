@@ -1,10 +1,22 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it, type Mock, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type Mock,
+  vi,
+} from "vitest";
 import type { Result } from "../data/result";
 import type { Kind } from "../data/rows";
-import type { KindActions } from "../sync/kindActions";
+import type { CalendarDb } from "../sync/db";
+import type { Drain } from "../sync/drain";
+import { createOutboxKindActions, type KindActions } from "../sync/kindActions";
+import { at, kind as cachedKind, ev, freshDb } from "../test/cache-fixtures";
+import { NOW, NOW_TS, opsWithoutSeq } from "../test/outbox-fixtures";
 import { ToastHost, ToastProvider } from "../ui/Toast";
 import { KindEditor } from "./KindEditor";
 
@@ -1010,5 +1022,373 @@ describe("the name's error and the delete question's Escape (CAL-097)", () => {
     expect(actions.deleteKind).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "Edit Gym" })).toBe(dialog);
+  });
+});
+
+// --- CAL-138: the booking type ----------------------------------------------
+// Contract Blocks 2 to 6. The words are READ OUT of Block 2, which quotes
+// docs/wiki/design/kind-templates.md, "Booking type in the kind editor",
+// verbatim; none is derived from the editor's own table, which is not
+// exported. Every patch is compared strictly (mock.calls, toStrictEqual), so a
+// `template: undefined` key is as wrong as `template: null`.
+
+/** Block 2, in order: option text, `<option value>`, helper sentence. */
+const BOOKING_TYPES = [
+  ["None", "", "Events of this kind have the standard fields."],
+  [
+    "Flight",
+    "flight",
+    "Events get From and To instead of Location. Capture also looks for the confirmation and flight numbers.",
+  ],
+  [
+    "Hotel stay",
+    "hotel",
+    "Capture also looks for the room and the number of guests.",
+  ],
+  ["Movie", "movie", "Capture also looks for the screen and the seats."],
+] as const;
+const NONE_HELPER = BOOKING_TYPES[0][2];
+const ALL_HELPERS = BOOKING_TYPES.map(([, , helper]) => helper);
+
+const bookingType = () =>
+  screen.getByRole("combobox", { name: "Booking type" });
+
+/** The select's options as [text, value] pairs, in DOM order. */
+function bookingOptions(): [string | null, string | null][] {
+  return within(bookingType())
+    .getAllByRole("option")
+    .map((o) => [o.textContent, o.getAttribute("value")]);
+}
+
+/** The helper sentences of Block 2 that are anywhere in the dialog. */
+function helpersShown(dialog: HTMLElement): string[] {
+  return ALL_HELPERS.filter((h) => within(dialog).queryByText(h) !== null);
+}
+
+const FLIGHTS = kind(3, "Flights", "#0B6E80", "#7AD4E4", {
+  template: "flight",
+});
+const NO_TYPE = kind(9, "Concerts", "#5147C9", "#B3AEF7", { template: null });
+const CRUISES = kind(10, "Cruises", "#0D7265", "#74D3C2", {
+  template: "cruise",
+});
+
+describe("the Booking type field (CAL-138 AC-1, Blocks 2, 3 and 5)", () => {
+  it('a kind with no type shows one "Booking type" select offering None, Flight, Hotel stay, Movie in that order, with None chosen (AC-1)', () => {
+    const { dialog } = renderEditor({ kind: NO_TYPE });
+    expect(within(dialog).getAllByRole("combobox")).toStrictEqual([
+      bookingType(),
+    ]);
+    expect(bookingType().tagName).toBe("SELECT");
+    expect(bookingOptions()).toStrictEqual(
+      BOOKING_TYPES.map(([text, value]) => [text, value]),
+    );
+    expect(bookingType()).toHaveValue("");
+    expect(bookingType()).toHaveDisplayValue("None");
+  });
+
+  it.each(BOOKING_TYPES)(
+    'with %s selected, the select is described by its own helper sentence and no other (AC-1, "%s")',
+    async (text, value, helper) => {
+      const { user, dialog } = renderEditor({ kind: NO_TYPE });
+      await user.selectOptions(bookingType(), text);
+      expect(bookingType()).toHaveValue(value);
+      expect(bookingType()).toHaveAccessibleDescription(helper);
+      expect(helpersShown(dialog)).toStrictEqual([helper]);
+      expect(within(dialog).queryByRole("status")).toBeNull();
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+    },
+  );
+
+  it("the helper follows the select as it changes, before any save: Flight, then Movie, then back to None", async () => {
+    const { user, dialog, actions } = renderEditor({ kind: NO_TYPE });
+    expect(bookingType()).toHaveAccessibleDescription(NONE_HELPER);
+    await user.selectOptions(bookingType(), "Flight");
+    expect(bookingType()).toHaveAccessibleDescription(BOOKING_TYPES[1][2]);
+    await user.selectOptions(bookingType(), "Movie");
+    expect(bookingType()).toHaveAccessibleDescription(BOOKING_TYPES[3][2]);
+    await user.selectOptions(bookingType(), "None");
+    expect(bookingType()).toHaveAccessibleDescription(NONE_HELPER);
+    expect(helpersShown(dialog)).toStrictEqual([NONE_HELPER]);
+    expect(actions.updateKind).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Kind | null, string, string]>([
+    ['"Add kind"', null, "", "None"],
+    ["a kind with no template key", GYM, "", "None"],
+    ["template null", NO_TYPE, "", "None"],
+    ['template "flight"', FLIGHTS, "flight", "Flight"],
+    [
+      'template "hotel"',
+      kind(4, "Hotel stays", "#5147C9", "#B3AEF7", { template: "hotel" }),
+      "hotel",
+      "Hotel stay",
+    ],
+    ['template "movie"', { ...MOVIES, template: "movie" }, "movie", "Movie"],
+  ])(
+    "opens %s with its stored type selected and that type's helper (Block 3)",
+    (_label, k, value, text) => {
+      renderEditor({ kind: k });
+      expect(bookingType()).toHaveValue(value);
+      expect(bookingType()).toHaveDisplayValue(text);
+      const helper = BOOKING_TYPES.find(([t]) => t === text)?.[2];
+      expect(bookingType()).toHaveAccessibleDescription(helper as string);
+    },
+  );
+
+  it.each(["cruise", "Flight", ""])(
+    'opens a kind whose stored type is unknown ("%s") showing None with None\'s helper, and still only four options (Block 3, PO decision 4)',
+    (stored) => {
+      const k = { ...CRUISES, template: stored };
+      const { dialog } = renderEditor({ kind: k });
+      expect(bookingType()).toHaveValue("");
+      expect(bookingType()).toHaveDisplayValue("None");
+      expect(bookingType()).toHaveAccessibleDescription(NONE_HELPER);
+      expect(bookingOptions()).toHaveLength(4);
+      expect(helpersShown(dialog)).toStrictEqual([NONE_HELPER]);
+    },
+  );
+
+  it("sits after the Name field and before the light colour group, in document order (Block 5)", () => {
+    renderEditor({ kind: GYM });
+    const following = (a: Node, b: Node) =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(following(nameInput(), bookingType())).toBe(true);
+    expect(following(bookingType(), group("Light"))).toBe(true);
+  });
+
+  it("a type picked and then Cancelled is gone when the editor opens again: the stored type is shown (Block 3)", async () => {
+    const user = userEvent.setup();
+    const actions = fakeActions();
+    const tree = (open: boolean) => (
+      <MemoryRouter>
+        <ToastProvider>
+          <KindEditor
+            open={open}
+            kind={FLIGHTS}
+            kinds={[...KINDS, FLIGHTS]}
+            onClose={() => {}}
+            actions={actions}
+          />
+          <ToastHost />
+        </ToastProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(tree(true));
+    await user.selectOptions(bookingType(), "Movie");
+    expect(bookingType()).toHaveValue("movie");
+    rerender(tree(false));
+    rerender(tree(true));
+    expect(bookingType()).toHaveValue("flight");
+    expect(actions.updateKind).not.toHaveBeenCalled();
+  });
+});
+
+describe("what Save sends for the booking type (CAL-138 AC-2, Block 4)", () => {
+  /** Opens `k`, picks each of `picks` in turn, saves, returns the one patch. */
+  async function saveWith(k: Kind, picks: string[], newName?: string) {
+    const { user, dialog, actions, onClose } = renderEditor({ kind: k });
+    // The field is there even when nothing is picked (the untouched rows).
+    expect(bookingType()).toBeInTheDocument();
+    for (const pick of picks) await user.selectOptions(bookingType(), pick);
+    if (newName !== undefined) await replaceText(user, nameInput(), newName);
+    await user.click(saveButton(dialog));
+    expect(actions.updateKind).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const call = actions.updateKind.mock.calls[0];
+    expect(call?.[0]).toBe(k);
+    return call?.[1];
+  }
+
+  it('a kind with template null changed to Flight saves exactly { template: "flight" } (AC-2)', async () => {
+    expect(await saveWith(NO_TYPE, ["Flight"])).toStrictEqual({
+      template: "flight",
+    });
+  });
+
+  it('a kind with no template key changed to Flight saves exactly { template: "flight" } (AC-2)', async () => {
+    expect(await saveWith(GYM, ["Flight"])).toStrictEqual({
+      template: "flight",
+    });
+  });
+
+  it("a Flight kind changed back to None saves exactly { template: null } (AC-2)", async () => {
+    expect(await saveWith(FLIGHTS, ["None"])).toStrictEqual({
+      template: null,
+    });
+  });
+
+  it('a Flight kind changed to Hotel stay saves exactly { template: "hotel" }', async () => {
+    expect(await saveWith(FLIGHTS, ["Hotel stay"])).toStrictEqual({
+      template: "hotel",
+    });
+  });
+
+  it("a Flight kind changed away and back to Flight saves an empty patch, with no template key", async () => {
+    expect(await saveWith(FLIGHTS, ["Movie", "Flight"])).toStrictEqual({});
+  });
+
+  it("a kind with template null saved with None untouched saves an empty patch, with no template key", async () => {
+    expect(await saveWith(NO_TYPE, [])).toStrictEqual({});
+  });
+
+  it("a rename and a type change together save both keys, and only those", async () => {
+    expect(await saveWith(GYM, ["Movie"], "Cinema")).toStrictEqual({
+      name: "Cinema",
+      template: "movie",
+    });
+  });
+
+  // DV-2's assertion. It expects the ABSENCE of a key, which today's editor
+  // already produces, so past the combobox lookup it passes for an editor
+  // that has never heard of unknown values: it is earned at GATES by DV-2's
+  // mutation (comparing with the raw stored value), not by RED.
+  it.each(["cruise", "Flight", ""])(
+    'renaming a kind whose stored type is unknown ("%s") saves only the name: the stored type is kept, no template key (PO decision 4, DV-2)',
+    async (stored) => {
+      const k = { ...CRUISES, template: stored };
+      const { user, dialog, actions } = renderEditor({ kind: k });
+      expect(bookingType()).toHaveValue("");
+      await replaceText(user, nameInput(), "Sailing");
+      await user.click(saveButton(dialog));
+      expect(actions.updateKind.mock.calls).toStrictEqual([
+        [k, { name: "Sailing" }],
+      ]);
+    },
+  );
+
+  it("an unknown stored type changed to Flight and back to None saves an empty patch, keeping the stored type (DV-2)", async () => {
+    expect(await saveWith(CRUISES, ["Flight", "None"])).toStrictEqual({});
+  });
+
+  it('an unknown stored type changed to Movie saves exactly { template: "movie" }', async () => {
+    expect(await saveWith(CRUISES, ["Movie"])).toStrictEqual({
+      template: "movie",
+    });
+  });
+
+  it("a save that fails keeps the chosen type, and pressing Save again sends it again", async () => {
+    const actions = fakeActions();
+    actions.updateKind.mockResolvedValueOnce({ status: "offline" });
+    const { user, dialog, onClose } = renderEditor({ kind: GYM, actions });
+    await user.selectOptions(bookingType(), "Flight");
+    await user.click(saveButton(dialog));
+    await within(dialog).findByRole("alert");
+    expect(bookingType()).toHaveValue("flight");
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(saveButton(dialog));
+    expect(actions.updateKind.mock.calls).toStrictEqual([
+      [GYM, { template: "flight" }],
+      [GYM, { template: "flight" }],
+    ]);
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("adding a kind with a booking type (CAL-138 AC-3, Block 4)", () => {
+  it.each([
+    ["Flight", "flight"],
+    ["Hotel stay", "hotel"],
+    ["Movie", "movie"],
+  ])(
+    "a new kind saved with %s is created with the five keys plus template %s, and nothing else (AC-3)",
+    async (text, value) => {
+      const { user, dialog, actions, onClose } = renderEditor({
+        kind: null,
+        kinds: [],
+      });
+      await user.type(nameInput(), "Trips");
+      await user.selectOptions(bookingType(), text);
+      await user.click(saveButton(dialog));
+      expect(actions.addKind.mock.calls).toStrictEqual([
+        [
+          {
+            name: "Trips",
+            colorLight: "#7E3FB8",
+            colorDark: "#CFA8F0",
+            sortOrder: 1,
+            isDefault: false,
+            template: value,
+          },
+        ],
+      ]);
+      expect(actions.updateKind).not.toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+// AC-5, observed where writes are queued (Block 6, PO decision 6): the real
+// outbox actions over a cache nobody else can see, never draining (offline).
+describe("a type-only save writes the kind and no event (CAL-138 AC-5)", () => {
+  let db: CalendarDb;
+  let run: Mock<Pick<Drain, "run">["run"]>;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    db = freshDb();
+    run = vi.fn<Pick<Drain, "run">["run"]>(() => new Promise(() => {}));
+  });
+
+  afterEach(() => {
+    db.close();
+    vi.useRealTimers();
+  });
+
+  const CACHED = cachedKind(1, { name: "Travel", template: null });
+
+  it('changing only the select to Flight queues exactly one op, the kinds update { template: "flight" }, and leaves the cached events as they were (AC-5)', async () => {
+    await db.kinds.put(CACHED);
+    await db.events.bulkPut([
+      ev(1, at(10, 22, 7), at(10, 22, 8), {
+        kindId: CACHED.id,
+        location: "Gate 12",
+      }),
+      ev(2, at(10, 23, 9), at(10, 23, 11), {
+        kindId: CACHED.id,
+        details: { "Confirmation number": "QX7P2M" },
+      }),
+    ]);
+    const eventsBefore = await db.events.toArray();
+    expect(eventsBefore).toHaveLength(2);
+    expect(await db.outbox.count()).toBe(0);
+
+    const user = userEvent.setup();
+    const onClose = vi.fn<() => void>();
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <KindEditor
+            open
+            kind={CACHED}
+            kinds={[CACHED]}
+            onClose={onClose}
+            actions={createOutboxKindActions(db, { run }, () => false)}
+          />
+          <ToastHost />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Edit Travel" });
+    await user.selectOptions(bookingType(), "Flight");
+    await user.click(saveButton(dialog));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+    expect(await opsWithoutSeq(db)).toStrictEqual([
+      {
+        op: "update",
+        table: "kinds",
+        id: CACHED.id,
+        patch: { template: "flight" },
+        baseUpdatedAt: CACHED.updatedAt,
+        clientTs: NOW_TS,
+        status: "queued",
+      },
+    ]);
+    expect(await db.events.toArray()).toStrictEqual(eventsBefore);
+    expect(await db.overrides.count()).toBe(0);
+    expect(await db.reminders.count()).toBe(0);
+    expect(run).not.toHaveBeenCalled();
   });
 });
