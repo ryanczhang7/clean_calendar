@@ -970,6 +970,21 @@ Deno.test("CAL-142 AC-9: each confidence of details and from is a NUMBER bounded
   );
 });
 
+// R-1 (diff review round 1, finding 1): the inner `required` lists of Contract
+// Block 2 were unpinned, so deleting either left every suite green.
+Deno.test("CAL-142 AC-9 (R-1): a detail requires exactly label, value and confidence, and from requires exactly value", () => {
+  assertEquals(
+    [...(cal142Prop("details").items?.required ?? [])].sort(),
+    ["confidence", "label", "value"],
+    "details.items.required is not exactly label, value and confidence, so the model may omit part of a detail",
+  );
+  assertEquals(
+    [...(cal142Prop("from").required ?? [])].sort(),
+    ["value"],
+    "from.required is not exactly [value], so the model may omit from.value",
+  );
+});
+
 // ---------------------------------------------------------------- AC-1
 
 // Contract Block 4, verbatim. Each is one whole line of both prompts.
