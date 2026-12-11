@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { KindTemplate, TemplateEventField } from "./kindTemplates.ts";
 import * as registry from "./kindTemplates.ts";
 import {
   asKindTemplate,
@@ -50,6 +51,17 @@ describe("the module's surface (Contract Block 1)", () => {
 
   it("lists the three templates as flight, hotel, movie, in the check constraint's order", () => {
     expect(KIND_TEMPLATES).toEqual(["flight", "hotel", "movie"]);
+  });
+
+  // R-1. The two type exports are invisible to Object.keys, so they are pinned
+  // here by typecheck: removing `export` from either breaks the import above,
+  // and widening TemplateEventField makes the @ts-expect-error line unused.
+  it('exports the KindTemplate and TemplateEventField types, with the event field exactly "from"', () => {
+    const template: KindTemplate = "flight";
+    const field: TemplateEventField = "from";
+    // @ts-expect-error "to" is not an event field a template can add
+    const widened: TemplateEventField = "to";
+    expect([template, field, widened]).toEqual(["flight", "from", "to"]);
   });
 });
 
