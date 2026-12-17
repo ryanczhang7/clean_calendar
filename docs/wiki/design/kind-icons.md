@@ -78,6 +78,10 @@ story's review does it, in both themes, at the month-chip size.
   round caps and joins; `aria-hidden="true"` and `focusable="false"` always —
   an icon never carries the meaning alone, the kind's **name** is in every
   accessible name that involves it.
+- No fills, with one thing to know (2026-12-16, CAL-144): upstream draws
+  the bicycle's head dot as a small circle with a fill, and our copy drops
+  that fill; at our stroke widths the stroke alone covers the dot, so it
+  still draws solid.
 - **16px** (chips, kind picker options, legend swatch):
   `stroke-width="2.25"` in viewBox units = 1.5px drawn.
 - **20px** (kind editor picker, kind list rows): `stroke-width="2.1"` =
