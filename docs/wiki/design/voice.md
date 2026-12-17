@@ -150,8 +150,12 @@ change") · "Offline — changes will sync later" · "{n} changes couldn't sync"
 | New version (service worker updated) | "A new version is ready." | Reload |
 
 The `{field}` in the conflict toast is the plain field name: "title",
-"start time", "end time", "all day", "location", "notes", "kind", "repeat",
-"reminder"; for a kind: "name", "colour", "order" (CAL-015 PO decision 8).
+"start time", "end time", "all day", "location", "departure place", "notes",
+"kind", "repeat", "reminder"; for a kind: "name", "colour", "order" (CAL-015
+PO decision 8). "departure place" is a flight's From, the word its summary
+name already uses ("the departure place"); a flight's To is stored as the
+location and reads "location" (CAL-139 PO decision 6, accepted by the owner
+2026-12-17; added by the Lead PO on that decision, built by CAL-173).
 Several fields: "your changes to title and location were not applied."; three
 or more: "title, start time and notes".
 
