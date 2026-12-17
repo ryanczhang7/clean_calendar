@@ -31,12 +31,16 @@ the PO's/`stack.md`'s call):
   not be an upstream name that can move.
 - The licence text ships with them (a third-party notices file and a header
   on the icon module).
-- **Not verified in this pass:** the upstream names in the table were written
-  from knowledge of the set, not checked against a pinned Lucide release (no
-  network access was used). The story that vendors the icons pins a release,
-  confirms each name exists in it and copies the licence text from that
-  release. A name that does not exist is replaced by the nearest equivalent
-  and this table corrected; the **key** does not change.
+- **Checked against a pinned release (CAL-144, 2026-12-16):** every upstream
+  name in the table exists in `lucide-static@1.93.0` (npm registry,
+  integrity
+  `sha512-8DDSwY2UG8jX19WMYLoLbpKphvJiRDcTua4E6S/vk6/HeMh6HupR49I5+UwYzIHvzS54Uoj+m719+O3cwzv09w==`),
+  so no name was substituted and the table is unchanged. The path data in
+  `src/kinds/icons.ts` and the licence text in
+  `public/third-party-licences.txt` are that release's. One attribute is not
+  copied, by the owner's decision: the `fill="currentColor"` on `bike`'s
+  circle `cx="16" cy="5" r="1"` (at that radius the stroke alone covers the
+  disc). The **keys** stay ours; a later re-vendoring repeats this check.
 
 ## The icons (40)
 
