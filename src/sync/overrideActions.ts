@@ -20,7 +20,15 @@ import { appDrain } from "./startSync";
 export type OverrideFields = Partial<
   Pick<
     NewEventOverride,
-    "title" | "kindId" | "startsAt" | "endsAt" | "allDay" | "location" | "notes"
+    | "title"
+    | "kindId"
+    | "startsAt"
+    | "endsAt"
+    | "allDay"
+    | "location"
+    | "notes"
+    // CAL-139 Block 6: one occurrence's From.
+    | "details"
   >
 >;
 

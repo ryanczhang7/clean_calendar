@@ -96,7 +96,8 @@ export function occurrencesIn(
       plain.push(event);
       continue;
     }
-    const own = overrides.filter((o) => o.eventId === event.id).map(toOverride);
+    const stored = overrides.filter((o) => o.eventId === event.id);
+    const own = stored.map(toOverride);
     const series = { ...event, recurrence };
     // Block 2's definition of a dated series, as expand reads it.
     const dated = isDated(event);
@@ -115,6 +116,13 @@ export function occurrencesIn(
         notes: o.notes,
         occurrenceDate: o.occurrenceDate,
       };
+      // CAL-139 Block 6: an override's `details` replaces the series' whole
+      // (`o.x ?? series.x`, applied to the object); read from the cached row,
+      // as `Override` does not carry it.
+      const details = stored.find(
+        (x) => x.occurrenceDate === o.occurrenceDate,
+      )?.details;
+      if (details != null) occurrence.details = details;
       if (o.startDate !== undefined && o.endDate !== undefined) {
         // Placed by its dates, on the device's own midnights.
         occurrence.startsAt = localMidnight(o.startDate);
