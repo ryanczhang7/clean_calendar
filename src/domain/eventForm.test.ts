@@ -8,10 +8,13 @@ import {
 } from "../data/rows";
 import { eventRowFull } from "../test/rows-fixtures";
 import {
+  addFromToNotes,
   defaultKindId,
   deviceZone,
   END_ERROR,
   type EventFormValue,
+  fromOf,
+  hasFromField,
   LAST_KIND_KEY,
   moveStart,
   newEventValue,
@@ -310,6 +313,8 @@ describe("valueFromEvent (AC-3, AC-5, Block 1)", () => {
       repeat: "none",
       repeatEnds: "never",
       repeatUntil: "",
+      // CAL-139 Block 1: the producers always carry the From key.
+      from: "",
       startTz: null,
       endTz: null,
     });
@@ -396,6 +401,8 @@ describe("newEventValue (AC-1, Block 1)", () => {
       repeat: "none",
       repeatEnds: "never",
       repeatUntil: "",
+      // CAL-139 Block 1: the producers always carry the From key.
+      from: "",
     });
   });
 
@@ -425,6 +432,8 @@ describe("newEventValue (AC-1, Block 1)", () => {
       repeat: "none",
       repeatEnds: "never",
       repeatUntil: "",
+      // CAL-139 Block 1: the producers always carry the From key.
+      from: "",
     });
   });
 
@@ -1185,6 +1194,8 @@ describe("valueFromEvent: the series' repeat settings (CAL-024 AC-6, Block 1)", 
       repeat: "daily",
       repeatEnds: "never",
       repeatUntil: "",
+      // CAL-139 Block 1: the producers always carry the From key.
+      from: "",
     });
   });
 
@@ -1645,6 +1656,8 @@ describe("CAL-121 valueFromEvent: the form shows an event in its own zone (Block
         repeat: "none",
         repeatEnds: "never",
         repeatUntil: "",
+        // CAL-139 Block 1: the producers always carry the From key.
+        from: "",
         startTz: CHICAGO,
         endTz: CHICAGO,
       });
@@ -2274,5 +2287,316 @@ describe("CAL-130 AC-3: saving some other field does not overwrite a malformed s
     const patch = patchOf(event, { ...valueFromEvent(event), title: "x" });
     expect(patch).toStrictEqual({ title: "x" });
     expect(fromEventPatch(patch)).toStrictEqual({ title: "x" });
+  });
+});
+
+// CAL-139 Contract, Blocks 0 and 1 (AC-2, AC-4, AC-7; the domain half of
+// AC-3). MECHANICAL: To IS `location`, From is `details.from`, and the domain
+// functions read and write From the same way for every kind - only the form
+// decides what is shown. A flight kind is decided by its booking type, never
+// its name, so the flight kind here is "Kind 8" with the flight template and
+// a kind NAMED "Flights" has none (Block 0).
+
+const FLIGHT_KIND = kind(8, "Kind 8", { template: "flight" });
+const NAMED_FLIGHTS = kind(9, "Flights", { template: null });
+
+/** A flight: kind 8, To (location) "JFK", the stored From as given. */
+const flightEvent = (extra: Partial<Event> = {}): Event =>
+  event({
+    title: "Flight home",
+    kindId: FLIGHT_KIND.id,
+    location: "JFK",
+    details: { from: "SFO" },
+    ...extra,
+  });
+
+describe("CAL-139 fromOf: the stored From (Block 1)", () => {
+  it.each([
+    ["{ from: 'SFO' }", { from: "SFO" }, "SFO"],
+    ["null", null, ""],
+    ["undefined", undefined, ""],
+    ["{}", {}, ""],
+    ["{ from: 7 }", { from: 7 }, ""],
+    ["{ from: null }", { from: null }, ""],
+    [
+      "{ from: '  SFO ' } (as stored, not trimmed)",
+      { from: "  SFO " },
+      "  SFO ",
+    ],
+    ["{ from: 'SFO', gate: 'B4' }", { from: "SFO", gate: "B4" }, "SFO"],
+  ])(
+    "details %s: fromOf reads the From the row expects",
+    (_name, details, expected) => {
+      expect(fromOf(details)).toBe(expected);
+    },
+  );
+});
+
+describe("CAL-139 hasFromField: a flight kind is decided by its booking type, never its name (Blocks 0, 1)", () => {
+  it.each([
+    ['"Kind 8" with the flight template', FLIGHT_KIND, true],
+    ['a kind NAMED "Flights" with no template', NAMED_FLIGHTS, false],
+    ["a hotel kind", kind(10, "Kind 10", { template: "hotel" }), false],
+    ["a movie kind", kind(11, "Kind 11", { template: "movie" }), false],
+    ["a kind with no template key at all", GYM, false],
+    [
+      'a template the registry does not know ("Flight", capitalised)',
+      kind(12, "Kind 12", { template: "Flight" }),
+      false,
+    ],
+    ["no kind (removed, or not in the list)", undefined, false],
+  ])("%s: hasFromField is the row's answer", (_name, k, expected) => {
+    expect(hasFromField(k)).toBe(expected);
+  });
+});
+
+describe("CAL-139 addFromToNotes: the line Add to notes appends (Block 4)", () => {
+  it.each([
+    ["", "SFO", "From: SFO"],
+    ["   \n", "SFO", "From: SFO"],
+    ["Window seat", "SFO", "Window seat\n\nFrom: SFO"],
+    ["Window seat\n", "SFO", "Window seat\n\nFrom: SFO"],
+    ["Window seat\n\nFrom: SFO", "SFO", "Window seat\n\nFrom: SFO"],
+    ["From: SFO\nWindow seat", "SFO", "From: SFO\nWindow seat\n\nFrom: SFO"],
+    [
+      "Window seat",
+      "San Francisco (SFO)",
+      "Window seat\n\nFrom: San Francisco (SFO)",
+    ],
+  ])("notes %j, From %j gives %j", (notes, from, expected) => {
+    expect(addFromToNotes(notes, from)).toBe(expected);
+  });
+});
+
+describe("CAL-139 the producers carry From (Block 1)", () => {
+  it("valueFromEvent reads details.from into from, and keeps To as location", () => {
+    const value = valueFromEvent(flightEvent());
+    expect(value.from).toBe("SFO");
+    expect(value.location).toBe("JFK");
+  });
+
+  it.each([
+    ["null", null],
+    ["{}", {}],
+    ["{ from: 7 }", { from: 7 }],
+  ])(
+    'valueFromEvent of details %s has from "", as an own key',
+    (_name, details) => {
+      const value = valueFromEvent(flightEvent({ details }));
+      expect(Object.hasOwn(value, "from")).toBe(true);
+      expect(value.from).toBe("");
+    },
+  );
+
+  it('valueFromEvent of an event with no details key has from "", as an own key', () => {
+    const value = valueFromEvent(event());
+    expect(Object.hasOwn(value, "from")).toBe(true);
+    expect(value.from).toBe("");
+  });
+
+  it("valueFromEvent keeps a stored From exactly as stored, not trimmed", () => {
+    expect(
+      valueFromEvent(flightEvent({ details: { from: " SFO " } })).from,
+    ).toBe(" SFO ");
+  });
+
+  it('newEventValue has from "", as an own key, for any kind', () => {
+    const value = newEventValue(
+      oct(15, 14),
+      oct(15, 15),
+      false,
+      FLIGHT_KIND.id,
+    );
+    expect(Object.hasOwn(value, "from")).toBe(true);
+    expect(value.from).toBe("");
+  });
+});
+
+describe("CAL-139 AC-2: From SFO and To JFK saved are location JFK and details.from SFO (Block 1)", () => {
+  it("toNewEvent of a flight value with From SFO and To JFK: location JFK, details { from: SFO }, and no other new key", () => {
+    const made = toNewEvent(
+      timedValue({
+        title: "Flight home",
+        kindId: FLIGHT_KIND.id,
+        location: "JFK",
+        from: "SFO",
+      }),
+      FLIGHT_KIND.id,
+    );
+    expect(made).toStrictEqual({
+      title: "Flight home",
+      kindId: FLIGHT_KIND.id,
+      startsAt: oct(14, 9, 0),
+      endsAt: oct(14, 10, 30),
+      allDay: false,
+      location: "JFK",
+      notes: null,
+      origin: "manual",
+      recurrence: null,
+      captureJobId: null,
+      details: { from: "SFO" },
+    });
+  });
+
+  it("a non-blank From is stored as typed, untrimmed, as Location is", () => {
+    const made = toNewEvent(
+      timedValue({ kindId: FLIGHT_KIND.id, location: " JFK", from: " SFO " }),
+      FLIGHT_KIND.id,
+    );
+    expect(made.details).toStrictEqual({ from: " SFO " });
+    expect(made.location).toBe(" JFK");
+  });
+
+  it.each([
+    ['""', ""],
+    ['"   " (blank)', "   "],
+    ["absent", undefined],
+  ])("a From of %s adds no details key at all, not null", (_name, from) => {
+    const value =
+      from === undefined
+        ? timedValue({ kindId: FLIGHT_KIND.id, location: "JFK" })
+        : timedValue({ kindId: FLIGHT_KIND.id, location: "JFK", from });
+    const made = toNewEvent(value, FLIGHT_KIND.id);
+    expect(Object.hasOwn(made, "details")).toBe(false);
+  });
+
+  it("the domain does not know the kind: a From typed under a flight kind and then a non-flight kind is created WITH its From (Block 0)", () => {
+    const made = toNewEvent(
+      timedValue({ kindId: GYM.id, location: "JFK", from: "SFO" }),
+      GYM.id,
+    );
+    expect(made.details).toStrictEqual({ from: "SFO" });
+    expect(made.location).toBe("JFK");
+  });
+
+  it("patchOf of a flight with no place yet, From SFO and To JFK entered: exactly { location: JFK, details: { from: SFO } }", () => {
+    const original = flightEvent({ location: null, details: null });
+    expect(
+      patchOf(original, {
+        ...valueFromEvent(original),
+        location: "JFK",
+        from: "SFO",
+      }),
+    ).toStrictEqual({ location: "JFK", details: { from: "SFO" } });
+  });
+
+  it("the saved row read back: valueFromEvent of the event the patch made has from SFO and location JFK", () => {
+    const original = flightEvent({ location: null, details: null });
+    const patch = patchOf(original, {
+      ...valueFromEvent(original),
+      location: "JFK",
+      from: "SFO",
+    });
+    const saved = valueFromEvent({ ...original, ...patch });
+    expect([saved.location, saved.from]).toStrictEqual(["JFK", "SFO"]);
+  });
+});
+
+describe("CAL-139 patchOf: when and how details is written (Block 1)", () => {
+  it("From SFO -> OAK with another details key: the whole object, the other key kept", () => {
+    const original = flightEvent({ details: { from: "SFO", gate: "B4" } });
+    expect(
+      patchOf(original, { ...valueFromEvent(original), from: "OAK" }),
+    ).toStrictEqual({ details: { from: "OAK", gate: "B4" } });
+  });
+
+  it("From cleared with another details key: the from key removed, the other kept", () => {
+    const original = flightEvent({ details: { from: "SFO", gate: "B4" } });
+    expect(
+      patchOf(original, { ...valueFromEvent(original), from: "" }),
+    ).toStrictEqual({ details: { gate: "B4" } });
+  });
+
+  it.each([
+    ['""', ""],
+    ['"   " (blank)', "   "],
+  ])(
+    "From %s on details { from: SFO }: details {}, never null",
+    (_name, from) => {
+      const original = flightEvent({ details: { from: "SFO" } });
+      expect(
+        patchOf(original, { ...valueFromEvent(original), from }),
+      ).toStrictEqual({ details: {} });
+    },
+  );
+
+  it("a blank From on an event whose details is null writes no details key", () => {
+    const original = flightEvent({ details: null });
+    const patch = patchOf(original, {
+      ...valueFromEvent(original),
+      from: "  ",
+    });
+    expect(Object.hasOwn(patch, "details")).toBe(false);
+  });
+
+  it("an occurrence may change its From: the same rule, details written (AC-6's patch)", () => {
+    const original = flightEvent({
+      occurrenceDate: "2026-10-14",
+      recurrence: {
+        freq: "weekly",
+        until: null,
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+    });
+    expect(
+      patchOf(original, { ...valueFromEvent(original), from: "OAK" }),
+    ).toStrictEqual({ details: { from: "OAK" } });
+  });
+
+  it("the domain does not know the kind: a changed From under a non-flight kind is still written (Block 0)", () => {
+    const original = event({ kindId: GYM.id, details: { from: "SFO" } });
+    expect(
+      patchOf(original, { ...valueFromEvent(original), from: "OAK" }),
+    ).toStrictEqual({ details: { from: "OAK" } });
+  });
+
+  it("a value with no from key at all is a blank From: on details { from: SFO } it clears it", () => {
+    const original = flightEvent({ details: { from: "SFO" } });
+    const { from: _dropped, ...withoutFrom } = valueFromEvent(original);
+    expect(patchOf(original, withoutFrom)).toStrictEqual({ details: {} });
+  });
+});
+
+// AC-7 passes on arrival: today's patchOf never names `details`. DV-2
+// (Owner: GATES) earns it by making the From comparison always-false.
+describe("CAL-139 AC-7: a flight opened and saved with no change gives {} (Block 1; passes on arrival, DV-2)", () => {
+  it.each([
+    ["null", { details: null }],
+    ["absent", {}],
+    ["{}", { details: {} }],
+    ["{ from: SFO }", { details: { from: "SFO" } }],
+    ["{ from: SFO, gate: B4 }", { details: { from: "SFO", gate: "B4" } }],
+  ])("details %s: patchOf(e, valueFromEvent(e)) is {}", (_name, extra) => {
+    const { details: _stored, ...base } = flightEvent();
+    const e: Event = { ...base, ...extra };
+    expect(patchOf(e, valueFromEvent(e))).toStrictEqual({});
+  });
+});
+
+describe("CAL-139 AC-4 after saving: a flight moved to a non-flight kind keeps its From (Blocks 1, 7)", () => {
+  it("the patch is { kindId } alone, and the saved row's value still has from SFO and location JFK", () => {
+    const original = flightEvent();
+    const patch = patchOf(original, {
+      ...valueFromEvent(original),
+      kindId: GYM.id,
+    });
+    expect(patch).toStrictEqual({ kindId: GYM.id });
+    const saved: Event = { ...original, ...patch };
+    const reopened = valueFromEvent(saved);
+    expect([reopened.kindId, reopened.location, reopened.from]).toStrictEqual([
+      GYM.id,
+      "JFK",
+      "SFO",
+    ]);
+  });
+
+  it("and moved back to a flight kind: the patch is { kindId } alone and From is SFO again", () => {
+    const saved = flightEvent({ kindId: GYM.id });
+    const patch = patchOf(saved, {
+      ...valueFromEvent(saved),
+      kindId: FLIGHT_KIND.id,
+    });
+    expect(patch).toStrictEqual({ kindId: FLIGHT_KIND.id });
+    expect(valueFromEvent({ ...saved, ...patch }).from).toBe("SFO");
   });
 });

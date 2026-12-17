@@ -1298,3 +1298,248 @@ describe('CAL-123 AC-4: the Starts row\'s "your time" helper (Block 5)', {
     );
   });
 });
+
+// CAL-139 Contract, Blocks 0, 3 and 5 (AC-1, AC-3, AC-4 before saving, AC-5
+// at the form). The form picks PlaceFields' `flight` from the selected kind's
+// booking type, never its name: the flight kind is "Kind 8" with the flight
+// template, and a kind NAMED "Flights" has no template (Block 0). A kind
+// change is `set({ kindId })` and nothing else (Block 5), so From survives a
+// trip through a non-flight kind. SETTLED copy as in PlaceFields.test.tsx.
+
+const FLIGHT_KIND: Kind = { ...kind(8, "Kind 8"), template: "flight" };
+const NAMED_FLIGHTS: Kind = { ...kind(9, "Flights"), template: null };
+const PLACE_KINDS = [GYM, FLIGHT_KIND, NAMED_FLIGHTS];
+const NOTICE_SFO = "From (SFO) is kept but not shown for this kind.";
+
+// A kind-change flow: one or two picker round trips, then Add to notes. No
+// passing measurement exists in RED (each test stops at its first failing
+// assertion: the slowest, 483 ms locally under --coverage, Windows). 15 s is
+// CAL-025's measured budget for a comparable dialog flow; GREEN measures the
+// passing tests and records them in its handoff. These describes have no
+// hooks; the file's only hooks are the time-zone describes' synchronous
+// afterEach assignments.
+const PLACE_FLOW_TIMEOUT_MS = 15_000;
+
+/** A flight: kind 8, From SFO, To JFK, notes "Window seat". */
+const FLIGHT: EventFormValue = {
+  ...TIMED,
+  title: "Flight home",
+  kindId: FLIGHT_KIND.id,
+  location: "JFK",
+  from: "SFO",
+  notes: "Window seat",
+};
+
+function PlaceHost(props: {
+  initial: EventFormValue;
+  onChange: (value: EventFormValue) => void;
+  fieldStates?: FieldStatesProp;
+}): JSX.Element {
+  const [value, setValue] = useState(props.initial);
+  return (
+    <EventForm
+      value={value}
+      onChange={(next) => {
+        props.onChange(next);
+        setValue(next);
+      }}
+      errors={{}}
+      kinds={PLACE_KINDS}
+      kindRemoved={value.kindId === null}
+      titleId="the-title"
+      fieldStates={props.fieldStates}
+    />
+  );
+}
+
+function renderPlace(initial: EventFormValue, fieldStates?: FieldStatesProp) {
+  const user = userEvent.setup();
+  const onChange: Mock<(value: EventFormValue) => void> = vi.fn();
+  const view = render(
+    <MemoryRouter>
+      <PlaceHost
+        initial={initial}
+        onChange={onChange}
+        fieldStates={fieldStates}
+      />
+    </MemoryRouter>,
+  );
+  return {
+    user,
+    onChange,
+    root: view.container.firstElementChild as HTMLElement,
+  };
+}
+
+const textbox = (name: string) => screen.getByRole("textbox", { name });
+const noTextbox = (name: string) =>
+  expect(screen.queryByRole("textbox", { name })).toBeNull();
+
+async function pickKind(
+  user: ReturnType<typeof userEvent.setup>,
+  from: string,
+  to: string,
+) {
+  await user.click(screen.getByRole("button", { name: `Kind, ${from}` }));
+  await user.click(screen.getByRole("option", { name: to }));
+}
+
+describe("CAL-139 AC-1: a flight kind's form has From and To where Location was (Blocks 3, 5)", () => {
+  it('"From" and "To", To holding the event\'s location, and no field named Location', () => {
+    renderPlace(FLIGHT);
+    expect(textbox("From")).toHaveValue("SFO");
+    expect(textbox("To")).toHaveValue("JFK");
+    noTextbox("Location");
+    expect(screen.queryByLabelText("Location")).toBeNull();
+  });
+
+  it("a flight value with no from key at all shows From empty", () => {
+    const { from: _from, ...noFrom } = FLIGHT;
+    renderPlace(noFrom);
+    expect(textbox("From")).toHaveValue("");
+    expect(textbox("To")).toHaveValue("JFK");
+  });
+
+  it("the rows: ... Repeat, From, To, Notes - From and To are two rows of the form, in Location's place", () => {
+    const { root } = renderPlace(FLIGHT);
+    const controls: [string, HTMLElement][] = [
+      ["Repeat", screen.getByRole("combobox", { name: "Repeat" })],
+      ["From", textbox("From")],
+      ["To", textbox("To")],
+      ["Notes", textbox("Notes")],
+    ];
+    const rows = Array.from(root.children)
+      .map((row) =>
+        controls
+          .filter(([, el]) => row.contains(el))
+          .map(([name]) => name)
+          .join(" + "),
+      )
+      .filter((name) => name !== "");
+    expect(rows.slice(-4)).toStrictEqual(["Repeat", "From", "To", "Notes"]);
+  });
+
+  it("typing in From and To goes out through onChange as from and location", async () => {
+    const { user, onChange } = renderPlace({
+      ...FLIGHT,
+      from: "",
+      location: "",
+    });
+    await user.type(textbox("From"), "SFO");
+    await user.type(textbox("To"), "JFK");
+    expect(onChange.mock.lastCall?.[0]).toStrictEqual({
+      ...FLIGHT,
+      from: "SFO",
+      location: "JFK",
+    });
+  });
+
+  it("the confirm screen's location state marks To on a flight kind", () => {
+    renderPlace(FLIGHT, { location: "low" });
+    expect(textbox("To").closest("[data-state]")).toHaveAttribute(
+      "data-state",
+      "low",
+    );
+    expect(textbox("To")).toHaveAccessibleDescription(LOW);
+    expect(textbox("From").closest("[data-state]")).toBeNull();
+  });
+});
+
+describe("CAL-139 AC-3: a flight changed to a kind with no booking type (Blocks 4, 5)", {
+  timeout: PLACE_FLOW_TIMEOUT_MS,
+}, () => {
+  it("Location holds JFK, From is not a field, the notice says From (SFO) is kept; the value changed only its kindId", async () => {
+    const { user, onChange } = renderPlace(FLIGHT);
+    await pickKind(user, "Kind 8", "Gym");
+    expect(textbox("Location")).toHaveValue("JFK");
+    noTextbox("From");
+    noTextbox("To");
+    expect(screen.getByRole("status").textContent).toBe(NOTICE_SFO);
+    expect(onChange.mock.calls).toStrictEqual([
+      [{ ...FLIGHT, kindId: GYM.id }],
+    ]);
+  });
+
+  it('"Add to notes" appends "From: SFO" after a blank line; the notice becomes "Added to notes."; from is still SFO', async () => {
+    const { user, onChange } = renderPlace(FLIGHT);
+    await pickKind(user, "Kind 8", "Gym");
+    await user.click(screen.getByRole("button", { name: "Add to notes" }));
+    expect(onChange.mock.lastCall?.[0]).toStrictEqual({
+      ...FLIGHT,
+      kindId: GYM.id,
+      notes: "Window seat\n\nFrom: SFO",
+    });
+    expect(textbox("Notes")).toHaveValue("Window seat\n\nFrom: SFO");
+    expect(screen.getByRole("status").textContent).toBe("Added to notes.");
+  });
+
+  it('a kind NAMED "Flights" with no booking type is not a flight kind: Location and the notice', async () => {
+    const { user } = renderPlace(FLIGHT);
+    expect(textbox("From")).toHaveValue("SFO");
+    await pickKind(user, "Kind 8", "Flights");
+    expect(textbox("Location")).toHaveValue("JFK");
+    noTextbox("From");
+    expect(screen.getByRole("status").textContent).toBe(NOTICE_SFO);
+  });
+
+  it("an event saved under a non-flight kind with a From stored shows the notice on open (PO decision 4)", () => {
+    renderPlace({ ...FLIGHT, kindId: GYM.id });
+    expect(textbox("Location")).toHaveValue("JFK");
+    expect(screen.getByRole("status").textContent).toBe(NOTICE_SFO);
+  });
+
+  it("a removed kind (kindId null) is not a flight kind: Location, and the notice for a stored From", () => {
+    renderPlace({ ...FLIGHT, kindId: null });
+    expect(textbox("Location")).toHaveValue("JFK");
+    noTextbox("From");
+    expect(screen.getByRole("status").textContent).toBe(NOTICE_SFO);
+  });
+});
+
+describe("CAL-139 AC-4 before saving: back to a flight kind, From is SFO again (Block 5)", {
+  timeout: PLACE_FLOW_TIMEOUT_MS,
+}, () => {
+  it("flight -> Gym -> Kind 8: From SFO and To JFK, and every value on the way carried from SFO and location JFK", async () => {
+    const { user, onChange } = renderPlace(FLIGHT);
+    await pickKind(user, "Kind 8", "Gym");
+    await pickKind(user, "Gym", "Kind 8");
+    expect(textbox("From")).toHaveValue("SFO");
+    expect(textbox("To")).toHaveValue("JFK");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(onChange.mock.calls.map(([v]) => v)).toStrictEqual([
+      { ...FLIGHT, kindId: GYM.id },
+      { ...FLIGHT, kindId: FLIGHT_KIND.id },
+    ]);
+  });
+
+  it("after Add to notes and back: From is still SFO", async () => {
+    const { user } = renderPlace(FLIGHT);
+    await pickKind(user, "Kind 8", "Gym");
+    await user.click(screen.getByRole("button", { name: "Add to notes" }));
+    await pickKind(user, "Gym", "Kind 8");
+    expect(textbox("From")).toHaveValue("SFO");
+  });
+});
+
+// AC-5 at the form passes on arrival in part (today's form has no notice at
+// all); its first assertion - the flight kind's From - does not. The
+// PlaceFields suite holds the absence assertions DV-3 earns.
+describe("CAL-139 AC-5: a non-flight event that never had a From has no notice (Blocks 0, 3)", () => {
+  it.each([
+    ["Gym", GYM.id],
+    ['the kind NAMED "Flights" with no booking type', NAMED_FLIGHTS.id],
+  ])(
+    'under %s with From "": Location, no From or To, no status, no Add to notes',
+    (_name, kindId) => {
+      renderPlace({ ...FLIGHT, kindId: FLIGHT_KIND.id, from: "" });
+      expect(textbox("From")).toHaveValue("");
+      cleanup();
+      renderPlace({ ...FLIGHT, kindId, from: "" });
+      expect(textbox("Location")).toHaveValue("JFK");
+      noTextbox("From");
+      noTextbox("To");
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Add to notes" })).toBeNull();
+    },
+  );
+});

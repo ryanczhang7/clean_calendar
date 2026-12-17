@@ -1569,3 +1569,100 @@ describe("CAL-130: the calendar shows a stored v2 rule as stored", () => {
     );
   });
 });
+
+// CAL-139 Contract, Block 6, third piece (AC-6 read back, PO decision 1): an
+// occurrence whose override has `details` that is not null and not absent
+// carries the override's `details`, whole, in place of the series'; any other
+// occurrence carries the series'. Read from the cached EventOverride; the
+// shared Override and Occurrence types are not widened. MECHANICAL: whole
+// occurrences pinned with toStrictEqual, written out by hand.
+
+describe("CAL-139 occurrencesIn: one occurrence's From (AC-6, Block 6)", () => {
+  /** Spin as a flight series: details { from: SFO } on the series row. */
+  const FLIGHT_SPIN: Event = { ...SPIN, details: { from: "SFO" } };
+  const onDate = (date: string, extra: Partial<EventOverride>) =>
+    override(7, date, { eventId: SPIN.id, ...extra });
+  const occ = (month: number, date: number, extra: Partial<Event> = {}) =>
+    spinOn(month, date, { details: { from: "SFO" }, ...extra });
+
+  it("an override with details { from: OAK } on 18 November: that date carries OAK, its neighbours the series' SFO", () => {
+    expect(
+      occurrencesIn(
+        [FLIGHT_SPIN],
+        [onDate("2026-11-18", { details: { from: "OAK" } })],
+        at(11, 9),
+        at(11, 30),
+      ),
+    ).toStrictEqual([
+      occ(11, 11),
+      occ(11, 18, { details: { from: "OAK" } }),
+      occ(11, 25),
+    ]);
+  });
+
+  it("the override's details replace the series' whole, not key by key", () => {
+    const series: Event = { ...SPIN, details: { from: "SFO", gate: "B4" } };
+    const [only] = occurrencesIn(
+      [series],
+      [onDate("2026-11-18", { details: { from: "OAK" } })],
+      at(11, 16),
+      at(11, 23),
+    );
+    expect(only?.details).toStrictEqual({ from: "OAK" });
+  });
+
+  it("an override with details {} (a cleared From) gives an occurrence with details {}", () => {
+    const [only] = occurrencesIn(
+      [FLIGHT_SPIN],
+      [onDate("2026-11-18", { details: {} })],
+      at(11, 16),
+      at(11, 23),
+    );
+    expect(only).toStrictEqual(occ(11, 18, { details: {} }));
+  });
+
+  it.each([
+    ["null", { details: null }],
+    ["absent", {}],
+  ])(
+    "an override whose details is %s keeps the series' details",
+    (_name, extra) => {
+      const [only] = occurrencesIn(
+        [FLIGHT_SPIN],
+        [onDate("2026-11-18", { title: "Spin (late)", ...extra })],
+        at(11, 16),
+        at(11, 23),
+      );
+      expect(only).toStrictEqual(occ(11, 18, { title: "Spin (late)" }));
+    },
+  );
+
+  it("an override that carries only details changes nothing else on its occurrence", () => {
+    const [only] = occurrencesIn(
+      [FLIGHT_SPIN],
+      [onDate("2026-11-18", { details: { from: "OAK" } })],
+      at(11, 16),
+      at(11, 23),
+    );
+    expect(only).toStrictEqual({
+      ...FLIGHT_SPIN,
+      startsAt: at(11, 18, 9),
+      endsAt: at(11, 18, 10),
+      occurrenceDate: "2026-11-18",
+      details: { from: "OAK" },
+    });
+  });
+
+  it("a series with no details and an override with details: the override's appear on that date only", () => {
+    const result = occurrencesIn(
+      [SPIN],
+      [onDate("2026-11-18", { details: { from: "OAK" } })],
+      at(11, 9),
+      at(11, 23),
+    );
+    expect(result).toStrictEqual([
+      spinOn(11, 11),
+      spinOn(11, 18, { details: { from: "OAK" } }),
+    ]);
+  });
+});
