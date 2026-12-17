@@ -2,7 +2,7 @@
 id: EPIC-13
 title: An icon for every kind
 status: todo
-stories: [CAL-144, CAL-145, CAL-146, CAL-147]
+stories: [CAL-144, CAL-172, CAL-145, CAL-146, CAL-147]
 ---
 
 ## Goal
@@ -20,6 +20,7 @@ The owner picks an icon for a kind in the kind editor and sees it on that kind's
 ## Stories
 
 - CAL-144 - The icon set is in the app, with its licence
+- CAL-172 - A navigation to a deployed file is not answered with the app shell (fix; before CAL-146 and CAL-147)
 - CAL-145 - Kinds store an icon, and the default kinds get theirs
 - CAL-146 - An icon can be picked in the kind editor
 - CAL-147 - A kind's icon shows on its events and in the legend
