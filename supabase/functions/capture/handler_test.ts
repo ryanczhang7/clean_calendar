@@ -66,7 +66,29 @@ const NO_DETAILS = { details: [], from: null };
  * is the six-key proposal plus `details` and `from`, always both. Block 7:
  * every whole job-row comparison's `proposal` becomes this.
  */
-const GOOD_ROW_PROPOSAL = { ...GOOD_REPLY.proposal, ...NO_DETAILS };
+const GOOD_ROW_PROPOSAL = {
+  ...GOOD_REPLY.proposal,
+  ...NO_DETAILS,
+  // CAL-148 Contract Block 3, step 8 (PO decision 7): the stored proposal
+  // gains `proposals`, one nine-key entry per returned proposal.
+  proposals: [
+    {
+      ...GOOD_REPLY.proposal,
+      ...NO_DETAILS,
+      confidence: GOOD_REPLY.confidence,
+    },
+  ],
+};
+
+/**
+ * CAL-148 Contract Block 3, step 9: the whole 200 body for a capture whose
+ * returned items are `items` - the first in the v1 position, then `jobId`,
+ * the list and `more`. Block 9: every whole 200 body comparison goes through
+ * this, so a one-event body is `v2Body([item])`.
+ */
+function v2Body(items: Record<string, unknown>[], more = false) {
+  return { ...items[0], jobId: JOB_ID, proposals: items, more };
+}
 
 type Call = {
   key: string;
@@ -82,6 +104,15 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+/**
+ * CAL-148 Contract Block 3 (PO decision 10): the model's reply is an envelope
+ * `{ events: [...] }`, one entry per event. Block 9: every place a one-event
+ * reply was fed is now fed `events(thatReply)`.
+ */
+function events(...replies: unknown[]): string {
+  return JSON.stringify({ events: replies });
 }
 
 /** Gemini's generateContent envelope around one text part. */
@@ -128,7 +159,7 @@ function world(opts: WorldOptions = {}) {
     [geminiKey]: async (call) => {
       t += 1234.6;
       return await (opts.gemini ??
-        (() => geminiEnvelope(JSON.stringify(GOOD_REPLY))))(call);
+        (() => geminiEnvelope(events(GOOD_REPLY))))(call);
     },
     [JOBS]: opts.jobs ??
       ((call) => json([{ ...JSON.parse(call.body), id: JOB_ID }], 201)),
@@ -436,12 +467,11 @@ Deno.test("AC-1: the owner's capture returns 200 with the proposal, confidence, 
   assertEquals(status, 200);
   // CAL-126 Contract Block 7: the 200 body gains `zones`.
   // CAL-142 Contract Block 7: and `details` and `from`.
-  assertEquals(body, {
-    ...GOOD_REPLY,
-    zones: NO_ZONES,
-    ...NO_DETAILS,
-    jobId: JOB_ID,
-  });
+  // CAL-148 Block 9: and `proposals` (this one item) and `more: false`.
+  assertEquals(
+    body,
+    v2Body([{ ...GOOD_REPLY, zones: NO_ZONES, ...NO_DETAILS }]),
+  );
   assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
 });
 
@@ -588,7 +618,7 @@ async function captureWith(
   };
   const w = world({
     kinds: () => json(kinds.map((name) => ({ name }))),
-    gemini: () => geminiEnvelope(JSON.stringify(reply)),
+    gemini: () => geminiEnvelope(events(reply)),
   });
   const res = await run(w, post({ text: TEXT }));
   assertEquals(res.status, 200);
@@ -666,35 +696,41 @@ Deno.test("AC-3: a reply that is not JSON is 502 unreadable and the job row reco
 
 Deno.test("AC-3: a reply missing proposal.location is 502 unreadable and the row's error names the path", async () => {
   const { location: _dropped, ...proposal } = GOOD_REPLY.proposal;
-  const error = await unreadable(JSON.stringify({ ...GOOD_REPLY, proposal }));
+  const error = await unreadable(events({ ...GOOD_REPLY, proposal }));
   assertMatch(error, /^unreadable: /);
   assert(error !== "unreadable: not json");
   assert(error.includes("location"), `error ${error} does not name location`);
+  // CAL-148 Block 3, 7c/7d: the one event is dropped, so every event is
+  // unreadable; the reason names the entry's index and the path inside it.
+  assertMatch(error, /^unreadable: events\.0\.proposal\.location: /);
 });
 
 Deno.test("AC-3: a confidence of 1.5 is 502 unreadable and the row's error names confidence", async () => {
   const error = await unreadable(
-    JSON.stringify({ ...GOOD_REPLY, confidence: { title: 1.5 } }),
+    events({ ...GOOD_REPLY, confidence: { title: 1.5 } }),
   );
   assertMatch(error, /^unreadable: /);
   assert(error.includes("confidence"), `error ${error} does not name it`);
+  assertMatch(error, /^unreadable: events\.0\.confidence\.title: /); // CAL-148 7d
 });
 
 Deno.test("AC-3: a confidence of -0.1 is 502 unreadable", async () => {
   const error = await unreadable(
-    JSON.stringify({ ...GOOD_REPLY, confidence: { kind: -0.1 } }),
+    events({ ...GOOD_REPLY, confidence: { kind: -0.1 } }),
   );
   assertMatch(error, /^unreadable: /);
+  assertMatch(error, /^unreadable: events\.0\.confidence\.kind: /); // CAL-148 7d
 });
 
 Deno.test("AC-3: a proposal with an extra key is 502 unreadable", async () => {
   const error = await unreadable(
-    JSON.stringify({
+    events({
       ...GOOD_REPLY,
       proposal: { ...GOOD_REPLY.proposal, notes: "x" },
     }),
   );
   assertMatch(error, /^unreadable: /);
+  assertMatch(error, /^unreadable: events\.0\.proposal: /); // CAL-148 7d
 });
 
 Deno.test("AC-3: a reply with no candidate at all is 502 unreadable", async () => {
@@ -859,12 +895,11 @@ for (const mime of ["image/png", "image/jpeg", "image/webp"]) {
     assertEquals(status, 200);
     // CAL-126 Contract Block 7: the 200 body gains `zones`.
     // CAL-142 Contract Block 7: and `details` and `from`.
-    assertEquals(body, {
-      ...GOOD_REPLY,
-      zones: NO_ZONES,
-      ...NO_DETAILS,
-      jobId: JOB_ID,
-    });
+    // CAL-148 Block 9: and `proposals` (this one item) and `more: false`.
+    assertEquals(
+      body,
+      v2Body([{ ...GOOD_REPLY, zones: NO_ZONES, ...NO_DETAILS }]),
+    );
     assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
   });
 
@@ -940,7 +975,7 @@ Deno.test("CAL-019 AC-1: the reply is handled as for text: a kind matched ignori
     proposal: { ...GOOD_REPLY.proposal, kindName: "  dOCTOR " },
     missing: [],
   };
-  const w = world({ gemini: () => geminiEnvelope(JSON.stringify(reply)) });
+  const w = world({ gemini: () => geminiEnvelope(events(reply)) });
   const { status, body } = await run(w, post({ image: ABC_B64, mime: PNG }));
   assertEquals(status, 200);
   assertEquals(body.proposal.kindName, "Doctor");
@@ -951,7 +986,7 @@ Deno.test("CAL-019 AC-1: the reply is handled as for text: an unknown kind becom
     ...GOOD_REPLY,
     proposal: { ...GOOD_REPLY.proposal, kindName: "Gym" },
   };
-  const w = world({ gemini: () => geminiEnvelope(JSON.stringify(reply)) });
+  const w = world({ gemini: () => geminiEnvelope(events(reply)) });
   const { status, body } = await run(w, post({ image: ABC_B64, mime: PNG }));
   assertEquals(status, 200);
   assertEquals(body.proposal.kindName, null);
@@ -1426,7 +1461,7 @@ import { captureResponseSchema as v1CaptureResponseSchema } from "./tests/captur
 /** A capture of TEXT whose model reply is GOOD_REPLY plus `zones` (omitted when undefined). */
 async function captureWithZones(zones: unknown) {
   const reply = zones === undefined ? GOOD_REPLY : { ...GOOD_REPLY, zones };
-  const w = world({ gemini: () => geminiEnvelope(JSON.stringify(reply)) });
+  const w = world({ gemini: () => geminiEnvelope(events(reply)) });
   const res = await run(w, post({ text: TEXT }));
   return { status: res.status, body: res.body, row: jobBody(w), w };
 }
@@ -1434,7 +1469,8 @@ async function captureWithZones(zones: unknown) {
 /** The whole 200 body for GOOD_REPLY (kind-mapped: unchanged) with these zones. */
 function bodyWithZones(zones: unknown) {
   // CAL-142 Contract Block 7: the 200 body gains `details` and `from`.
-  return { ...GOOD_REPLY, zones, ...NO_DETAILS, jobId: JOB_ID };
+  // CAL-148 Block 9: and `proposals` and `more`.
+  return v2Body([{ ...GOOD_REPLY, zones, ...NO_DETAILS }]);
 }
 
 // Block 3, row 1 (AC-1): two different zones and two different confidences,
@@ -1637,17 +1673,19 @@ Deno.test("CAL-126 AC-2: a nulled zone leaves the kind mapping alone - an unknow
     proposal: { ...GOOD_REPLY.proposal, kindName: "Gym" },
     zones: PST_REPLY_ZONES,
   };
-  const w = world({ gemini: () => geminiEnvelope(JSON.stringify(reply)) });
+  const w = world({ gemini: () => geminiEnvelope(events(reply)) });
   const { status, body } = await run(w, post({ text: TEXT }));
   assertEquals(status, 200);
-  assertEquals(body, {
-    proposal: { ...GOOD_REPLY.proposal, kindName: null },
-    confidence: GOOD_REPLY.confidence,
-    missing: ["endsAt", "kind"],
-    zones: PST_RESPONSE_ZONES,
-    ...NO_DETAILS, // CAL-142 Block 7
-    jobId: JOB_ID,
-  });
+  assertEquals(
+    body,
+    v2Body([{
+      proposal: { ...GOOD_REPLY.proposal, kindName: null },
+      confidence: GOOD_REPLY.confidence,
+      missing: ["endsAt", "kind"],
+      zones: PST_RESPONSE_ZONES,
+      ...NO_DETAILS, // CAL-142 Block 7
+    }]), // CAL-148 Block 9
+  );
 });
 
 // ---------------------------------------------------------------- AC-3
@@ -1701,9 +1739,14 @@ for (
   Deno.test(`CAL-126: a reply with ${name} is 502 unreadable, not a 200 with the zone nulled`, async () => {
     // Block 1: only a STRING that is not a zone is nulled; a wrong type fails
     // geminiReplySchema like any other wrong-typed field.
-    const error = await unreadable(JSON.stringify({ ...GOOD_REPLY, zones }));
+    const error = await unreadable(events({ ...GOOD_REPLY, zones }));
     assertMatch(error, /^unreadable: /);
     assert(error.includes(path), `error ${error} does not name ${path}`);
+    // CAL-148 7d: the one event is dropped; the reason is indexed into events.
+    assert(
+      error.startsWith(`unreadable: events.0.${path}`),
+      `error ${error} does not begin unreadable: events.0.${path}`,
+    );
   });
 }
 
@@ -1762,7 +1805,15 @@ for (
       }`,
     );
     // CAL-142 Block 7: `details` and `from` are v2-only too, and v1 strips them.
-    const { zones: _v2Only, details: _d, from: _f, ...v1Part } = body;
+    // CAL-148 Block 9: `proposals` and `more` are v2-only too.
+    const {
+      zones: _v2Only,
+      details: _d,
+      from: _f,
+      proposals: _p,
+      more: _m,
+      ...v1Part
+    } = body;
     assertEquals(parsed.data, v1Part);
   });
 }
@@ -1806,7 +1857,7 @@ async function cal142Capture(
   };
   const w = world({
     kinds: () => json(opts.kinds ?? CAL142_KINDS),
-    gemini: () => geminiEnvelope(JSON.stringify(reply)),
+    gemini: () => geminiEnvelope(events(reply)),
   });
   const res = await run(
     w,
@@ -1827,15 +1878,15 @@ function cal142Body(
   from: unknown,
   missing: string[] = GOOD_REPLY.missing,
 ) {
-  return {
+  // CAL-148 Block 9: the one item, then `jobId`, `proposals` and `more`.
+  return v2Body([{
     proposal: { ...GOOD_REPLY.proposal, kindName },
     confidence: GOOD_REPLY.confidence,
     missing,
     zones: NO_ZONES,
     details,
     from,
-    jobId: JOB_ID,
-  };
+  }]);
 }
 
 // Block 3, row 1 (AC-2): three details out of registry order, three different
@@ -1983,8 +2034,16 @@ Deno.test("CAL-142 AC-3: under Movies the unknown and the empty are dropped, the
   // Block 6: the proposal, confidence, missing and zones are those of the
   // same reply without details.
   const plain = await cal142Capture("Movies", {});
-  const { details: _d, from: _f, ...rest } = body;
-  const { details: _pd, from: _pf, ...plainRest } = plain.body;
+  // CAL-148 Block 9: `proposals` carries each item's details, so it leaves
+  // the comparison with them; `more` with it.
+  const { details: _d, from: _f, proposals: _p, more: _m, ...rest } = body;
+  const {
+    details: _pd,
+    from: _pf,
+    proposals: _pp,
+    more: _pm,
+    ...plainRest
+  } = plain.body;
   assertEquals(rest, plainRest);
 });
 
@@ -2269,9 +2328,14 @@ for (
   ] as const
 ) {
   Deno.test(`CAL-142: a reply with ${name} is 502 unreadable, not a 200 with the detail dropped (PO decision 6)`, async () => {
-    const error = await unreadable(JSON.stringify({ ...GOOD_REPLY, ...extra }));
+    const error = await unreadable(events({ ...GOOD_REPLY, ...extra }));
     assertMatch(error, /^unreadable: /);
     assert(error.includes(path), `error ${error} does not name ${path}`);
+    // CAL-148 7d: the one event is dropped; the reason is indexed into events.
+    assert(
+      error.startsWith(`unreadable: events.0.${path}`),
+      `error ${error} does not begin unreadable: events.0.${path}`,
+    );
   });
 }
 
@@ -2330,6 +2394,14 @@ Deno.test("CAL-142 AC-8: the job row's stored proposal is the six keys plus the 
       kindName: "Flights",
       details: CAL142_FLIGHT_ANSWER,
       from: CAL142_FLIGHT_FROM_ANSWER,
+      // CAL-148 Block 3, step 8: one nine-key entry per returned proposal.
+      proposals: [{
+        ...GOOD_REPLY.proposal,
+        kindName: "Flights",
+        details: CAL142_FLIGHT_ANSWER,
+        from: CAL142_FLIGHT_FROM_ANSWER,
+        confidence: GOOD_REPLY.confidence,
+      }],
     },
     confidence: GOOD_REPLY.confidence,
     status: "proposed",
@@ -2355,5 +2427,487 @@ Deno.test("CAL-142 AC-8: for a reply with neither key the stored proposal carrie
     kindName: "Flights",
     details: [],
     from: null,
+    // CAL-148 Block 3, step 8: one nine-key entry per returned proposal.
+    proposals: [{
+      ...GOOD_REPLY.proposal,
+      kindName: "Flights",
+      details: [],
+      from: null,
+      confidence: GOOD_REPLY.confidence,
+    }],
   });
+});
+
+// ================================================================ CAL-148
+//
+// CAL-148 Contract Block 3: the model's reply is `{ events: [...] }` and the
+// function answers every readable event, at most MAX_PROPOSALS of them, as
+// items - the first in the v1 position, all of them under `proposals`, and
+// `more` when there were more than ten readable events. Block 8: every
+// criterion is MECHANICAL. Whole bodies and whole rows are compared, the
+// `error` strings by their prefix up to the path (never zod's message), the
+// cap read out of the architecture (10), and the nothing-found item read out
+// of Block 3, 7g. MAX_PROPOSALS is read through `handlerModule`, so its
+// absence fails one test rather than type-checking the file dark.
+
+/** Block 3, 7f: settled by the architecture, "Capture, later items". */
+const CAL148_CAP = 10;
+
+// AC-1's two events differ in every field that can differ (Block 8): kind
+// (and the second's spelling needs the mapping), confidence, missing, zones,
+// details and From - so an item built from the wrong event fails.
+const CAL148_FLIGHT = {
+  proposal: {
+    title: "Flight to Tokyo",
+    startsAt: "2026-11-03T11:05:00",
+    endsAt: null,
+    allDay: false,
+    location: "Tokyo Narita (NRT)",
+    kindName: "Flights",
+  },
+  confidence: { title: 0.95, startsAt: 0.9, location: 0.85, kind: 0.9 },
+  missing: ["endsAt"],
+  zones: {
+    startTz: "America/Los_Angeles",
+    endTz: "Asia/Tokyo",
+    confidence: { startTz: 0.9, endTz: 0.8 },
+  },
+  details: [{ label: "Flight number", value: "UA 837", confidence: 0.95 }],
+  from: { value: "San Francisco (SFO)", confidence: 0.7 },
+};
+const CAL148_FLIGHT_ITEM = {
+  proposal: CAL148_FLIGHT.proposal,
+  confidence: CAL148_FLIGHT.confidence,
+  missing: ["endsAt"],
+  zones: {
+    startTz: "America/Los_Angeles",
+    endTz: "Asia/Tokyo",
+    confidence: { startTz: 0.9, endTz: 0.8 },
+    missing: [],
+  },
+  details: [{ label: "Flight number", value: "UA 837", confidence: 0.95 }],
+  from: { value: "San Francisco (SFO)", confidence: 0.7 },
+};
+
+const CAL148_HOTEL = {
+  proposal: {
+    title: "Hotel Gracery Shinjuku",
+    startsAt: "2026-11-04",
+    endsAt: "2026-11-07",
+    allDay: true,
+    location: "Shinjuku, Tokyo",
+    kindName: " hotel STAYS ",
+  },
+  confidence: {
+    title: 0.8,
+    startsAt: 0.7,
+    endsAt: 0.65,
+    location: 0.9,
+    kind: 0.5,
+  },
+  missing: [],
+  zones: { startTz: "Asia/Tokyo", confidence: { startTz: 0.6 } },
+  details: [
+    { label: "Flight number", value: "UA 838", confidence: 0.9 },
+    { label: "Guests", value: "2 adults", confidence: 0.85 },
+  ],
+  from: { value: "SFO", confidence: 0.4 },
+};
+/** A hotel: its kind's stored spelling, no Flight number, and no From. */
+const CAL148_HOTEL_ITEM = {
+  proposal: { ...CAL148_HOTEL.proposal, kindName: "Hotel stays" },
+  confidence: CAL148_HOTEL.confidence,
+  missing: [],
+  zones: {
+    startTz: "Asia/Tokyo",
+    endTz: null,
+    confidence: { startTz: 0.6 },
+    missing: ["endTz"],
+  },
+  details: [{ label: "Guests", value: "2 adults", confidence: 0.85 }],
+  from: null,
+};
+
+/** A third, with a kind the owner does not have and nothing else. */
+const CAL148_DINNER = {
+  proposal: {
+    title: "Dinner at Gonpachi",
+    startsAt: "2026-11-05T19:00:00",
+    endsAt: null,
+    allDay: false,
+    location: "Gonpachi Nishi-Azabu",
+    kindName: "Gym",
+  },
+  confidence: { title: 0.7, startsAt: 0.75 },
+  missing: ["endsAt"],
+};
+const CAL148_DINNER_ITEM = {
+  proposal: { ...CAL148_DINNER.proposal, kindName: null },
+  confidence: CAL148_DINNER.confidence,
+  missing: ["endsAt", "kind"],
+  zones: NO_ZONES,
+  ...NO_DETAILS,
+};
+
+/** AC-5's unreadable event: the hotel with a title that is a number. */
+const CAL148_BAD = {
+  ...CAL148_HOTEL,
+  proposal: { ...CAL148_HOTEL.proposal, title: 7 },
+};
+
+/** Block 3, 7g: the nothing-found item, built by the handler. */
+const CAL148_NOTHING_ITEM = {
+  proposal: {
+    title: null,
+    startsAt: null,
+    endsAt: null,
+    allDay: false,
+    location: null,
+    kindName: null,
+  },
+  confidence: {},
+  missing: ["title", "startsAt", "endsAt", "location", "kind"],
+  zones: NO_ZONES,
+  ...NO_DETAILS,
+};
+
+/** Block 3, step 8: the row's entry for an item - nine keys, no zones, no missing. */
+function cal148RowEntry(item: {
+  proposal: Record<string, unknown>;
+  confidence: unknown;
+  details: unknown;
+  from: unknown;
+}) {
+  return {
+    ...item.proposal,
+    details: item.details,
+    from: item.from,
+    confidence: item.confidence,
+  };
+}
+
+/** `n` copies of GOOD_REPLY titled "Event 1" ... "Event n", in that order. */
+function cal148Numbered(n: number) {
+  return Array.from({ length: n }, (_, i) => ({
+    ...GOOD_REPLY,
+    proposal: { ...GOOD_REPLY.proposal, title: `Event ${i + 1}` },
+  }));
+}
+
+/** A capture against Block 3's kinds whose model reply is `{ events: replies }`. */
+async function cal148Capture(
+  replies: unknown[],
+  opts: { image?: boolean } = {},
+) {
+  const w = world({
+    kinds: () => json(CAL142_KINDS),
+    gemini: () => geminiEnvelope(events(...replies)),
+  });
+  const res = await run(
+    w,
+    post(opts.image === true ? { image: ABC_B64, mime: PNG } : { text: TEXT }),
+  );
+  return { status: res.status, body: res.body, row: jobBody(w), w };
+}
+
+function cal148Titles(list: unknown): unknown[] {
+  assert(Array.isArray(list), `proposals is ${JSON.stringify(list)}`);
+  return list.map((i) =>
+    (i as { proposal?: { title?: unknown } }).proposal
+      ?.title
+  );
+}
+
+// ---------------------------------------------------------------- the cap
+
+Deno.test("CAL-148 AC-3: the cap is exported as MAX_PROPOSALS, and it is 10", () => {
+  assertEquals(
+    (handlerModule as Record<string, unknown>).MAX_PROPOSALS,
+    CAL148_CAP,
+  );
+});
+
+// ---------------------------------------------------------------- AC-1
+
+Deno.test("CAL-148 AC-1: a reply holding a flight and a hotel answers both, each with its own kind, confidence, missing, zones, details and From, the first also in the v1 keys", async () => {
+  const { status, body } = await cal148Capture([CAL148_FLIGHT, CAL148_HOTEL]);
+  assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+  assertEquals(body, v2Body([CAL148_FLIGHT_ITEM, CAL148_HOTEL_ITEM]));
+});
+
+Deno.test("CAL-148 AC-1: the proposals come in the reply's order - the hotel first when the reply gives it first", async () => {
+  const { status, body } = await cal148Capture([CAL148_HOTEL, CAL148_FLIGHT]);
+  assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+  assertEquals(body, v2Body([CAL148_HOTEL_ITEM, CAL148_FLIGHT_ITEM]));
+});
+
+Deno.test("CAL-148 AC-1: an image capture answers the same two proposals as a text capture", async () => {
+  const { status, body } = await cal148Capture([CAL148_FLIGHT, CAL148_HOTEL], {
+    image: true,
+  });
+  assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+  assertEquals(body, v2Body([CAL148_FLIGHT_ITEM, CAL148_HOTEL_ITEM]));
+});
+
+// ---------------------------------------------------------------- AC-2
+
+Deno.test("CAL-148 AC-2: a reply holding one event answers a list of one, and the v1 keys are that one item", async () => {
+  const { status, body } = await cal148Capture([CAL148_FLIGHT]);
+  assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+  assertEquals(body, v2Body([CAL148_FLIGHT_ITEM]));
+  const { jobId: _j, proposals, more: _m, ...v1Keys } = body;
+  assertEquals(proposals.length, 1);
+  assertEquals(proposals[0], v1Keys, "proposals[0] is not the v1 keys");
+});
+
+// ---------------------------------------------------------------- AC-3
+
+for (
+  const [count, returned, more] of [
+    [CAL148_CAP, CAL148_CAP, false],
+    [CAL148_CAP + 1, CAL148_CAP, true],
+    [CAL148_CAP + 2, CAL148_CAP, true],
+  ] as const
+) {
+  Deno.test(`CAL-148 AC-3: a reply holding ${count} events answers the first ${returned}, by title, with more: ${more}`, async () => {
+    const { status, body } = await cal148Capture(cal148Numbered(count));
+    assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+    assertEquals(
+      cal148Titles(body.proposals),
+      Array.from({ length: returned }, (_, i) => `Event ${i + 1}`),
+      "the proposals are not the first ten events in the reply's order",
+    );
+    assertEquals(body.more, more);
+    assertEquals(body.proposal.title, "Event 1");
+  });
+}
+
+Deno.test("CAL-148 AC-3: twelve events of which two are unreadable answer the ten readable ones and more: false - the cap counts after the drops", async () => {
+  const replies: unknown[] = cal148Numbered(12);
+  replies[2] = {
+    ...GOOD_REPLY,
+    proposal: { ...GOOD_REPLY.proposal, title: 7 },
+  };
+  replies[7] = { ...GOOD_REPLY, confidence: { title: 1.5 } };
+  const { status, body, row } = await cal148Capture(replies);
+  assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+  assertEquals(cal148Titles(body.proposals), [
+    "Event 1",
+    "Event 2",
+    "Event 4",
+    "Event 5",
+    "Event 6",
+    "Event 7",
+    "Event 9",
+    "Event 10",
+    "Event 11",
+    "Event 12",
+  ]);
+  assertEquals(body.more, false);
+  assertEquals(row.status, "proposed");
+  assert(
+    String(row.error).startsWith("dropped 2 of 12: events.2.proposal.title: "),
+    `the row's error is ${JSON.stringify(row.error)}`,
+  );
+});
+
+// ---------------------------------------------------------------- AC-4
+
+for (const image of [false, true]) {
+  Deno.test(`CAL-148 AC-4: ${image ? "an image" : "a text"} capture whose reply holds no event is v1's nothing-found answer: a 200 whose v1 keys are every field null and all five missing`, async () => {
+    const { status, body } = await cal148Capture([], { image });
+    assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+    assertEquals(body, v2Body([CAL148_NOTHING_ITEM]));
+  });
+}
+
+Deno.test("CAL-148 AC-4: the nothing-found answer parses under the v1.0.0 client schema", async () => {
+  const { body } = await cal148Capture([]);
+  const parsed = v1CaptureResponseSchema.safeParse(body);
+  assert(
+    parsed.success,
+    `a v1 client refuses it: ${JSON.stringify(parsed.error?.issues)}`,
+  );
+  assertEquals(parsed.data as unknown, {
+    proposal: CAL148_NOTHING_ITEM.proposal,
+    confidence: {},
+    missing: CAL148_NOTHING_ITEM.missing,
+    jobId: JOB_ID,
+  });
+});
+
+Deno.test("CAL-148 AC-4: the nothing-found row is proposed, with no error, storing the all-null proposal once in the v1 place and once in the list", async () => {
+  const { row } = await cal148Capture([]);
+  assertEquals(row, {
+    input_kind: "text",
+    input_hash: await sha256Hex(TEXT),
+    model: "gemini-3.8-flash",
+    proposal: {
+      ...CAL148_NOTHING_ITEM.proposal,
+      ...NO_DETAILS,
+      proposals: [cal148RowEntry(CAL148_NOTHING_ITEM)],
+    },
+    confidence: {},
+    status: "proposed",
+    error: null,
+    latency_ms: 1235,
+  });
+});
+
+// ---------------------------------------------------------------- AC-5
+
+Deno.test("CAL-148 AC-5: one of three events failing validation leaves the other two, in order, and the row records that one of three was dropped and why", async () => {
+  const { status, body, row } = await cal148Capture([
+    CAL148_FLIGHT,
+    CAL148_BAD,
+    CAL148_DINNER,
+  ]);
+  assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+  assertEquals(body, v2Body([CAL148_FLIGHT_ITEM, CAL148_DINNER_ITEM]));
+  assertEquals(row.status, "proposed");
+  assert(
+    String(row.error).startsWith("dropped 1 of 3: events.1.proposal.title: "),
+    `the row's error is ${JSON.stringify(row.error)}`,
+  );
+  assertEquals(
+    (row.proposal as { proposals?: unknown }).proposals,
+    [cal148RowEntry(CAL148_FLIGHT_ITEM), cal148RowEntry(CAL148_DINNER_ITEM)],
+  );
+});
+
+Deno.test("CAL-148 AC-5: when the first event is the unreadable one, the v1 keys are the first readable event", async () => {
+  const { status, body, row } = await cal148Capture([
+    CAL148_BAD,
+    CAL148_FLIGHT,
+  ]);
+  assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+  assertEquals(body, v2Body([CAL148_FLIGHT_ITEM]));
+  assert(
+    String(row.error).startsWith("dropped 1 of 2: events.0.proposal.title: "),
+    `the row's error is ${JSON.stringify(row.error)}`,
+  );
+});
+
+Deno.test("CAL-148 AC-5: an entry that is not an object at all is dropped, its reason naming only its index", async () => {
+  const { status, body, row } = await cal148Capture([5, CAL148_FLIGHT]);
+  assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+  assertEquals(body, v2Body([CAL148_FLIGHT_ITEM]));
+  assert(
+    String(row.error).startsWith("dropped 1 of 2: events.0: "),
+    `the row's error is ${JSON.stringify(row.error)}`,
+  );
+});
+
+Deno.test("CAL-148 AC-5 (PO decision 5): every event unreadable is 502 unreadable with a discarded row naming the first failure, not nothing found", async () => {
+  const error = await unreadable(
+    events(CAL148_BAD, { ...CAL148_FLIGHT, confidence: { title: 1.5 } }),
+  );
+  assertMatch(error, /^unreadable: events\.0\.proposal\.title: /);
+});
+
+// ------------------------------------------- Block 3, 7b: not an envelope
+
+for (
+  const [name, reply, prefix] of [
+    [
+      "the old one-event shape, with no events key (PO decision 10)",
+      JSON.stringify(GOOD_REPLY),
+      "unreadable: events: ",
+    ],
+    [
+      "events that is not an array",
+      JSON.stringify({ events: GOOD_REPLY }),
+      "unreadable: events: ",
+    ],
+    ["the JSON null", "null", "unreadable: (root): "],
+  ] as const
+) {
+  Deno.test(`CAL-148: a reply holding ${name} is 502 unreadable and the row's error begins ${JSON.stringify(prefix)}`, async () => {
+    const error = await unreadable(reply);
+    assert(
+      error.startsWith(prefix),
+      `the row's error is ${JSON.stringify(error)}`,
+    );
+  });
+}
+
+// ---------------------------------------------------------------- AC-7
+
+Deno.test("CAL-148 AC-7: a v2 body holding three proposals parses under the v1.0.0 client schema and yields the first, after the kind mapping", async () => {
+  const { status, body } = await cal148Capture([
+    CAL148_HOTEL,
+    CAL148_FLIGHT,
+    CAL148_DINNER,
+  ]);
+  assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+  // The v1 parse comes first, so a list placed where v1 refuses it (inside
+  // `proposal`, DV-3) fails HERE, at the parse, and not at the guard below.
+  const parsed = v1CaptureResponseSchema.safeParse(body);
+  assert(
+    parsed.success,
+    `a v1 client refuses the v2 response: ${
+      JSON.stringify(parsed.error?.issues)
+    }`,
+  );
+  // It must be the v2 body that was parsed: without the list this proves nothing.
+  assertEquals(
+    cal148Titles(body.proposals),
+    ["Hotel Gracery Shinjuku", "Flight to Tokyo", "Dinner at Gonpachi"],
+    "this is not a three-proposal v2 body",
+  );
+  assertEquals(parsed.data as unknown, {
+    proposal: CAL148_HOTEL_ITEM.proposal,
+    confidence: CAL148_HOTEL_ITEM.confidence,
+    missing: CAL148_HOTEL_ITEM.missing,
+    jobId: JOB_ID,
+  });
+});
+
+// ---------------------------------------------------------------- AC-9
+
+Deno.test("CAL-148 AC-9: one call writes one job row holding every proposal - the first in the v1 place, a nine-key entry each in the list, no zones and no more", async () => {
+  const { row, w } = await cal148Capture([
+    CAL148_FLIGHT,
+    CAL148_HOTEL,
+    CAL148_DINNER,
+  ]);
+  assertEquals(
+    w.calls.filter((c) => c.key === JOBS).length,
+    1,
+    "not exactly one job row insert",
+  );
+  assertEquals(row, {
+    input_kind: "text",
+    input_hash: await sha256Hex(TEXT),
+    model: "gemini-3.8-flash",
+    proposal: {
+      ...CAL148_FLIGHT_ITEM.proposal,
+      details: CAL148_FLIGHT_ITEM.details,
+      from: CAL148_FLIGHT_ITEM.from,
+      proposals: [
+        cal148RowEntry(CAL148_FLIGHT_ITEM),
+        cal148RowEntry(CAL148_HOTEL_ITEM),
+        cal148RowEntry(CAL148_DINNER_ITEM),
+      ],
+    },
+    confidence: CAL148_FLIGHT.confidence,
+    status: "proposed",
+    error: null,
+    latency_ms: 1235,
+  });
+  const raw = w.call(JOBS).body;
+  assert(!raw.includes("Tz"), "the job row carries a zone key");
+  assert(!raw.includes('"more"'), "the job row carries more");
+});
+
+Deno.test("CAL-148 AC-9: the row's list holds the same ten proposals the response does when the reply holds twelve", async () => {
+  const { status, body, row } = await cal148Capture(cal148Numbered(12));
+  assertEquals(status, 200, `answered ${status} ${JSON.stringify(body)}`);
+  const stored = (row.proposal as { proposals?: unknown } | null)?.proposals;
+  assert(Array.isArray(stored), `the row's proposals is ${String(stored)}`);
+  assertEquals(
+    stored.map((e) => (e as { title?: unknown }).title),
+    cal148Titles(body.proposals),
+  );
+  assertEquals(stored.length, CAL148_CAP);
 });

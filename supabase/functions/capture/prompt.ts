@@ -53,6 +53,10 @@ function rules(kinds: readonly PromptKind[]): string[] {
     ].join("\n");
   return [
     "Rules:",
+    // CAL-148 Block 4: every event, each its own entry; no maximum is named.
+    "- Return each event the message holds as its own entry of events, in the order the message gives them. A message often holds several: an outbound and a return flight are two events, and a hotel stay booked with them is a third. Never merge two events into a single entry, and never return the same event twice.",
+    "- If the message holds no event at all, return an empty events list.",
+    "- Every rule below applies to each event on its own.",
     "- Today's date is not known to you. Do not guess a year, month or day the message does not state or imply.",
     "- Return null for any field the message does not state. Never invent a value.",
     "- startsAt and endsAt are ISO-8601 date-times as written or implied by the message, without inventing a time zone: give the clock time the message writes, with no UTC offset and never converted to another zone; for an all-day event use the date only and set allDay to true.",
@@ -70,7 +74,7 @@ export function buildPrompt(
   kinds: readonly PromptKind[],
 ): string {
   return [
-    "Extract one calendar event from the message below, which the calendar's owner shared from another app (often a booking or confirmation e-mail).",
+    "Extract every calendar event from the message below, which the calendar's owner shared from another app (often a booking or confirmation e-mail).",
     "",
     ...rules(kinds),
     "",
@@ -83,7 +87,7 @@ export function buildPrompt(
 
 export function buildImagePrompt(kinds: readonly PromptKind[]): string {
   return [
-    "Extract one calendar event from the attached image, which the calendar's owner shared from another app. The image is the message: most often a screenshot of a booking or confirmation e-mail. Read the event from what the image shows.",
+    "Extract every calendar event from the attached image, which the calendar's owner shared from another app. The image is the message: most often a screenshot of a booking or confirmation e-mail. Read the events from what the image shows.",
     "",
     ...rules(kinds),
     "",

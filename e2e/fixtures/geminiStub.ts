@@ -46,11 +46,19 @@ export function stubReply(now: Date = new Date()) {
   };
 }
 
-/** The generateContent body Gemini returns, carrying `stubReply` as its text. */
+/**
+ * The generateContent body Gemini returns. Its text is the envelope the
+ * function asks for (CAL-148 Contract Block 6): `{ events: [...] }`, holding
+ * the one `stubReply` event.
+ */
 export function generateContentBody(now: Date = new Date()) {
   return {
     candidates: [
-      { content: { parts: [{ text: JSON.stringify(stubReply(now)) }] } },
+      {
+        content: {
+          parts: [{ text: JSON.stringify({ events: [stubReply(now)] }) }],
+        },
+      },
     ],
   };
 }

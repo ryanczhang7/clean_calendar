@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CaptureResponse } from "../../shared/captureSchema";
 import type { Database } from "../data/database.types";
 import { installServer, server, TEST_ORIGIN } from "../test/msw";
+import * as captureClientModule from "./captureClient";
 import { type CaptureInput, proposeEvent } from "./captureClient";
 
 vi.mock(
@@ -247,5 +248,157 @@ describe("no connection is offline (AC-4)", () => {
       status: "offline",
     });
     expect(seen).toHaveLength(0);
+  });
+});
+
+// CAL-148 Contract Block 5 (AC-8): the v2 reader. `captureProposals` is read
+// through a namespace import and cast to Block 5's signature, so its absence
+// fails the tests that need it, naming itself, rather than the typecheck gate
+// over the whole file. The responses go through `proposeEvent` and MSW, as
+// above, so what is read is what the client's schema let through.
+
+type ItemShape = Record<string, unknown>;
+
+function captureProposals(response: unknown): ItemShape[] {
+  const fn = (captureClientModule as Record<string, unknown>).captureProposals;
+  expect(typeof fn, "captureClient.ts does not export captureProposals").toBe(
+    "function",
+  );
+  return (fn as (r: unknown) => ItemShape[])(response);
+}
+
+const ITEM_ONE = {
+  proposal: RESPONSE.proposal,
+  confidence: RESPONSE.confidence,
+  missing: RESPONSE.missing,
+  zones: {
+    startTz: "Europe/Rome",
+    endTz: null,
+    confidence: { startTz: 0.8 },
+    missing: ["endTz"],
+  },
+  details: [{ label: "Before you go", value: "Book a taxi" }],
+  from: null,
+};
+const ITEM_TWO = {
+  proposal: {
+    title: "Flight home",
+    startsAt: "2026-11-04T08:10:00",
+    endsAt: null,
+    allDay: false,
+    location: "London Heathrow (LHR)",
+    kindName: "Flights",
+  },
+  confidence: { title: 0.95, kind: 0.9 },
+  missing: ["endsAt"],
+  zones: {
+    startTz: "Europe/Rome",
+    endTz: "Europe/London",
+    confidence: {},
+    missing: [],
+  },
+  details: [{ label: "Flight number", value: "BA 549", confidence: 0.9 }],
+  from: { value: "Rome Fiumicino (FCO)", confidence: 0.8 },
+};
+const ITEM_THREE = {
+  proposal: {
+    title: "Hotel check-out",
+    startsAt: "2026-11-04T11:00:00",
+    endsAt: null,
+    allDay: false,
+    location: null,
+    kindName: null,
+  },
+  confidence: {},
+  missing: ["endsAt", "location", "kind"],
+  zones: {
+    startTz: null,
+    endTz: null,
+    confidence: {},
+    missing: ["startTz", "endTz"],
+  },
+  details: [],
+  from: null,
+};
+
+/** A v2 body, as the function sends it: the first item in the v1 keys. */
+const V2_RESPONSE = {
+  ...ITEM_ONE,
+  jobId: JOB_ID,
+  proposals: [ITEM_ONE, ITEM_TWO, ITEM_THREE],
+  more: true,
+};
+
+describe("CAL-148: the v2 reader (AC-8)", () => {
+  it("a v2 body resolves ok with its proposals and more kept by the client's schema", async () => {
+    onCapture(() => HttpResponse.json(V2_RESPONSE));
+    await expect(proposeEvent({ text: "x" })).resolves.toStrictEqual({
+      status: "ok",
+      response: V2_RESPONSE,
+    });
+  });
+
+  it("captureProposals yields every proposal of a v2 body, in its order", async () => {
+    onCapture(() => HttpResponse.json(V2_RESPONSE));
+    const outcome = await proposeEvent({ text: "x" });
+    expect(outcome.status).toBe("ok");
+    if (outcome.status !== "ok") return;
+    expect(captureProposals(outcome.response)).toStrictEqual([
+      ITEM_ONE,
+      ITEM_TWO,
+      ITEM_THREE,
+    ]);
+  });
+
+  it("captureProposals yields one item, the response's own three keys, from a v1-shaped body (an old function)", async () => {
+    onCapture(() => HttpResponse.json(RESPONSE));
+    const outcome = await proposeEvent({ text: "x" });
+    expect(outcome.status).toBe("ok");
+    if (outcome.status !== "ok") return;
+    expect(captureProposals(outcome.response)).toStrictEqual([
+      {
+        proposal: RESPONSE.proposal,
+        confidence: RESPONSE.confidence,
+        missing: RESPONSE.missing,
+      },
+    ]);
+  });
+
+  it("from a body with no proposals key, the one item carries the zones, details and from the response has, and never jobId or more", async () => {
+    const { proposals: _p, more: _m, ...cal142Shaped } = V2_RESPONSE;
+    onCapture(() => HttpResponse.json(cal142Shaped));
+    const outcome = await proposeEvent({ text: "x" });
+    expect(outcome.status).toBe("ok");
+    if (outcome.status !== "ok") return;
+    expect(captureProposals(outcome.response)).toStrictEqual([ITEM_ONE]);
+  });
+
+  it("an empty proposals list reads as a v1-shaped body: one item made of the response's own keys", async () => {
+    onCapture(() =>
+      HttpResponse.json({ ...RESPONSE, proposals: [], more: false }),
+    );
+    const outcome = await proposeEvent({ text: "x" });
+    expect(outcome.status).toBe("ok");
+    if (outcome.status !== "ok") return;
+    expect(captureProposals(outcome.response)).toStrictEqual([
+      {
+        proposal: RESPONSE.proposal,
+        confidence: RESPONSE.confidence,
+        missing: RESPONSE.missing,
+      },
+    ]);
+  });
+
+  it("a v2 body with a proposals entry the schema refuses is error unreadable", async () => {
+    onCapture(() =>
+      HttpResponse.json({
+        ...V2_RESPONSE,
+        proposals: [ITEM_ONE, { ...ITEM_TWO, missing: ["startTz"] }],
+      }),
+    );
+    await expect(proposeEvent({ text: "x" })).resolves.toStrictEqual({
+      status: "error",
+      code: "unreadable",
+    });
   });
 });

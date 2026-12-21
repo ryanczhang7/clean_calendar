@@ -32,11 +32,11 @@ const ALL_DETAIL_LABELS = [
 ];
 
 /**
- * The OpenAPI-subset mirror of `geminiReplySchema` in
+ * One event: the OpenAPI-subset mirror of `geminiReplySchema` in
  * shared/captureSchema.ts. The model is held to it; the zod schema still
- * validates the reply, because this one is advisory to the model.
+ * validates each event, because this one is advisory to the model.
  */
-export const geminiResponseSchema: Record<string, unknown> = {
+const geminiEventSchema: Record<string, unknown> = {
   type: "OBJECT",
   properties: {
     proposal: {
@@ -104,6 +104,19 @@ export const geminiResponseSchema: Record<string, unknown> = {
     },
   },
   required: ["proposal", "confidence", "missing", "zones", "details", "from"],
+};
+
+/**
+ * What the model must return (CAL-148 Block 2): every event the message
+ * holds, as the items of `events`. No `maxItems` and no `minItems`: the model
+ * is told no maximum (PO decision 8), and an empty list is "nothing found".
+ */
+export const geminiResponseSchema: Record<string, unknown> = {
+  type: "OBJECT",
+  properties: {
+    events: { type: "ARRAY", items: geminiEventSchema },
+  },
+  required: ["events"],
 };
 
 /** An image sent inline (CAL-019 Block 2); `data` is the base64 as received. */

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import { generateContentBody, stubReply } from "../e2e/fixtures/geminiStub.ts";
+import * as captureSchemaModule from "./captureSchema.ts";
 import {
   CAPTURE_FIELDS,
   captureResponseSchema,
@@ -7,7 +9,6 @@ import {
   missingSchema,
   proposalSchema,
 } from "./captureSchema.ts";
-import * as captureSchemaModule from "./captureSchema.ts";
 
 // CAL-018 Contract Block 1 (AC-1, AC-2, AC-3). The rejections are MECHANICAL:
 // each one is a reply the handler must turn into 502 {error: "unreadable"},
@@ -613,5 +614,176 @@ describe("CAL-142: the response's details and from", () => {
         jobId: JOB_ID,
       }).success,
     ).toBe(false);
+  });
+});
+
+// ================================================================ CAL-148
+//
+// CAL-148 Contract Block 1: the model's reply becomes an envelope of events,
+// and the response gains `proposals` (a list of items) and `more`. Each is
+// read through `exported` (above), so an absent export fails the test that
+// needs it, naming itself, and the typecheck gate stays green over this file.
+// Block 6: the Gemini stub's reply is pinned here, in `unit`, to the shapes
+// the function reads.
+
+const CAL148_ITEM = {
+  ...REPLY,
+  zones: RESPONSE_ZONES,
+  details: CAL142_DETAILS,
+  from: CAL142_FROM,
+};
+
+const CAL148_SECOND_ITEM = {
+  proposal: { ...PROPOSAL, title: "Return flight", kindName: null },
+  confidence: { title: 0.6 },
+  missing: ["kind"],
+  zones: NO_ZONES,
+  details: [],
+  from: null,
+};
+
+describe("CAL-148: the model's envelope of events (geminiEnvelopeSchema)", () => {
+  test("has exactly the key events", () => {
+    expect(Object.keys(exported<Schema>("geminiEnvelopeSchema").shape)).toEqual(
+      ["events"],
+    );
+  });
+
+  test("an envelope with no events parses (AC-4's reply)", () => {
+    expect(
+      exported<Schema>("geminiEnvelopeSchema").parse({ events: [] }),
+    ).toEqual({ events: [] });
+  });
+
+  test("an envelope holding an unreadable event still parses, the event untouched: each is judged on its own (AC-5)", () => {
+    const envelope = { events: [REPLY, { proposal: { title: 7 } }, 5] };
+    expect(exported<Schema>("geminiEnvelopeSchema").parse(envelope)).toEqual(
+      envelope,
+    );
+  });
+
+  test.each([
+    ["the old one-event shape, with no events key (PO decision 10)", REPLY],
+    ["events that is one event rather than a list", { events: REPLY }],
+    ["events null", { events: null }],
+    ["null", null],
+  ] as const)("%s fails", (_name, value) => {
+    expect(
+      exported<Schema>("geminiEnvelopeSchema").safeParse(value).success,
+    ).toBe(false);
+  });
+});
+
+describe("CAL-148: one proposal as the function returns it (captureItemSchema)", () => {
+  test("has exactly the keys proposal, confidence, missing, zones, details and from", () => {
+    expect(
+      Object.keys(exported<Schema>("captureItemSchema").shape).sort(),
+    ).toEqual([
+      "confidence",
+      "details",
+      "from",
+      "missing",
+      "proposal",
+      "zones",
+    ]);
+  });
+
+  test("an item with every key parses unchanged", () => {
+    expect(exported<Schema>("captureItemSchema").parse(CAL148_ITEM)).toEqual(
+      CAL148_ITEM,
+    );
+  });
+
+  test("an item with only the v1 keys parses: zones, details and from are optional", () => {
+    expect(exported<Schema>("captureItemSchema").parse(REPLY)).toEqual(REPLY);
+  });
+
+  test("is not strict: an unknown key in an item is dropped", () => {
+    expect(
+      exported<Schema>("captureItemSchema").parse({
+        ...CAL148_ITEM,
+        jobId: JOB_ID,
+      }),
+    ).toEqual(CAL148_ITEM);
+  });
+
+  test("its proposal is strict: an extra proposal key fails", () => {
+    expect(
+      exported<Schema>("captureItemSchema").safeParse({
+        ...CAL148_ITEM,
+        proposal: { ...PROPOSAL, notes: "x" },
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("CAL-148: the response's proposals and more", () => {
+  test("a v2 response with two proposals and more parses with both kept", () => {
+    const response = {
+      ...CAL148_ITEM,
+      jobId: JOB_ID,
+      proposals: [CAL148_ITEM, CAL148_SECOND_ITEM],
+      more: true,
+    };
+    expect(captureResponseSchema.parse(response)).toEqual(response);
+  });
+
+  test("eleven proposals parse and are kept: the client's schema carries no cap (Block 1)", () => {
+    const proposals = Array.from({ length: 11 }, () => CAL148_SECOND_ITEM);
+    const response = { ...REPLY, jobId: JOB_ID, proposals, more: true };
+    expect(captureResponseSchema.parse(response)).toEqual(response);
+  });
+
+  test("a proposals entry that fails captureItemSchema fails the whole response", () => {
+    expect(
+      captureResponseSchema.safeParse({
+        ...REPLY,
+        jobId: JOB_ID,
+        proposals: [
+          CAL148_ITEM,
+          { ...CAL148_SECOND_ITEM, confidence: { title: 1.5 } },
+        ],
+        more: false,
+      }).success,
+    ).toBe(false);
+  });
+
+  test('a more that is not a boolean ("yes") fails', () => {
+    expect(
+      captureResponseSchema.safeParse({
+        ...REPLY,
+        jobId: JOB_ID,
+        proposals: [REPLY],
+        more: "yes",
+      }).success,
+    ).toBe(false);
+  });
+
+  test("proposals that is not a list fails", () => {
+    expect(
+      captureResponseSchema.safeParse({
+        ...REPLY,
+        jobId: JOB_ID,
+        proposals: REPLY,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("CAL-148 Block 6: the Gemini stub speaks the function's shape", () => {
+  test("the stub's reply text is an envelope holding exactly one event, and that event is a readable reply", () => {
+    const now = new Date(2026, 10, 3, 9, 0);
+    const body = generateContentBody(now);
+    const text = body.candidates[0]?.content.parts[0]?.text;
+    expect(typeof text).toBe("string");
+    const parsed: unknown = JSON.parse(text ?? "");
+    const envelope = exported<Schema>("geminiEnvelopeSchema").safeParse(parsed);
+    expect(envelope.success, "the stub's reply is not an events envelope").toBe(
+      true,
+    );
+    const events = (parsed as { events: unknown[] }).events;
+    expect(events).toHaveLength(1);
+    expect(geminiReplySchema.safeParse(events[0]).success).toBe(true);
+    expect(events[0]).toEqual(stubReply(now));
   });
 });
