@@ -422,3 +422,146 @@ describe("CAL-134 a repeating event's row says how it repeats (AC-1)", () => {
     );
   });
 });
+
+// CAL-140 Contract, Block 3 (AC-3, AC-5). A row's <li> holds the chip's
+// button and AT MOST ONE following span (aria-hidden, the secondary line),
+// rendered when the row has a route, a foreign-zone time, or both: route only
+// "SFO → JFK" with data-route="true"; both "SFO → JFK · 19:05 Tokyo time"
+// with data-route and data-zone-time; neither, the button alone. SETTLED: the
+// strings are Blocks 1 to 3's tables, read out. A flight is a live kind whose
+// booking type adds From, never its name: the flight kind is "Kind 3", and
+// the kind NAMED "Flights" has no booking type (AC-5). The AC-5 row passes on
+// arrival in RED (nothing draws a route yet) and is earned by DV-2 in GATES.
+describe("CAL-140 a flight's row shows its route on the secondary line (AC-3, AC-5)", () => {
+  const LA_TZ = "America/Los_Angeles";
+  const ZONE_BEFORE =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  /** Put the process (the device) in `tz` and assert it took. */
+  function onDevice(tz: string): void {
+    process.env.TZ = tz;
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+  }
+
+  afterEach(() => {
+    process.env.TZ = ZONE_BEFORE;
+  });
+
+  const FLIGHT_KIND = kind(3, "Kind 3", { template: "flight" });
+  const FLIGHTS_NAMED = kind(4, "Flights", { template: null });
+  const FLIGHT_KINDS = snapshot([GYM, FLIGHT_KIND, FLIGHTS_NAMED]);
+
+  /** A flight on 13 October 10:05Z to 15:40Z: 03:05 to 08:40 in Los Angeles. */
+  const flight = (
+    from: string | null,
+    to: string | null,
+    k: Kind = FLIGHT_KIND,
+    startTz: string | null = null,
+  ): Event => ({
+    ...event(
+      "Flight to New York",
+      k,
+      new Date("2026-10-13T10:05:00Z"),
+      new Date("2026-10-13T15:40:00Z"),
+    ),
+    location: to,
+    details: from === null ? null : { from },
+    startTz,
+  });
+
+  function renderRows(events: Event[]) {
+    media = installMatchMedia({ width: 375, colorScheme: "light" });
+    return render(
+      <DayList
+        date={new Date(2026, 9, 13)}
+        events={events}
+        kinds={FLIGHT_KINDS}
+      />,
+    );
+  }
+
+  /** The <li> whose chip is named `name`. */
+  function rowOf(name: string): HTMLElement {
+    const button = screen.getByRole("button", { name });
+    const li = button.closest("li");
+    expect(li, `no <li> holds "${name}"`).not.toBeNull();
+    return li as HTMLElement;
+  }
+
+  const routeLines = () =>
+    document.querySelectorAll<HTMLElement>("[data-route]");
+
+  it('route only: the row is the button and one aria-hidden span[data-route="true"] reading "SFO → JFK", and the button is named with the route', () => {
+    onDevice(LA_TZ);
+    renderRows([flight("San Francisco (SFO)", "JFK")]);
+    const name = "Flight to New York, Kind 3, from SFO to JFK, 03:05 to 08:40";
+    const li = rowOf(name);
+    const button = screen.getByRole("button", { name });
+    expect([...li.children]).toHaveLength(2);
+    expect(li.firstElementChild).toBe(button);
+    const line = button.nextElementSibling as HTMLElement | null;
+    expect(line?.tagName).toBe("SPAN");
+    expect(line).toHaveAttribute("data-route", "true");
+    expect(line).toHaveAttribute("aria-hidden", "true");
+    expect(line).not.toHaveAttribute("data-zone-time");
+    expect(line?.textContent).toBe("SFO → JFK");
+    expect(button.querySelector("[data-route]")).toBeNull();
+    expect(routeLines()).toHaveLength(1);
+  });
+
+  it('route and a foreign zone: still ONE span, "SFO → JFK · 19:05 Tokyo time", route first, carrying data-route and data-zone-time', () => {
+    onDevice(LA_TZ);
+    renderRows([
+      flight("San Francisco (SFO)", "JFK", FLIGHT_KIND, "Asia/Tokyo"),
+    ]);
+    const name =
+      "Flight to New York, Kind 3, from SFO to JFK, 03:05 to 08:40, 19:05 Tokyo time";
+    const li = rowOf(name);
+    const button = screen.getByRole("button", { name });
+    expect([...li.children]).toHaveLength(2);
+    expect(li.firstElementChild).toBe(button);
+    const line = button.nextElementSibling as HTMLElement | null;
+    expect(line?.tagName).toBe("SPAN");
+    expect(line).toHaveAttribute("data-route", "true");
+    expect(line).toHaveAttribute("data-zone-time", "true");
+    expect(line).toHaveAttribute("aria-hidden", "true");
+    expect(line?.textContent).toBe("SFO → JFK · 19:05 Tokyo time");
+  });
+
+  it.each([
+    ["only From", "From SFO", "from SFO", "San Francisco (SFO)", null],
+    ["only To", "To JFK", "to JFK", null, "JFK"],
+  ])(
+    "%s: the secondary line reads %j and the name says %j",
+    (_c, text, spoken, from, to) => {
+      onDevice(LA_TZ);
+      renderRows([flight(from, to)]);
+      const li = rowOf(`Flight to New York, Kind 3, ${spoken}, 03:05 to 08:40`);
+      expect([...li.children]).toHaveLength(2);
+      expect(li.lastElementChild?.textContent).toBe(text);
+      expect(li.lastElementChild).toHaveAttribute("data-route", "true");
+    },
+  );
+
+  it("a flight with neither place: the row is the button alone, as today", () => {
+    onDevice(LA_TZ);
+    renderRows([flight(null, null)]);
+    const li = rowOf("Flight to New York, Kind 3, 03:05 to 08:40");
+    expect([...li.children]).toHaveLength(1);
+    expect(routeLines()).toHaveLength(0);
+  });
+
+  it("a kind NAMED 'Flights' with no booking type that holds a From: the row is the same as with no From - the button alone, today's name, no route (AC-5)", () => {
+    onDevice(LA_TZ);
+    const name = "Flight to New York, Flights, 03:05 to 08:40";
+    const withFromEvent = flight("San Francisco (SFO)", "JFK", FLIGHTS_NAMED);
+    const holding = renderRows([withFromEvent]);
+    const li = rowOf(name);
+    expect([...li.children]).toHaveLength(1);
+    expect(routeLines()).toHaveLength(0);
+    const withFrom = li.outerHTML;
+    holding.unmount();
+    renderRows([{ ...withFromEvent, details: null }]);
+    expect(rowOf(name).outerHTML).toBe(withFrom);
+  });
+});

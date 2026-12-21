@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shortPlace } from "./route";
+import { routeOf, shortPlace } from "./route";
 
 // CAL-139 Contract, Block 2: `short(place)` from docs/wiki/design/
 // kind-templates.md, "Short place and route", with the owner's reading of
@@ -65,5 +65,97 @@ describe("shortPlace: otherwise the text before the first comma, trimmed, cut at
 
   it("a comma first gives the empty text before it", () => {
     expect(shortPlace(", London")).toBe("");
+  });
+});
+
+// CAL-140 Contract, Block 1: `routeOf(from, to)`, the route for the eye and
+// for the ear (docs/wiki/design/kind-templates.md, "Short place and route";
+// voice.md, "Route"). SETTLED: every row is Block 1's table, read out - not
+// derived by calling shortPlace here. The arrow is U+2192 with one space each
+// side; "From"/"To" are capitalised in `text` and lower-case in `spoken`; the
+// spoken form carries the same short text, ellipsis included. A side is
+// absent when its short form is "", so a blank, null, undefined or ", London"
+// place is no side at all.
+describe("CAL-140 routeOf: both places give 'short(from) → short(to)' and 'from … to …' (AC-1)", () => {
+  it.each([
+    [
+      "San Francisco (SFO), Terminal 2",
+      "JFK",
+      { text: "SFO → JFK", spoken: "from SFO to JFK" },
+    ],
+    [
+      "Heathrow, London",
+      "Paris Charles de Gaulle Airport",
+      {
+        text: "Heathrow → Paris Charles de…",
+        spoken: "from Heathrow to Paris Charles de…",
+      },
+    ],
+    [
+      "London Heathrow, UK",
+      "San Francisco (SFO)",
+      { text: "London Heathrow → SFO", spoken: "from London Heathrow to SFO" },
+    ],
+  ])("from %j to %j is %j", (from, to, route) => {
+    expect(routeOf(from, to)).toStrictEqual(route);
+  });
+
+  it("the arrow is U+2192 with one space each side, and the cut side keeps 16 characters then U+2026 as a seventeenth", () => {
+    const route = routeOf(
+      "Heathrow, London",
+      "Paris Charles de Gaulle Airport",
+    );
+    expect(route?.text.split(" → ")).toStrictEqual([
+      "Heathrow",
+      `Paris Charles de${ELLIPSIS}`,
+    ]);
+    const cut = Array.from(route?.text.split(" → ")[1] ?? "");
+    expect(cut).toHaveLength(17);
+    expect(cut[16]).toBe("…");
+  });
+});
+
+describe("CAL-140 routeOf: one place gives the one-sided form, none gives null (AC-2)", () => {
+  const ABSENT = ["", "  ", null, undefined] as const;
+
+  it.each(ABSENT)(
+    "only From: 'SFO' and %j is 'From SFO' / 'from SFO'",
+    (to) => {
+      expect(routeOf("SFO", to)).toStrictEqual({
+        text: "From SFO",
+        spoken: "from SFO",
+      });
+    },
+  );
+
+  it.each(ABSENT)("only To: %j and 'JFK' is 'To JFK' / 'to JFK'", (from) => {
+    expect(routeOf(from, "JFK")).toStrictEqual({
+      text: "To JFK",
+      spoken: "to JFK",
+    });
+  });
+
+  it("a From whose text before the first comma is empty (', London') is no side: with 'JFK' the route is 'To JFK'", () => {
+    expect(routeOf(", London", "JFK")).toStrictEqual({
+      text: "To JFK",
+      spoken: "to JFK",
+    });
+  });
+
+  it("a To of ', Paris' is no side either: with 'SFO' the route is 'From SFO'", () => {
+    expect(routeOf("SFO", ", Paris")).toStrictEqual({
+      text: "From SFO",
+      spoken: "from SFO",
+    });
+  });
+
+  it("neither place, in every spelling of absent (\"\", blank, null, undefined, ', London'), is null - no object", () => {
+    const pairs: [string | null | undefined, string | null | undefined][] = [];
+    for (const from of [...ABSENT, ", London"]) {
+      for (const to of [...ABSENT, ", London"]) pairs.push([from, to]);
+    }
+    const notNull = pairs.filter(([from, to]) => routeOf(from, to) !== null);
+    expect(notNull).toStrictEqual([]);
+    expect(pairs).toHaveLength(25);
   });
 });

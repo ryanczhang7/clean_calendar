@@ -18,6 +18,7 @@ import {
   type ChipCommand,
   type ChipKind,
   chipName,
+  chipRoute,
   EventChip,
 } from "./EventChip";
 
@@ -1984,5 +1985,346 @@ describe("CAL-134 a repeating event's name says how it repeats (AC-1 to AC-4)", 
         expect(chip?.querySelector('[data-glyph="repeat"]')).toBeNull();
       },
     );
+  });
+});
+
+// CAL-140 Contract, Blocks 0 and 2 (AC-3, AC-4, AC-5). A flight is an event
+// whose kind is live and whose booking type adds From
+// (`hasFromField(kind)`), never a kind's name: the flight kind here is named
+// "Kind 3", and the non-flight kinds include one NAMED "Flights" with no
+// booking type. From is `fromOf(event.details)`, To is `event.location`.
+// SETTLED: the strings are Block 1's and Block 2's tables, read out
+// (kind-templates.md and voice.md verbatim). MECHANICAL: the name by
+// equality; the visible text as the chip's WHOLE textContent with toBe; the
+// time line found by `data-route`, the needle Block 2 adds. The "no route"
+// assertions (AC-4, AC-5) pass on arrival in RED - nothing draws a route yet -
+// and are earned by DV-2 and DV-3 in GATES.
+describe("CAL-140 a flight's chip shows and says its route (AC-3, AC-4, AC-5)", () => {
+  const FLIGHT_KIND: Kind = {
+    ...GYM,
+    id: "00000000-0000-4000-8000-000000000003",
+    name: "Kind 3",
+    template: "flight",
+  };
+  const FLIGHT: ChipKind = { status: "live", kind: FLIGHT_KIND, initial: "K3" };
+
+  const flight = (
+    from: string | null,
+    to: string | null,
+    extra: Partial<Event> = {},
+  ): Event =>
+    ev({
+      title: "Flight to New York",
+      kindId: FLIGHT_KIND.id,
+      startsAt: new Date(2026, 9, 14, 10, 5),
+      endsAt: new Date(2026, 9, 14, 15, 40),
+      location: to,
+      details: from === null ? null : { from },
+      ...extra,
+    });
+
+  const SFO_JFK = flight("San Francisco (SFO)", "JFK");
+  const NAME = "Flight to New York, Kind 3, from SFO to JFK, 10:05 to 15:40";
+
+  const routes = (chip: HTMLElement) =>
+    chip.querySelectorAll<HTMLElement>("[data-route]");
+
+  describe("chipRoute(event, kind): a flight's route, else null (Block 2)", () => {
+    it("a flight from 'San Francisco (SFO)' to 'JFK' has { text: 'SFO → JFK', spoken: 'from SFO to JFK' }", () => {
+      expect(chipRoute(SFO_JFK, FLIGHT)).toStrictEqual({
+        text: "SFO → JFK",
+        spoken: "from SFO to JFK",
+      });
+    });
+
+    it("reads From out of details and To out of location: only From is 'From SFO', only To is 'To JFK', neither is null", () => {
+      expect(
+        chipRoute(flight("San Francisco (SFO)", null), FLIGHT),
+      ).toStrictEqual({ text: "From SFO", spoken: "from SFO" });
+      expect(chipRoute(flight(null, "JFK"), FLIGHT)).toStrictEqual({
+        text: "To JFK",
+        spoken: "to JFK",
+      });
+      expect(chipRoute(flight(null, null), FLIGHT)).toBeNull();
+    });
+
+    it("a details.from that is not a string is no From: the route is 'To JFK'", () => {
+      const odd = flight(null, "JFK", { details: { from: 42 } });
+      expect(chipRoute(odd, FLIGHT)).toStrictEqual({
+        text: "To JFK",
+        spoken: "to JFK",
+      });
+    });
+  });
+
+  describe("the accessible name says the route after the kind, in words (AC-3, Block 2's table)", () => {
+    it.each([
+      ["both places", SFO_JFK, NAME],
+      [
+        "only From",
+        flight("San Francisco (SFO)", null),
+        "Flight to New York, Kind 3, from SFO, 10:05 to 15:40",
+      ],
+      [
+        "only To",
+        flight(null, "JFK"),
+        "Flight to New York, Kind 3, to JFK, 10:05 to 15:40",
+      ],
+      [
+        "neither: today's name",
+        flight(null, null),
+        "Flight to New York, Kind 3, 10:05 to 15:40",
+      ],
+      [
+        "an all-day flight",
+        flight("San Francisco (SFO)", "JFK", {
+          allDay: true,
+          startsAt: new Date(2026, 9, 14),
+          endsAt: new Date(2026, 9, 15),
+        }),
+        "Flight to New York, Kind 3, from SFO to JFK, all day",
+      ],
+    ])("%s: chipName is the whole name", (_c, event, name) => {
+      expect(chipName(event, FLIGHT)).toBe(name);
+    });
+
+    it("every later part stays where it is: the route, then the time, the repeat, the reminder and the sync marker", () => {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const event = flight("San Francisco (SFO)", "JFK", {
+        recurrence: { freq: "weekly", until: null, tz },
+        occurrenceDate: "2026-10-14",
+        sync: "failed",
+      });
+      expect(chipName(event, FLIGHT, 30)).toBe(
+        "Flight to New York, Kind 3, from SFO to JFK, 10:05 to 15:40, repeats every Wednesday, reminder 30 minutes before, not synced",
+      );
+    });
+
+    it("never carries the arrow: a screen reader is given 'from SFO to JFK', not 'SFO → JFK'", () => {
+      const name = chipName(SFO_JFK, FLIGHT);
+      expect(name).toBe(NAME);
+      expect(name).not.toContain("→");
+    });
+
+    it.each([
+      ["the month chip", undefined, undefined],
+      ["a 72px block", "block", 72],
+      ["a 39px block (no time line)", "block", 39],
+    ] as const)(
+      "%s's button is named with the route",
+      (_c, variant, height) => {
+        media = installMatchMedia({ colorScheme: "light", width: 1280 });
+        render(
+          <MemoryRouter>
+            <EventChip
+              event={SFO_JFK}
+              kind={FLIGHT}
+              variant={variant}
+              height={height}
+            />
+          </MemoryRouter>,
+        );
+        expect(screen.getByRole("button")).toHaveAccessibleName(NAME);
+      },
+    );
+  });
+
+  describe("the week and day block shows the route on its time line, after the times (AC-3, Block 2)", () => {
+    it.each([
+      ["72px", 72],
+      ["40px (2 x MIN_BLOCK_HEIGHT)", 40],
+    ])(
+      'at %s the time line is one aria-hidden span[data-route="true"] reading "10:05 – 15:40 · SFO → JFK", after the title',
+      (_c, height) => {
+        const chip = renderBlock(SFO_JFK, FLIGHT, height);
+        const lines = routes(chip);
+        expect(lines).toHaveLength(1);
+        const line = lines[0] as HTMLElement;
+        expect(line.tagName).toBe("SPAN");
+        expect(line).toHaveAttribute("data-route", "true");
+        expect(line).toHaveAttribute("aria-hidden", "true");
+        expect(line).not.toHaveAttribute("data-zone-time");
+        expect(line.textContent).toBe("10:05 – 15:40 · SFO → JFK");
+        const title = within(chip).getByText("Flight to New York");
+        expect(
+          title.compareDocumentPosition(line) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(chip.textContent).toBe(
+          "K3Flight to New York10:05 – 15:40 · SFO → JFK",
+        );
+      },
+    );
+
+    it.each([
+      [
+        "only From",
+        "10:05 – 15:40 · From SFO",
+        flight("San Francisco (SFO)", null),
+      ],
+      ["only To", "10:05 – 15:40 · To JFK", flight(null, "JFK")],
+      [
+        "a long To, cut at 16",
+        "10:05 – 15:40 · Heathrow → Paris Charles de…",
+        flight("Heathrow, London", "Paris Charles de Gaulle Airport"),
+      ],
+    ])("%s: the time line reads %j", (_c, text, event) => {
+      const chip = renderBlock(event, FLIGHT, 72);
+      const lines = routes(chip);
+      expect(lines).toHaveLength(1);
+      expect((lines[0] as HTMLElement).textContent).toBe(text);
+    });
+
+    it("a flight with neither place has today's time line: '10:05 – 15:40', no data-route", () => {
+      const chip = renderBlock(flight(null, null), FLIGHT, 72);
+      expect(routes(chip)).toHaveLength(0);
+      within(chip).getByText("10:05 – 15:40");
+      expect(chip.textContent).toBe("K3Flight to New York10:05 – 15:40");
+    });
+
+    it("under 40px (39px) there is no time line and so no visible route: the title only, while the name still says it", () => {
+      const chip = renderBlock(SFO_JFK, FLIGHT, 39);
+      expect(routes(chip)).toHaveLength(0);
+      expect(chip.textContent).toBe("K3Flight to New York");
+      expect(chip).toHaveAccessibleName(NAME);
+    });
+  });
+
+  describe("the month chip shows the title and no route (AC-4, Block 2)", () => {
+    it("a timed flight's month chip reads '10:05 Flight to New York', nothing more, and carries no data-route", () => {
+      const chip = renderChip(SFO_JFK, FLIGHT);
+      hiddenText(chip, "10:05 Flight to New York");
+      expect(chip.textContent).toBe("K310:05 Flight to New York");
+      expect(routes(chip)).toHaveLength(0);
+      expect(chip).toHaveAccessibleName(NAME);
+    });
+
+    it("an all-day flight's month chip reads the title alone and carries no data-route; its name still says the route", () => {
+      const chip = renderChip(
+        flight("San Francisco (SFO)", "JFK", {
+          allDay: true,
+          startsAt: new Date(2026, 9, 14),
+          endsAt: new Date(2026, 9, 15),
+        }),
+        FLIGHT,
+      );
+      expect(chip.textContent).toBe("K3Flight to New York");
+      expect(routes(chip)).toHaveLength(0);
+      expect(chip).toHaveAccessibleName(
+        "Flight to New York, Kind 3, from SFO to JFK, all day",
+      );
+    });
+  });
+
+  // AC-5: a non-flight kind that holds a From renders exactly as the same
+  // event with no From - compared whole (name, and the button's outerHTML on
+  // each surface) and pinned absolutely (today's name, no data-route).
+  describe("a non-flight kind that holds a From is as the same event with no From (AC-5, Block 0)", () => {
+    const NON_FLIGHT: [string, ChipKind, string][] = [
+      [
+        "a kind NAMED 'Flights' with template null",
+        {
+          status: "live",
+          kind: { ...GYM, name: "Flights", template: null },
+          initial: "Fl",
+        },
+        "Flight to New York, Flights, 10:05 to 15:40",
+      ],
+      [
+        "a kind NAMED 'Flights' with no template key",
+        {
+          status: "live",
+          kind: { ...GYM, name: "Flights" },
+          initial: "Fl",
+        },
+        "Flight to New York, Flights, 10:05 to 15:40",
+      ],
+      [
+        "a hotel kind",
+        {
+          status: "live",
+          kind: { ...GYM, name: "Kind 4", template: "hotel" },
+          initial: "K4",
+        },
+        "Flight to New York, Kind 4, 10:05 to 15:40",
+      ],
+      [
+        "a kind whose template is 'Flight' (not a booking type the registry knows)",
+        {
+          status: "live",
+          kind: { ...GYM, name: "Kind 5", template: "Flight" },
+          initial: "K5",
+        },
+        "Flight to New York, Kind 5, 10:05 to 15:40",
+      ],
+      [
+        "a removed kind (PO decision 4)",
+        REMOVED,
+        "Flight to New York, 10:05 to 15:40, kind removed",
+      ],
+    ];
+
+    const holding = flight("San Francisco (SFO)", "JFK");
+    const without = flight(null, "JFK");
+
+    it.each(NON_FLIGHT)("%s: chipRoute is null", (_c, kind) => {
+      expect(chipRoute(holding, kind)).toBeNull();
+    });
+
+    it.each(NON_FLIGHT)(
+      "%s: the name is today's, without the route, and the same as with no From",
+      (_c, kind, name) => {
+        expect(chipName(holding, kind)).toBe(name);
+        expect(chipName(holding, kind)).toBe(chipName(without, kind));
+      },
+    );
+
+    it.each(NON_FLIGHT)(
+      "%s: the month chip, a 72px block and a 39px block are each the same markup as with no From, and none carries data-route",
+      (_c, kind, name) => {
+        const surfaces = [
+          { variant: undefined, height: undefined },
+          { variant: "block", height: 72 },
+          { variant: "block", height: 39 },
+        ] as const;
+        for (const s of surfaces) {
+          const html = (event: Event) => {
+            media?.restore();
+            media = installMatchMedia({ colorScheme: "light", width: 1280 });
+            const { container, unmount } = render(
+              <MemoryRouter>
+                <EventChip
+                  event={event}
+                  kind={kind}
+                  variant={s.variant}
+                  height={s.height}
+                />
+              </MemoryRouter>,
+            );
+            const chip = within(container).getByRole("button");
+            expect(
+              chip,
+              `${s.variant ?? "chip"} ${s.height}`,
+            ).toHaveAccessibleName(name);
+            expect(
+              routes(chip),
+              `${s.variant ?? "chip"} ${s.height}`,
+            ).toHaveLength(0);
+            const out = chip.outerHTML;
+            unmount();
+            return out;
+          };
+          expect(html(holding), `${s.variant ?? "chip"} ${s.height}`).toBe(
+            html(without),
+          );
+        }
+      },
+    );
+
+    it("the 72px block of the kind named 'Flights' reads today's time line, '10:05 – 15:40', whole", () => {
+      const named = NON_FLIGHT[0]?.[1] as ChipKind;
+      const chip = renderBlock(holding, named, 72);
+      expect(chip.textContent).toBe("FlFlight to New York10:05 – 15:40");
+    });
   });
 });

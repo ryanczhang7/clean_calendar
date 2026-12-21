@@ -1362,3 +1362,156 @@ describe("CAL-124 an event in another zone on the time grid (AC-1 to AC-4)", () 
     });
   });
 });
+
+// CAL-140 Contract, Block 4 (AC-3, AC-5 through the grid). No source change
+// in the grid: it hands each block its ChipKind and the chip decides. The
+// week (seven days) and the Day view (one day, zoneLine on) each draw a
+// flight block of 40px or more with the time line "{HH:mm} – {HH:mm} · SFO →
+// JFK" (span[data-route="true"]) and name it with "from SFO to JFK"; under
+// 40px the title only. Hour heights are HOUR_HEIGHT (48px desktop), so 50
+// minutes is 40px and 49 is 39.2px. SETTLED: the strings are Block 2's,
+// read out. A flight kind is never named "Flight"/"Flights"; the kind NAMED
+// "Flights" here has no booking type, and its block passes on arrival in RED
+// (earned by DV-2 in GATES).
+describe("CAL-140 a flight's block in the week and the day shows its route (AC-3, AC-5)", () => {
+  const LA_TZ = "America/Los_Angeles";
+  const ZONE_BEFORE =
+    process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  /** Put the process (the device) in `tz` and assert it took. */
+  function onDevice(tz: string): void {
+    process.env.TZ = tz;
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
+  }
+
+  afterEach(() => {
+    process.env.TZ = ZONE_BEFORE;
+  });
+
+  const FLIGHT_KIND: Kind = {
+    ...kind(3, "Kind 3", "#1565C0", "#90CAF9"),
+    template: "flight",
+  };
+  const FLIGHTS_NAMED: Kind = {
+    ...kind(4, "Flights", "#6A1B9A", "#CE93D8"),
+    template: null,
+  };
+  const FLIGHT_KINDS = snapshot([GYM, FLIGHT_KIND, FLIGHTS_NAMED]);
+
+  const MINUTE = 60_000;
+
+  const flight = (
+    start: Date,
+    minutes: number,
+    k: Kind = FLIGHT_KIND,
+    extra: Partial<Event> = {},
+  ): Event => ({
+    ...event(
+      "Flight to New York",
+      start,
+      new Date(start.getTime() + minutes * MINUTE),
+      false,
+      k.id,
+    ),
+    location: "JFK",
+    details: { from: "San Francisco (SFO)" },
+    ...extra,
+  });
+
+  const routeLines = () =>
+    document.querySelectorAll<HTMLElement>("[data-route]");
+
+  it('the week: a 335-minute flight on Wednesday is named "…, Kind 3, from SFO to JFK, 10:05 to 15:40" and its time line reads "10:05 – 15:40 · SFO → JFK"', () => {
+    renderGrid({ events: [flight(oct(14, 10, 5), 335)], kinds: FLIGHT_KINDS });
+    const chip = screen.getByRole("button", {
+      name: "Flight to New York, Kind 3, from SFO to JFK, 10:05 to 15:40",
+    });
+    const lines = routeLines();
+    expect(lines).toHaveLength(1);
+    const line = lines[0] as HTMLElement;
+    expect(chip.contains(line)).toBe(true);
+    expect(line).toHaveAttribute("data-route", "true");
+    expect(line).toHaveAttribute("aria-hidden", "true");
+    expect(line.textContent).toBe("10:05 – 15:40 · SFO → JFK");
+  });
+
+  it.each([
+    [
+      "50 minutes is a 40px block and shows the route",
+      50,
+      "10:05 – 10:55 · SFO → JFK",
+    ],
+    ["49 minutes is a 39.2px block and shows the title only", 49, null],
+  ])("the week, desktop 48px/h: %s", (_c, minutes, text) => {
+    renderGrid({
+      events: [flight(oct(14, 10, 5), minutes)],
+      kinds: FLIGHT_KINDS,
+    });
+    const end = minutes === 50 ? "10:55" : "10:54";
+    const chip = screen.getByRole("button", {
+      name: `Flight to New York, Kind 3, from SFO to JFK, 10:05 to ${end}`,
+    });
+    expect(blockOf(chip).style.height).toBe(`${(minutes * 48) / 60}px`);
+    expect([...routeLines()].map((l) => l.textContent)).toStrictEqual(
+      text === null ? [] : [text],
+    );
+    if (text === null) {
+      // kindInitials over Gym, Kind 3, Flights: "Kind 3" is "K".
+      expect(chip.textContent).toBe("KFlight to New York");
+    }
+  });
+
+  it('the Day view: a flight starting in Tokyo has the route on its time line and "19:05 Tokyo time" as its own third line, which does not repeat the route', () => {
+    onDevice(LA_TZ);
+    renderGrid({
+      days: [oct(13)],
+      label: "Day 13 October 2026",
+      events: [
+        flight(new Date("2026-10-13T10:05:00Z"), 335, FLIGHT_KIND, {
+          startTz: "Asia/Tokyo",
+        }),
+      ],
+      kinds: FLIGHT_KINDS,
+    });
+    const chip = screen.getByRole("button", {
+      name: "Flight to New York, Kind 3, from SFO to JFK, 03:05 to 08:40, 19:05 Tokyo time",
+    });
+    const lines = routeLines();
+    expect(lines).toHaveLength(1);
+    const line = lines[0] as HTMLElement;
+    expect(line.textContent).toBe("03:05 – 08:40 · SFO → JFK");
+    expect(line).not.toHaveAttribute("data-zone-time");
+    const zone = chip.querySelectorAll<HTMLElement>("[data-zone-time]");
+    expect(zone).toHaveLength(1);
+    expect((zone[0] as HTMLElement).textContent).toBe("19:05 Tokyo time");
+    expect(zone[0]).not.toHaveAttribute("data-route");
+    expect(chip.lastElementChild).toBe(zone[0]);
+    expect(
+      line.compareDocumentPosition(zone[0] as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("a kind NAMED 'Flights' with no booking type, holding From and To: no route on the block or in the name, in the week and in the Day view (AC-5)", () => {
+    const named = flight(oct(14, 10, 5), 335, FLIGHTS_NAMED);
+    renderGrid({ events: [named], kinds: FLIGHT_KINDS });
+    const week = screen.getByRole("button", {
+      name: "Flight to New York, Flights, 10:05 to 15:40",
+    });
+    expect(routeLines()).toHaveLength(0);
+    expect(within(week).getByText("10:05 – 15:40").textContent).toBe(
+      "10:05 – 15:40",
+    );
+    cleanup();
+    renderGrid({
+      days: [oct(14)],
+      label: "Day 14 October 2026",
+      events: [named],
+      kinds: FLIGHT_KINDS,
+    });
+    screen.getByRole("button", {
+      name: "Flight to New York, Flights, 10:05 to 15:40",
+    });
+    expect(routeLines()).toHaveLength(0);
+  });
+});
