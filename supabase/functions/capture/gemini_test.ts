@@ -74,6 +74,25 @@ function lower(v: unknown): string {
   return String(v).toLowerCase();
 }
 
+/**
+ * CAL-148 Contract Block 2: the response schema is `{ events: ARRAY of
+ * <one event> }`, and the per-event object is what every earlier assertion
+ * on the schema's `properties` and `required` read at the top level (Block
+ * 9). Reached lazily, so a schema without `events` fails the tests that read
+ * it, each naming the absence, rather than the whole file at load.
+ */
+function eventItem(): Record<string, unknown> {
+  const events = (geminiResponseSchema as {
+    properties?: Record<string, { items?: unknown } | undefined>;
+  }).properties?.events;
+  assert(
+    events !== undefined && typeof events.items === "object" &&
+      events.items !== null,
+    "the Gemini response schema has no events.items, so the model is not asked for a list of events",
+  );
+  return events.items as Record<string, unknown>;
+}
+
 Deno.test("the model is gemini-3.8-flash and the default base is Google's API host", () => {
   assertEquals(GEMINI_MODEL, "gemini-3.8-flash");
   assertEquals(
@@ -107,8 +126,10 @@ Deno.test("the request is one user turn carrying the prompt, asking for JSON aga
 // CAL-126 Contract Block 7: corrected in place - the response schema gains
 // `zones` as a property and as a required key (Block 2). CAL-142 Block 7 (AC-9):
 // corrected again - it gains `details` and `from` the same way.
-Deno.test("the response schema requires proposal, confidence, missing, zones, details and from", () => {
-  const s = geminiResponseSchema as {
+// CAL-148 Block 9: corrected in place - the six keys are each event's, one
+// level down at `properties.events.items`.
+Deno.test("each event of the response schema requires proposal, confidence, missing, zones, details and from", () => {
+  const s = eventItem() as {
     type: string;
     properties: Record<string, unknown>;
     required: string[];
@@ -133,7 +154,7 @@ Deno.test("the response schema requires proposal, confidence, missing, zones, de
 });
 
 Deno.test("the response schema's proposal has exactly the six proposal fields", () => {
-  const p = (geminiResponseSchema as {
+  const p = (eventItem() as {
     properties: { proposal: { type: string; properties: object } };
   }).properties.proposal;
   assertEquals(lower(p.type), "object");
@@ -148,7 +169,7 @@ Deno.test("the response schema's proposal has exactly the six proposal fields", 
 });
 
 Deno.test("the response schema's confidence is keyed by the capture vocabulary, and missing is an array of it", () => {
-  const props = (geminiResponseSchema as {
+  const props = (eventItem() as {
     properties: {
       confidence: { properties: object };
       missing: { type: string; items: { enum: string[] } };
@@ -433,18 +454,21 @@ type SchemaProp = {
   maximum?: number;
 };
 
-const cal051Proposal = (geminiResponseSchema as {
-  properties: {
-    proposal: { properties: Record<string, SchemaProp>; required: string[] };
-  };
-}).properties.proposal;
+// CAL-148 Block 9: read lazily from each event of the schema (eventItem).
+const cal051Proposal = () =>
+  (eventItem() as {
+    properties: {
+      proposal: { properties: Record<string, SchemaProp>; required: string[] };
+    };
+  }).properties.proposal;
 
-const cal051Confidence = (geminiResponseSchema as {
-  properties: { confidence: { properties: Record<string, SchemaProp> } };
-}).properties.confidence;
+const cal051Confidence = () =>
+  (eventItem() as {
+    properties: { confidence: { properties: Record<string, SchemaProp> } };
+  }).properties.confidence;
 
 Deno.test("CAL-051 AC-1: title, startsAt, endsAt, location and kindName are nullable STRINGs, and allDay is a BOOLEAN that is not nullable", () => {
-  const props = cal051Proposal.properties;
+  const props = cal051Proposal().properties;
   for (const key of ["title", "startsAt", "endsAt", "location", "kindName"]) {
     assertEquals(
       { key, type: props[key]?.type, nullable: props[key]?.nullable },
@@ -460,7 +484,7 @@ Deno.test("CAL-051 AC-1: title, startsAt, endsAt, location and kindName are null
 });
 
 Deno.test("CAL-051 AC-2: every confidence property is a NUMBER bounded to 0..1", () => {
-  const props = cal051Confidence.properties;
+  const props = cal051Confidence().properties;
   for (const key of FIELDS) {
     assertEquals(
       {
@@ -478,7 +502,7 @@ Deno.test("CAL-051 AC-2: every confidence property is a NUMBER bounded to 0..1",
 Deno.test("CAL-051 AC-3: the proposal's required list is exactly the six proposal fields", () => {
   // Order-insensitive: sorted on both sides. A duplicate would still fail,
   // because the arrays are compared element by element after sorting.
-  assertEquals([...cal051Proposal.required].sort(), [
+  assertEquals([...cal051Proposal().required].sort(), [
     "allDay",
     "endsAt",
     "kindName",
@@ -495,7 +519,7 @@ Deno.test("CAL-051 AC-4: the response schema marks a proposal key nullable exact
   >;
   const zodKeys = Object.keys(shape).sort();
   assertEquals(
-    Object.keys(cal051Proposal.properties).sort(),
+    Object.keys(cal051Proposal().properties).sort(),
     zodKeys,
     "the response schema's proposal keys differ from proposalSchema's",
   );
@@ -512,7 +536,7 @@ Deno.test("CAL-051 AC-4: the response schema marks a proposal key nullable exact
     }`,
   );
   const actual = Object.fromEntries(
-    zodKeys.map((k) => [k, cal051Proposal.properties[k]?.nullable === true]),
+    zodKeys.map((k) => [k, cal051Proposal().properties[k]?.nullable === true]),
   );
   assertEquals(
     actual,
@@ -530,14 +554,14 @@ Deno.test("CAL-051 AC-4: the response schema marks a proposal key nullable exact
 // that one tag.
 
 Deno.test("CAL-069 AC-1: the response schema's confidence is an OBJECT", () => {
-  const schema = geminiResponseSchema as {
+  const schema = eventItem() as {
     properties: { confidence: { type: string } };
   };
   assertEquals(lower(schema.properties.confidence.type), "object");
 });
 
 Deno.test("CAL-069 AC-2: the response schema's missing array holds STRINGs", () => {
-  const schema = geminiResponseSchema as {
+  const schema = eventItem() as {
     properties: { missing: { items: { type: string } } };
   };
   assertEquals(lower(schema.properties.missing.items.type), "string");
@@ -696,7 +720,7 @@ type ZonesSchemaProp = {
 
 /** The response schema's `zones` property, or a failed assertion saying it is absent. */
 function zonesProp(): ZonesSchemaProp {
-  const props = (geminiResponseSchema as {
+  const props = (eventItem() as {
     properties: Record<string, unknown>;
   }).properties;
   const zones = props.zones as ZonesSchemaProp | undefined;
@@ -890,7 +914,7 @@ type Cal142SchemaProp = SchemaProp & {
 
 /** The response schema's `details` or `from`, or a failed assertion saying it is absent. */
 function cal142Prop(key: "details" | "from"): Cal142SchemaProp {
-  const props = (geminiResponseSchema as {
+  const props = (eventItem() as {
     properties: Record<string, unknown>;
   }).properties;
   const prop = props[key] as Cal142SchemaProp | undefined;
@@ -1176,5 +1200,106 @@ for (const [which, build] of CAL142_PROMPTS) {
         }.`
       ),
     ]);
+  });
+}
+
+// ================================================================ CAL-148
+//
+// CAL-148 Contract Blocks 2 and 4. The response schema's top level is pinned
+// exactly as Block 2 writes it (the per-event object is pinned by every test
+// above, through `eventItem`). AC-6 is MECHANICAL: Block 4's lines are read
+// out verbatim and asserted as whole lines, in place.
+
+Deno.test("CAL-148 Block 2: the response schema is an OBJECT whose one property, events, is required and is an ARRAY of event OBJECTs with no maxItems or minItems", () => {
+  const s = geminiResponseSchema as {
+    type?: string;
+    properties?: Record<string, Record<string, unknown>>;
+    required?: string[];
+  };
+  assertEquals(lower(s.type), "object");
+  assertEquals(Object.keys(s.properties ?? {}), ["events"]);
+  assertEquals(s.required, ["events"]);
+  const events = s.properties?.events ?? {};
+  assertEquals(lower(events.type), "array");
+  assertEquals(lower((eventItem() as { type?: string }).type), "object");
+  // PO decision 8: the model is told no maximum; an empty list is AC-4's reply.
+  assertEquals(
+    Object.keys(events).filter((k) => /items$/i.test(k) && k !== "items"),
+    [],
+    "events carries a maxItems or minItems",
+  );
+});
+
+// Block 4, verbatim.
+const CAL148_TEXT_FIRST_LINE =
+  "Extract every calendar event from the message below, which the calendar's owner shared from another app (often a booking or confirmation e-mail).";
+const CAL148_IMAGE_FIRST_LINE =
+  "Extract every calendar event from the attached image, which the calendar's owner shared from another app. The image is the message: most often a screenshot of a booking or confirmation e-mail. Read the events from what the image shows.";
+const CAL148_RULE_LINES = [
+  "- Return each event the message holds as its own entry of events, in the order the message gives them. A message often holds several: an outbound and a return flight are two events, and a hotel stay booked with them is a third. Never merge two events into a single entry, and never return the same event twice.",
+  "- If the message holds no event at all, return an empty events list.",
+  "- Every rule below applies to each event on its own.",
+];
+/** The rule the three new lines come directly before (CAL-101 AC-1's line). */
+const CAL148_TODAY_LINE =
+  "- Today's date is not known to you. Do not guess a year, month or day the message does not state or imply.";
+
+const CAL148_PROMPTS: [string, () => string, string][] = [
+  [
+    "text prompt with kinds",
+    () => buildPrompt(CAL101_TEXT, ["Work", "Gym"]),
+    CAL148_TEXT_FIRST_LINE,
+  ],
+  [
+    "text prompt with no kinds",
+    () => buildPrompt(CAL101_TEXT, []),
+    CAL148_TEXT_FIRST_LINE,
+  ],
+  [
+    "image prompt with kinds",
+    () => buildImagePrompt(["Work", "Gym"]),
+    CAL148_IMAGE_FIRST_LINE,
+  ],
+  [
+    "image prompt with no kinds",
+    () => buildImagePrompt([]),
+    CAL148_IMAGE_FIRST_LINE,
+  ],
+];
+
+for (const [which, build, firstLine] of CAL148_PROMPTS) {
+  Deno.test(`CAL-148 AC-6: the ${which} opens by asking for every calendar event, and its opening instruction does not say one`, () => {
+    const lines = build().split("\n");
+    assertEquals(lines[0], firstLine, `the ${which}'s first line`);
+    assert(
+      !/\bone\b/i.test(lines[0] ?? ""),
+      `the ${which}'s opening instruction still says one: ${lines[0]}`,
+    );
+    assert(
+      !build().includes("Extract one"),
+      `the ${which} still says "Extract one"`,
+    );
+  });
+
+  Deno.test(`CAL-148 AC-6: the ${which} asks for each event as its own entry, an empty list for none, and each rule per event - directly after Rules: and before the date rule`, () => {
+    const lines = build().split("\n");
+    const at = lines.indexOf("Rules:");
+    assert(at >= 0, `the ${which} has no Rules: line`);
+    assertEquals(
+      lines.slice(at, at + 5),
+      ["Rules:", ...CAL148_RULE_LINES, CAL148_TODAY_LINE],
+      `the ${which}'s first rules are not Block 4's three lines, in order, before the date rule`,
+    );
+  });
+
+  Deno.test(`CAL-148 AC-6 (PO decision 8): the ${which} names no maximum number of events`, () => {
+    const prompt = build();
+    assertEquals(
+      prompt.split("\n").filter((line) =>
+        /\b(10|11|ten|eleven|maximum|at most|up to)\b/i.test(line)
+      ),
+      [],
+      `the ${which} names a maximum`,
+    );
   });
 }
