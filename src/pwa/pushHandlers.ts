@@ -1,6 +1,7 @@
 // CAL-028 Contract Block 5: the service worker's push and notificationclick
-// handlers as plain functions. One import, shared/zone (Intl only, itself
-// import-free; CAL-125 Block 6): the worker never pulls the cache schema, the
+// handlers as plain functions. Two imports, shared/zone (Intl only, itself
+// import-free; CAL-125 Block 6) and src/domain/route (import-free string
+// rules; CAL-141 Block 0): the worker never pulls the cache schema, the
 // zone alias table or date-fns. Typed structurally so this compiles under both
 // the DOM lib (tsconfig.json, where the tests run) and the WebWorker lib
 // (tsconfig.sw.json). The device formats: time and day are in its own zone;
@@ -8,6 +9,7 @@
 // its own date.
 
 import { isZone, offsetMinutes } from "../../shared/zone";
+import { routeOf } from "../domain/route";
 
 export type ReminderPayload = {
   eventId: string;
@@ -19,6 +21,8 @@ export type ReminderPayload = {
   startTz?: string;
   /** Kept only when the push carried a `YYYY-MM-DD` string. */
   startDate?: string;
+  /** Kept when the push carried ANY string, "" included: its presence says "a flight". */
+  from?: string;
 };
 
 /** The push event's JSON, or null when absent or not JSON. */
@@ -57,6 +61,8 @@ export function parseReminderPayload(data: unknown): ReminderPayload | null {
   ) {
     p.startDate = d.startDate;
   }
+  // CAL-141 Block 4: any string, "" included, verbatim; anything else drops the key.
+  if (typeof d.from === "string") p.from = d.from;
   return p;
 }
 
@@ -86,6 +92,11 @@ export function reminderBody(p: ReminderPayload, timeZone?: string): string {
     offsetMinutes(at, tz) !== offsetMinutes(at, device)
   ) {
     time = `${time} (${hhmm(at, tz)} ${zoneCity(tz)} time)`;
+  }
+  // A flight (CAL-141): the route, To being the location; never To printed raw.
+  if (p.from !== undefined) {
+    const route = routeOf(p.from, p.location);
+    return route === null ? time : `${time} · ${route.text}`;
   }
   return nonEmpty(p.location) ? `${time} · ${p.location}` : time;
 }

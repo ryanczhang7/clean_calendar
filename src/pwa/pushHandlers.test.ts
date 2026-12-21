@@ -616,3 +616,190 @@ describe("showReminder uses the event's zone and date with the device's own zone
     },
   );
 });
+
+// CAL-141 Contract Block 4 (AC-2, AC-3): a flight's reminder says its route.
+// SETTLED (AC-2): every body below is a literal read out of Block 4's table,
+// which reads it out of docs/wiki/design/kind-templates.md ("Reminder
+// notification body: "{time} · {route}" -> "10:05 · SFO → JFK""; foreign zone
+// "{your time} ({HH:mm} {City} time) · {route}") and voice.md. None is
+// computed by calling routeOf: a test whose oracle is the function under it
+// cannot fail. MECHANICAL (AC-3): a payload with NO `from` key is printed as
+// CAL-125 printed it; the CAL-028 and CAL-125 tests above stand unedited.
+// "absent" means the object has no `from` key; `from: ""` is a key that is
+// present, and says "a flight with no From".
+//
+// Times measured with Node's Intl (2026-12-21): 2026-10-13T17:05:00Z is 10:05
+// in Los Angeles (PDT); 2026-12-10T15:05:00Z is 07:05 in Los Angeles (PST) and
+// 10:05 in New York (EST).
+//
+// ReminderPayload gains `from` in GREEN; the fixtures are typed as Flight so
+// they type-check before and after, as CAL-125's V2 did.
+
+type Flight = ReminderPayload & { startTz?: string; from?: string };
+
+/** 10:05 on the Los Angeles device. */
+const FLIGHT: Flight = {
+  eventId: "evt-f",
+  title: "Flight to New York",
+  startsAt: "2026-10-13T17:05:00Z",
+  allDay: false,
+  location: "JFK",
+};
+const JFK_LONG = "John F. Kennedy International Airport, New York";
+
+/** The parser's answer for data it must accept. */
+function parsed(data: unknown): ReminderPayload {
+  const p = parseReminderPayload(data);
+  if (p === null) throw new Error("parseReminderPayload rejected the payload");
+  return p;
+}
+
+describe("reminderBody says a flight's route after the time (CAL-141 AC-2, Block 4's table)", () => {
+  test.each<[string, Flight, string]>([
+    [
+      "SFO to JFK, no startTz (AC-2)",
+      { ...FLIGHT, from: "SFO", location: "JFK" },
+      "10:05 · SFO → JFK",
+    ],
+    [
+      "SFO to JFK, startTz the device's own zone (AC-2)",
+      { ...FLIGHT, from: "SFO", location: "JFK", startTz: LA },
+      "10:05 · SFO → JFK",
+    ],
+    [
+      "both places shortened: San Francisco (SFO) to London Heathrow, UK",
+      {
+        ...FLIGHT,
+        from: "San Francisco (SFO)",
+        location: "London Heathrow, UK",
+      },
+      "10:05 · SFO → London Heathrow",
+    ],
+    [
+      "a From and a null To",
+      { ...FLIGHT, from: "SFO", location: null },
+      "10:05 · From SFO",
+    ],
+    [
+      'a From and an empty To ("")',
+      { ...FLIGHT, from: "SFO", location: "" },
+      "10:05 · From SFO",
+    ],
+    [
+      'a flight with a To and no From (from "", owner decision 1)',
+      { ...FLIGHT, from: "", location: "JFK" },
+      "10:05 · To JFK",
+    ],
+    [
+      'a From of "," (no short form) and a To',
+      { ...FLIGHT, from: ",", location: "JFK" },
+      "10:05 · To JFK",
+    ],
+    [
+      "the design's foreign-zone example: New York event, Los Angeles device, in winter",
+      {
+        ...FLIGHT,
+        startsAt: "2026-12-10T15:05:00Z",
+        startTz: "America/New_York",
+        from: "JFK",
+        location: "SFO",
+      },
+      "07:05 (10:05 New York time) · JFK → SFO",
+    ],
+  ])("%s", (_label, p, body) => {
+    expect(reminderBody(p, LA)).toBe(body);
+  });
+
+  test.each<[string, Flight]>([
+    ['from "" and a null To', { ...FLIGHT, from: "", location: null }],
+    ['from "" and an empty To', { ...FLIGHT, from: "", location: "" }],
+    ['from "," and a null To', { ...FLIGHT, from: ",", location: null }],
+    [
+      'from "" and a To with text but no short form (", Terminal 2")',
+      { ...FLIGHT, from: "", location: ", Terminal 2" },
+    ],
+  ])(
+    "no route (neither place has a short form): the time alone, never the To raw - %s (PASSES ON ARRIVAL, unearned: see the handoff)",
+    (_label, p) => {
+      expect(reminderBody(p, LA)).toBe("10:05");
+    },
+  );
+
+  test('an all-day flight is "All day", with no route (owner decision 3; PASSES ON ARRIVAL, unearned)', () => {
+    const p: Flight = { ...FLIGHT, allDay: true, from: "SFO", location: "JFK" };
+    expect(reminderBody(p, LA)).toBe("All day");
+  });
+});
+
+describe("reminderBody without a from key is CAL-125's body: the location whole, no route (CAL-141 AC-3)", () => {
+  test.each<[string, string | null, string]>([
+    ["JFK: no To, no arrow", "JFK", "10:05 · JFK"],
+    [
+      "a long location is printed whole, not shortened",
+      JFK_LONG,
+      `10:05 · ${JFK_LONG}`,
+    ],
+    ["no location: the time alone", null, "10:05"],
+  ])("%s", (_label, location, body) => {
+    const p: Flight = { ...FLIGHT, location };
+    expect("from" in p).toBe(false);
+    expect(reminderBody(p, LA)).toBe(body);
+  });
+
+  test.each<[string, unknown]>([
+    ["null", null],
+    ["a number", 5],
+    ["an object", {}],
+    ["an array", ["SFO"]],
+  ])(
+    "a pushed from of %s is dropped, the payload is still shown, and the body is CAL-125's",
+    (_label, from) => {
+      const p = parsed({ ...FLIGHT, from });
+      expect("from" in p).toBe(false);
+      expect(reminderBody(p, LA)).toBe("10:05 · JFK");
+    },
+  );
+});
+
+describe("parseReminderPayload keeps any string from, the empty one included (CAL-141 Block 4)", () => {
+  test('a pushed from of "" is kept as "": its presence says "a flight"', () => {
+    const p = parsed({ ...FLIGHT, from: "" });
+    expect("from" in p).toBe(true);
+    expect(p).toStrictEqual({ ...FLIGHT, from: "" });
+  });
+
+  test("a pushed From is kept verbatim: not trimmed, not shortened", () => {
+    expect(parsed({ ...FLIGHT, from: "  San Francisco (SFO) " })).toStrictEqual(
+      { ...FLIGHT, from: "  San Francisco (SFO) " },
+    );
+  });
+});
+
+describe("showReminder shows a flight's route in the notification (CAL-141 AC-2)", () => {
+  test.each<[string, unknown, string]>([
+    [
+      'from "SFO", location "JFK" (AC-2)',
+      { ...FLIGHT, from: "SFO" },
+      "10:05 · SFO → JFK",
+    ],
+    [
+      'from "" (kept), location "JFK"',
+      { ...FLIGHT, from: "" },
+      "10:05 · To JFK",
+    ],
+    ["no from key, location JFK (AC-3)", { ...FLIGHT }, "10:05 · JFK"],
+  ])("on a Los Angeles device: %s", async (_label, data, body) => {
+    const { target, showNotification } = fakeTarget();
+    const seen = await inZone(LA, async () => {
+      await showReminder(target, data);
+      return Intl.DateTimeFormat().resolvedOptions().timeZone;
+    });
+    expect(seen).toBe(LA);
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(showNotification).toHaveBeenCalledWith("Flight to New York", {
+      body,
+      data: { url: "/day/2026-10-13?event=evt-f" },
+      tag: "evt-f",
+    });
+  });
+});

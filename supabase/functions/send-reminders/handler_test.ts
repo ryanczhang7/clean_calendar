@@ -26,6 +26,7 @@ import type {
   SeriesReminderRow,
   SeriesRow,
 } from "./materialise.ts";
+import { plan } from "./materialise.ts";
 
 // CAL-028 Contract Block 2 (AC-1 to AC-4). Same seam as capture/handler_test:
 // every outbound call goes through deps.fetch, answered from a routing table
@@ -50,13 +51,13 @@ const NOW = new Date("2026-11-03T09:00:00.000Z");
 const MIN = 60_000;
 
 const CANDIDATES = `GET ${SUPABASE_URL}/rest/v1/reminders` +
-  "?select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location,start_date,start_tz)" +
+  "?select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location,start_date,start_tz,details,kind:kinds(template,deleted_at))" +
   "&deleted_at=is.null&occurrence_date=is.null&event.deleted_at=is.null&event.recurrence=is.null";
 /** CAL-029 Block 4 step 1: the series read, verbatim. */
 const SERIES_QUERY_TEXT =
-  "select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence,start_date,end_date,start_tz," +
+  "select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence,start_date,end_date,start_tz,details,kind:kinds(template,deleted_at)," +
   "reminders(id,minutes_before,sent_at,occurrence_date,deleted_at)," +
-  "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes,start_date,end_date,start_tz)" +
+  "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes,start_date,end_date,start_tz,details,kind:kinds(template,deleted_at))" +
   "&deleted_at=is.null&recurrence=not.is.null";
 const SERIES = `GET ${SUPABASE_URL}/rest/v1/events?${SERIES_QUERY_TEXT}`;
 /** CAL-029 Block 4 step 2: the materialisation POST. */
@@ -646,7 +647,7 @@ Deno.test("AC-2: the candidates are one read whose query filters out soft-delete
   assertEquals(
     call.url,
     `${SUPABASE_URL}/rest/v1/reminders` +
-      "?select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location,start_date,start_tz)" +
+      "?select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location,start_date,start_tz,details,kind:kinds(template,deleted_at))" +
       "&deleted_at=is.null&occurrence_date=is.null&event.deleted_at=is.null&event.recurrence=is.null",
   );
 });
@@ -1400,9 +1401,9 @@ Deno.test("CAL-029 AC-5: the series read is one GET whose query drops soft-delet
   assertEquals(
     call.url,
     `${SUPABASE_URL}/rest/v1/events` +
-      "?select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence,start_date,end_date,start_tz," +
+      "?select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence,start_date,end_date,start_tz,details,kind:kinds(template,deleted_at)," +
       "reminders(id,minutes_before,sent_at,occurrence_date,deleted_at)," +
-      "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes,start_date,end_date,start_tz)" +
+      "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes,start_date,end_date,start_tz,details,kind:kinds(template,deleted_at))" +
       "&deleted_at=is.null&recurrence=not.is.null",
   );
   assertEquals(
@@ -2586,4 +2587,374 @@ Deno.test("CAL-125 AC-2: across the spring-forward in Chicago, both stored shape
   });
   const { body } = await run(w);
   assertEquals(body.due, 0, "the v1 shape pushed at 15:00Z = 10:00 CDT");
+});
+
+// ================================================================ CAL-141
+//
+// CAL-141 Contract Blocks 1 to 3 (AC-1, AC-4): a flight's reminder carries
+// `from`, the flight's From verbatim, or "" when the flight has none; any other
+// event's payload has NO `from` key. Every row is read out of Block 3's two
+// tables; nothing is calibrated. A kind's NAME is in no fixture, because no
+// query selects it: "a kind named Flights with no template" is
+// `template: null`.
+//
+// The fixtures carry `details` and `kind`, which the row types gain in GREEN.
+// They are added through `withKeys`, whose spread is not excess-checked, and
+// the payload's `from` is read through `fromKey`, which names no new type: so
+// this file type-checks against today's source and every assertion below runs
+// in RED (Contract Block 6, as amended by RED).
+
+type KindFixture = { template: string | null; deleted_at: string | null };
+type FlightKeys = { details?: unknown; kind?: KindFixture | null };
+
+const FLIGHT_KIND: KindFixture = { template: "flight", deleted_at: null };
+const NO_TEMPLATE_KIND: KindFixture = { template: null, deleted_at: null };
+const HOTEL_KIND: KindFixture = { template: "hotel", deleted_at: null };
+const MOVIE_KIND: KindFixture = { template: "movie", deleted_at: null };
+const CAPITALISED_KIND: KindFixture = { template: "Flight", deleted_at: null };
+const REMOVED_FLIGHT_KIND: KindFixture = {
+  template: "flight",
+  deleted_at: "2026-12-01T00:00:00Z",
+};
+
+/** `base` with the keys CAL-141 adds to a row, typed as `base`. */
+function withKeys<T extends object>(base: T, keys: FlightKeys): T {
+  return { ...base, ...keys };
+}
+
+/** A non-repeating reminder due at NOW (09:10 start, 10 minutes before). */
+function flightRow(
+  keys: FlightKeys,
+  event: Partial<ReminderRow["event"]> = {},
+  id = "r-flight",
+): ReminderRow {
+  const base = row(id, "2026-11-03T09:10:00+00:00", 10, null, {
+    id: `evt-${id}`,
+    title: "Flight to New York",
+    location: "JFK",
+    ...event,
+  });
+  return { ...base, event: withKeys(base.event, keys) };
+}
+
+/** Whether the payload HAS a `from` key, and its value: `""` and an absent key
+ *  are both falsy, so presence is asserted on its own (Contract Block 5). */
+function fromKey(p: PushPayload): { present: boolean; value: unknown } {
+  return { present: "from" in p, value: (p as Record<string, unknown>).from };
+}
+const carries = (value: string) => ({ present: true, value });
+const NO_FROM_KEY = { present: false, value: undefined };
+
+// ---------------------------------------------------------------- AC-1, payloadFor
+
+Deno.test("CAL-141 AC-1: a live flight's payload is CAL-125's seven keys plus from, the flight's From (SFO -> JFK)", () => {
+  const expected: PushPayload & { from: string } = {
+    eventId: "evt-r-flight",
+    title: "Flight to New York",
+    startsAt: "2026-11-03T09:10:00+00:00",
+    allDay: false,
+    location: "JFK",
+    startTz: null,
+    from: "SFO",
+  };
+  assertEquals(
+    payloadFor(flightRow({ details: { from: "SFO" }, kind: FLIGHT_KIND })),
+    expected,
+  );
+});
+
+for (
+  const from of ["San Francisco (SFO)", "  SFO  "]
+) {
+  Deno.test(`CAL-141 AC-1: a flight's From is sent verbatim, never shortened or trimmed: ${
+    JSON.stringify(from)
+  }`, () => {
+    const p = payloadFor(flightRow({ details: { from }, kind: FLIGHT_KIND }));
+    assertEquals(fromKey(p), carries(from));
+  });
+}
+
+for (
+  const [label, keys] of [
+    ["details null", { details: null, kind: FLIGHT_KIND }],
+    ["details {}", { details: {}, kind: FLIGHT_KIND }],
+    ['details {from: ""}', { details: { from: "" }, kind: FLIGHT_KIND }],
+    ["details {from: 5}", { details: { from: 5 }, kind: FLIGHT_KIND }],
+    ['details ["SFO"] (an array)', { details: ["SFO"], kind: FLIGHT_KIND }],
+    ['details "SFO" (a string)', { details: "SFO", kind: FLIGHT_KIND }],
+    ["no details key", { kind: FLIGHT_KIND }],
+  ] as [string, FlightKeys][]
+) {
+  Deno.test(`CAL-141 AC-1: a flight with no From still carries the from key, as "" (never null, never dropped): ${label}`, () => {
+    const p = payloadFor(flightRow(keys));
+    assertEquals(fromKey(p), carries(""), label);
+    assertEquals(p.location, "JFK", `${label}: the To is still the location`);
+  });
+}
+
+for (
+  const [label, keys] of [
+    ["a kind with no template", { kind: NO_TEMPLATE_KIND }],
+    ["a hotel kind", { kind: HOTEL_KIND }],
+    ["a movie kind", { kind: MOVIE_KIND }],
+    ['template "Flight" (capitalised: not a template the registry knows)', {
+      kind: CAPITALISED_KIND,
+    }],
+    ["a removed flight kind (deleted_at set)", { kind: REMOVED_FLIGHT_KIND }],
+    ["kind null (the embed came back empty)", { kind: null }],
+    ["no kind key", {}],
+  ] as [string, FlightKeys][]
+) {
+  Deno.test(`CAL-141 AC-1: an event that is not a live flight has NO from key, though its details hold {from: "SFO"}: ${label}`, () => {
+    const p = payloadFor(
+      flightRow({ details: { from: "SFO" }, ...keys }),
+    );
+    assertEquals(fromKey(p), NO_FROM_KEY, label);
+  });
+}
+
+for (
+  const [label, kind] of [
+    ["a kind with no template", { kind: NO_TEMPLATE_KIND }],
+    ["a hotel kind", { kind: HOTEL_KIND }],
+    ["kind null", { kind: null }],
+    ["no kind key", {}],
+  ] as [string, FlightKeys][]
+) {
+  Deno.test(`CAL-141 AC-1: an event that is not a flight and has no From has NO from key (not "" either): ${label}`, () => {
+    for (
+      const [detailsLabel, details] of [
+        ["details null", { details: null }],
+        ["details {}", { details: {} }],
+        ["no details key", {}],
+      ] as [string, FlightKeys][]
+    ) {
+      const p = payloadFor(flightRow({ ...details, ...kind }));
+      assertEquals(fromKey(p), NO_FROM_KEY, `${label}, ${detailsLabel}`);
+    }
+  });
+}
+
+Deno.test("CAL-141 AC-1: a flight with a From and no To carries from, and location null as CAL-125 sends it (null and \"\")", () => {
+  for (const location of [null, ""]) {
+    const p = payloadFor(
+      flightRow({ details: { from: "SFO" }, kind: FLIGHT_KIND }, { location }),
+    );
+    assertEquals(fromKey(p), carries("SFO"), `location ${location}`);
+    assertEquals(p.location, null, `location ${JSON.stringify(location)}`);
+  }
+});
+
+Deno.test("CAL-141 AC-1: a flight with a To and no From carries from \"\" beside its location; with neither, from \"\" and location null", () => {
+  const toOnly: PushPayload & { from: string } = {
+    eventId: "evt-r-flight",
+    title: "Flight to New York",
+    startsAt: "2026-11-03T09:10:00+00:00",
+    allDay: false,
+    location: "JFK",
+    startTz: null,
+    from: "",
+  };
+  assertEquals(payloadFor(flightRow({ details: {}, kind: FLIGHT_KIND })), toOnly);
+  assertEquals(
+    payloadFor(flightRow({ details: {}, kind: FLIGHT_KIND }, { location: null })),
+    { ...toOnly, location: null },
+  );
+});
+
+Deno.test("CAL-141 AC-1: an all-day flight carries from too, undated (v1) and dated (CAL-125)", () => {
+  const undated = payloadFor(
+    flightRow({ details: { from: "SFO" }, kind: FLIGHT_KIND }, {
+      all_day: true,
+    }),
+  );
+  assertEquals(undated.allDay, true);
+  assertEquals(fromKey(undated), carries("SFO"), "undated all-day");
+  const dated = payloadFor(
+    flightRow({ details: { from: "SFO" }, kind: FLIGHT_KIND }, {
+      all_day: true,
+      starts_at: "2026-11-03T00:00:00+00:00",
+      start_date: "2026-11-03",
+      start_tz: "UTC",
+    }),
+  );
+  assertEquals(dated.startDate, "2026-11-03");
+  assertEquals(fromKey(dated), carries("SFO"), "dated all-day");
+});
+
+Deno.test("CAL-141 AC-1 (routed): the candidates read's details and kind reach deps.sendPush - a flight carries from, a hotel holding a From and a kindless event do not", async () => {
+  const flight = flightRow({ details: { from: "SFO" }, kind: FLIGHT_KIND });
+  const hotel = flightRow(
+    { details: { from: "SFO" }, kind: HOTEL_KIND },
+    { title: "Hotel", location: "Midtown" },
+    "r-hotel",
+  );
+  const plain = flightRow({}, { title: "Dentist", location: null }, "r-plain");
+  const w = world({ reminders: [flight, hotel, plain] });
+  const { status, body } = await run(w);
+  assertEquals(status, 200);
+  assertEquals(body, {
+    due: 3,
+    sent: 3,
+    pruned: 0,
+    failed: 0,
+    materialised: 0,
+  });
+  const expected: PushPayload & { from: string } = {
+    eventId: "evt-r-flight",
+    title: "Flight to New York",
+    startsAt: "2026-11-03T09:10:00+00:00",
+    allDay: false,
+    location: "JFK",
+    startTz: null,
+    from: "SFO",
+  };
+  assertEquals(w.pushes.map((p) => p.payload.eventId), [
+    "evt-r-flight",
+    "evt-r-hotel",
+    "evt-r-plain",
+  ]);
+  assertEquals(w.pushes[0]!.payload, expected);
+  assertEquals(fromKey(w.pushes[1]!.payload), NO_FROM_KEY, "the hotel");
+  assertEquals(fromKey(w.pushes[2]!.payload), NO_FROM_KEY, "the kindless event");
+});
+
+// ---------------------------------------------------------------- AC-4, plan then payloadForOccurrence
+
+/** The occurrence date every AC-4 row is about: Tuesday, due at NOW. */
+const D = "2026-11-03";
+
+/**
+ * Daily "Flight to New York" 09:10-10:00Z to JFK from Monday 2 November, its
+ * details {from: "SFO"} on a flight kind, with Tuesday (D) and Wednesday
+ * materialised at 10 minutes: at NOW Tuesday's row fires 09:00 (due), as
+ * S_DUE's does.
+ */
+function flightSeries(
+  overrides: OverrideRow[] = [],
+  keys: FlightKeys = { details: { from: "SFO" }, kind: FLIGHT_KIND },
+): SeriesRow {
+  return withKeys(
+    seriesRow({
+      id: "s-flight",
+      title: "Flight to New York",
+      starts_at: "2026-11-02T09:10:00+00:00",
+      ends_at: "2026-11-02T10:00:00+00:00",
+      location: "JFK",
+      reminders: [
+        tmpl("t-flight", 30),
+        mat("m-tue", D, 10),
+        mat("m-wed", "2026-11-04", 10),
+      ],
+      event_overrides: overrides,
+    }),
+    keys,
+  );
+}
+
+function occurrencePayload(series: SeriesRow, id = "m-tue"): PushPayload {
+  const c = plan([series], NOW).candidates.find((x) => x.id === id);
+  assert(c !== undefined, `plan gave no candidate ${id}`);
+  return payloadForOccurrence(c);
+}
+
+for (
+  const [label, series, expected] of [
+    ["no override row for D", flightSeries(), carries("SFO")],
+    [
+      'an override with details {from: "OAK"}, kind_id null',
+      flightSeries([withKeys(ovr(D), { details: { from: "OAK" } })]),
+      carries("OAK"),
+    ],
+    [
+      "an override with details null that changed another field (the title)",
+      flightSeries([
+        withKeys(ovr(D, { title: "Flight to Newark" }), { details: null }),
+      ]),
+      carries("SFO"),
+    ],
+    [
+      "an override with details {} (replaces the series' object whole: no From)",
+      flightSeries([withKeys(ovr(D), { details: {} })]),
+      carries(""),
+    ],
+    [
+      'an override with details {from: "OAK"} that moves the occurrence to a hotel kind',
+      flightSeries([
+        withKeys(ovr(D, { kind_id: "kind-hotel" }), {
+          details: { from: "OAK" },
+          kind: HOTEL_KIND,
+        }),
+      ]),
+      NO_FROM_KEY,
+    ],
+    [
+      "a series of a kind with no template, an override with details null that moves the occurrence to a flight kind",
+      flightSeries([
+        withKeys(ovr(D, { kind_id: "kind-flight" }), {
+          details: null,
+          kind: FLIGHT_KIND,
+        }),
+      ], { details: { from: "SFO" }, kind: NO_TEMPLATE_KIND }),
+      carries("SFO"),
+    ],
+    [
+      "an override that sets kind_id but whose kind embed came back null (Block 2: not a flight)",
+      flightSeries([
+        withKeys(ovr(D, { kind_id: "kind-gone" }), {
+          details: { from: "OAK" },
+          kind: null,
+        }),
+      ]),
+      NO_FROM_KEY,
+    ],
+  ] as [string, SeriesRow, ReturnType<typeof fromKey>][]
+) {
+  Deno.test(`CAL-141 AC-4: an occurrence's reminder carries the From its override gives it: ${label}`, () => {
+    assertEquals(fromKey(occurrencePayload(series)), expected, label);
+  });
+}
+
+Deno.test("CAL-141 AC-4: the override's other field still applies beside the series' From (details null keeps the From, not the title)", () => {
+  const p = occurrencePayload(
+    flightSeries([
+      withKeys(ovr(D, { title: "Flight to Newark" }), { details: null }),
+    ]),
+  );
+  assertEquals(p.title, "Flight to Newark");
+  assertEquals(fromKey(p), carries("SFO"));
+});
+
+Deno.test("CAL-141 AC-4: a different date's override changes nothing for D - Tuesday carries the series' SFO, Wednesday its override's OAK", () => {
+  const series = flightSeries([
+    withKeys(ovr("2026-11-04"), { details: { from: "OAK" } }),
+  ]);
+  assertEquals(fromKey(occurrencePayload(series, "m-tue")), carries("SFO"));
+  assertEquals(fromKey(occurrencePayload(series, "m-wed")), carries("OAK"));
+});
+
+Deno.test("CAL-141 AC-4 (routed): an override that changed Tuesday's From to OAK - the series read's details and kind reach deps.sendPush as from OAK", async () => {
+  const w = world({
+    series: [flightSeries([withKeys(ovr(D), { details: { from: "OAK" } })])],
+  });
+  const { status, body } = await run(w);
+  assertEquals(status, 200);
+  assertEquals(body, {
+    due: 1,
+    sent: 1,
+    pruned: 0,
+    failed: 0,
+    materialised: 0,
+  });
+  const expected: PushPayload & { from: string } = {
+    eventId: "s-flight",
+    title: "Flight to New York",
+    startsAt: "2026-11-03T09:10:00.000Z",
+    allDay: false,
+    location: "JFK",
+    startTz: "UTC",
+    from: "OAK",
+  };
+  assertEquals(w.pushes.map((p) => p.payload), [expected]);
+  assertEquals(patches(w), [patchKey("m-tue")]);
 });

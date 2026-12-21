@@ -12,6 +12,7 @@ import {
   type Series,
 } from "../../../shared/recurrence.ts";
 import { isZone } from "../../../shared/zone.ts";
+import { eventFieldsFor } from "../../../shared/kindTemplates.ts";
 
 /** AC-1: "the next 48 hours". */
 export const LOOKAHEAD_MS = 48 * 3_600_000;
@@ -40,6 +41,10 @@ export type OverrideRow = {
   start_date?: string | null;
   end_date?: string | null;
   start_tz?: string | null;
+  /** jsonb; an object replaces the series' details whole (CAL-141 Block 2). */
+  details?: unknown;
+  /** The embedded kind; read only when kind_id is set. */
+  kind?: KindRef | null;
 };
 /** One row of the series read (Block 4), PostgREST shape. */
 export type SeriesRow = {
@@ -58,6 +63,9 @@ export type SeriesRow = {
   start_date?: string | null;
   end_date?: string | null;
   start_tz?: string | null;
+  /** jsonb */
+  details?: unknown;
+  kind?: KindRef | null;
 };
 export type NewReminder = {
   event_id: string;
@@ -72,6 +80,8 @@ export type OccurrenceReminder = {
   occurrence: Occurrence;
   /** Block 0's zone of this occurrence. `plan` always sets it. */
   startTz?: string | null;
+  /** The occurrence's From ("" when it has none). Present ONLY when its kind is a flight; otherwise the key is absent. */
+  from?: string;
 };
 export type Plan = {
   inserts: NewReminder[];
@@ -110,6 +120,29 @@ export function zoneOf(
 ): string | null {
   const first = candidates.find((c) => c !== null && c !== undefined);
   return isZone(first) ? first : null;
+}
+
+/** The embedded kind of an event or an override row. */
+export type KindRef = { template: string | null; deleted_at: string | null };
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null;
+
+/** The `from` a reminder carries: a string ("" included) for a flight, null for
+ *  anything else (CAL-141 Block 2). The registry decides what a flight is; a
+ *  removed kind is not one. The From is sent verbatim. */
+export function flightFrom(
+  details: unknown,
+  kind: KindRef | null | undefined,
+): string | null {
+  const flight = kind !== null && kind !== undefined &&
+    kind.deleted_at === null &&
+    eventFieldsFor(kind.template).includes("from");
+  const raw = isObject(details) && !Array.isArray(details)
+    ? details.from
+    : undefined;
+  const from = typeof raw === "string" ? raw : "";
+  return flight ? from : null;
 }
 
 /** null = keep the series value. */
@@ -184,22 +217,26 @@ export function plan(rows: readonly SeriesRow[], now: Date): Plan {
         });
       }
     }
-    const overrideTz = new Map<string, string | null | undefined>();
-    for (const o of row.event_overrides) {
-      overrideTz.set(o.occurrence_date, o.start_tz);
-    }
+    const overrides = new Map<string, OverrideRow>();
+    for (const o of row.event_overrides) overrides.set(o.occurrence_date, o);
     for (const r of row.reminders) {
       if (r.occurrence_date === null || r.deleted_at !== null) continue;
       const occurrence = byDate.get(r.occurrence_date);
       if (occurrence === undefined) continue;
+      const o = overrides.get(r.occurrence_date);
+      // CAL-141 Block 2: an override's details object replaces the series' whole;
+      // its kind counts whenever it set kind_id, even if the embed is null.
+      const from = flightFrom(
+        isObject(o?.details) ? o.details : row.details,
+        o !== undefined && o.kind_id !== null ? o.kind : row.kind,
+      );
       out.candidates.push({
         id: r.id,
         minutes_before: r.minutes_before,
         sent_at: r.sent_at,
         occurrence,
-        startTz: zoneOf(
-          overrideTz.get(r.occurrence_date) ?? row.start_tz ?? recurrence.tz,
-        ),
+        startTz: zoneOf(o?.start_tz ?? row.start_tz ?? recurrence.tz),
+        ...(from === null ? {} : { from }),
       });
     }
   }
