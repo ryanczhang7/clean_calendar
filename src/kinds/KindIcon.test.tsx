@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { toKind } from "../data/rows";
+import { kindRowFull, kindRowNulls } from "../test/rows-fixtures";
 import { ICON_KEYS, ICONS } from "./icons";
 import { KindIcon, type KindIconProps } from "./KindIcon";
 
@@ -252,6 +254,51 @@ describe("a key outside the set renders nothing (AC-3)", () => {
         }).not.toThrow();
       }
       expect(rendered).toEqual(["", "", ""]);
+      expect(errors).not.toHaveBeenCalled();
+      expect(warnings).not.toHaveBeenCalled();
+    },
+  );
+});
+
+// CAL-145 AC-4, Contract Block 5: the stored key, mapped to a Kind by toKind,
+// is what KindIcon is given. Each case asserts the stored key on the Kind AND
+// what is drawn, in one test, so the key half fails while the mapper does not
+// carry `icon`. The "draws nothing" half of an unknown key is CAL-144's guard,
+// and passes on arrival; DV-2 earns it. KindIcon.tsx is not edited here.
+describe("a kind's stored icon key, mapped to a Kind, is what draws (CAL-145 AC-4)", () => {
+  it("a row with icon cake (on a kind named Work) maps to a Kind with icon cake, drawn as exactly one cake svg", () => {
+    const kind = toKind(kindRowFull);
+    expect(kind.icon).toBe("cake");
+    const { container } = render(<KindIcon iconKey={kind.icon} />);
+    expect(container.children.length).toBe(1);
+    expect(container.querySelectorAll('svg[data-icon="cake"]').length).toBe(1);
+  });
+
+  it("a row with icon null maps to a Kind holding null under its own key, drawn as nothing", () => {
+    const kind = toKind(kindRowNulls);
+    expect(Object.hasOwn(kind, "icon")).toBe(true);
+    expect(kind.icon).toBeNull();
+    const { container } = render(<KindIcon iconKey={kind.icon} />);
+    expect(container.innerHTML).toBe("");
+  });
+
+  it.each([
+    ["rocket (a real Lucide name that is not one of the forty)", "rocket"],
+    ["Plane (a key in the wrong case)", "Plane"],
+    ["the empty string", ""],
+  ])(
+    "a row with icon %s keeps the key exactly as written on the Kind, and draws nothing without throwing or logging",
+    (_label, stored) => {
+      const errors = vi.spyOn(console, "error");
+      const warnings = vi.spyOn(console, "warn");
+      const kind = toKind({ ...kindRowFull, icon: stored });
+      expect(Object.hasOwn(kind, "icon")).toBe(true);
+      expect(kind.icon).toBe(stored);
+      let html: string | null = null;
+      expect(() => {
+        html = render(<KindIcon iconKey={kind.icon} />).container.innerHTML;
+      }).not.toThrow();
+      expect(html).toBe("");
       expect(errors).not.toHaveBeenCalled();
       expect(warnings).not.toHaveBeenCalled();
     },

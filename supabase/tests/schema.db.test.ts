@@ -66,6 +66,8 @@ const COLUMNS: Record<(typeof ALL_TABLES)[number], Col[]> = {
     ["deleted_at", TS, "YES"],
     // CAL-135 Block 1 (migration 0007): the kind's booking type, expand-only.
     ["template", TEXT, "YES"],
+    // CAL-145 Block 1 (migration 0008): the kind's icon key, expand-only.
+    ["icon", TEXT, "YES"],
   ],
   events: [
     ...COMMON,
