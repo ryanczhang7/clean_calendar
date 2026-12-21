@@ -46,6 +46,10 @@ export const kindRowFull: KindRow = {
   // CAL-137 Block 7: a template the name does not suggest, so a mapper that
   // reconstructed it from the name ("Work") could not pass.
   template: "flight",
+  // CAL-145 Block 7: an icon neither the name ("Work", whose default is
+  // `briefcase`) nor the booking type suggests, so a mapper that
+  // reconstructed it from either could not pass.
+  icon: "cake",
 };
 
 export const kindFull: Kind = {
@@ -59,6 +63,7 @@ export const kindFull: Kind = {
   createdAt: CREATED_AT,
   updatedAt: UPDATED_AT,
   template: "flight",
+  icon: "cake",
 };
 
 export const kindRowNulls: KindRow = {
@@ -72,6 +77,7 @@ export const kindRowNulls: KindRow = {
   created_at: "2026-09-30T23:59:59.000001+00:00",
   updated_at: "2026-10-02T12:00:00.5+00:00",
   template: null,
+  icon: null,
 };
 
 export const kindNulls: Kind = {
@@ -85,6 +91,7 @@ export const kindNulls: Kind = {
   createdAt: "2026-09-30T23:59:59.000001+00:00",
   updatedAt: "2026-10-02T12:00:00.5+00:00",
   template: null,
+  icon: null,
 };
 
 // --- events ----------------------------------------------------------------

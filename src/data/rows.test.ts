@@ -786,7 +786,8 @@ describe("dates and zones map between a row and an EventOverride (CAL-119 AC-1)"
 // that read the name could not pass); the series carries {from: "SFO"} and its
 // override {from: "LAX"} (so an override that took its series' could not).
 
-const KIND_V1_FIELDS = ["template"] as const;
+// CAL-145 Block 7: a v1-shaped kind names neither later column.
+const KIND_V1_FIELDS = ["template", "icon"] as const;
 const DETAILS = ["details"] as const;
 
 /** Details deeper than one key, so "carried whole" is not one string compare. */
@@ -1090,4 +1091,122 @@ describe("a booking type the registry does not know is kept, and the kind behave
       );
     },
   );
+});
+
+// --- CAL-145: a kind's icon key ----------------------------------------------
+//
+// Contract Blocks 5 and 7, AC-4. MECHANICAL, CAL-119's rule again: `undefined`
+// is "not mentioned" and makes no key; `null` and a value are carried as they
+// are. "Kept as written" is string identity: no trim, no case change, no check
+// against the forty keys (rows.ts does not know them). The fixtures:
+// kindRowFull is named "Work" and carries "cake", where the design's default
+// for "Work / meetings" is "briefcase", so a mapper that read the name, the
+// booking type or DEFAULT_KINDS could not pass.
+
+/** Keys the icon set does not have: a real Lucide name, a case, the empty string. */
+const UNKNOWN_ICONS = ["rocket", "Plane", ""] as const;
+
+describe("a kind's icon maps between a row and a Kind and back (CAL-145 AC-4)", () => {
+  test("toKind carries icon exactly as the row has it: cake on a kind named Work", () => {
+    const kind = toKind(kindRowFull);
+    expect(kind.icon).toBe("cake");
+    expect(kind).toStrictEqual(kindFull);
+  });
+
+  test("toKind carries a null icon as null, under its own key", () => {
+    const kind = toKind(kindRowNulls);
+    expect(Object.hasOwn(kind, "icon")).toBe(true);
+    expect(kind.icon).toBeNull();
+  });
+
+  test("toKind does not reconstruct an icon from the name: a default row named Flights with icon null maps to null, under its own key", () => {
+    const kind = toKind({
+      ...kindRowNulls,
+      name: "Flights",
+      is_default: true,
+      template: "flight",
+      icon: null,
+    });
+    expect(Object.hasOwn(kind, "icon")).toBe(true);
+    expect(kind.icon).toBeNull();
+  });
+
+  test.each([
+    ["cake", kindRowFull],
+    ["null", kindRowNulls],
+  ])(
+    "a kind row with icon %s survives fromKind(toKind(row)) with icon among its columns",
+    (_, row) => {
+      const back = fromKind(toKind(row));
+      expect(Object.hasOwn(back, "icon")).toBe(true);
+      expect(back.icon).toBe(row.icon);
+      expect(roundTripMismatches(row, back, [])).toStrictEqual([]);
+    },
+  );
+
+  test.each(UNKNOWN_ICONS)(
+    "a row with icon %j, a key the icon set does not have, maps to a Kind holding exactly that string, every other field mapped",
+    (icon) => {
+      expect(toKind({ ...kindRowFull, icon })).toStrictEqual({
+        ...kindFull,
+        icon,
+      });
+    },
+  );
+
+  test.each(UNKNOWN_ICONS)(
+    "a kind with icon %j survives fromKind(toKind(row)): the unknown string is written back as it came",
+    (icon) => {
+      const row = { ...kindRowFull, icon };
+      const back = fromKind(toKind(row));
+      expect(back.icon).toBe(icon);
+      expect(roundTripMismatches(row, back, [])).toStrictEqual([]);
+    },
+  );
+
+  test("fromKind writes a Kind that has no icon key as a full row with icon null, its template kept", () => {
+    const row = fromKind(without(kindFull, ["icon"]));
+    expect(Object.hasOwn(row, "icon")).toBe(true);
+    expect(row.icon).toBeNull();
+    expect(row.template).toBe("flight");
+  });
+
+  test("fromNewKind writes the icon it is given, a null included, and the client's id beside it", () => {
+    expect(fromNewKind(kindFull)).toMatchObject({ icon: "cake" });
+    const body = fromNewKind(kindNulls, "client-chosen-id");
+    expect(Object.hasOwn(body, "icon")).toBe(true);
+    expect(body).toMatchObject({ id: "client-chosen-id", icon: null });
+  });
+
+  test("fromNewKind of a kind that names a template and no icon writes the template and no icon column, key for key", () => {
+    expect(fromNewKind(kindFull)).toMatchObject({ icon: "cake" });
+    expect(Object.keys(fromNewKind(without(kindFull, ["icon"])))).toStrictEqual(
+      [
+        "name",
+        "color_light",
+        "color_dark",
+        "sort_order",
+        "is_default",
+        "template",
+      ],
+    );
+    expect(
+      Object.hasOwn(fromNewKind({ ...kindFull, icon: undefined }), "icon"),
+    ).toBe(false);
+  });
+
+  test("a kinds patch naming icon writes it; icon null writes null", () => {
+    expect(fromKindPatch({ icon: "cake" })).toStrictEqual({ icon: "cake" });
+    expect(fromKindPatch({ icon: null })).toStrictEqual({ icon: null });
+  });
+
+  test("renaming a kind sends no icon: a patch that does not name it, or names it undefined, has no such key", () => {
+    expect(fromKindPatch({ icon: "plane" })).toStrictEqual({ icon: "plane" });
+    expect(fromKindPatch({ name: "Air travel" })).toStrictEqual({
+      name: "Air travel",
+    });
+    expect(
+      fromKindPatch({ name: "Air travel", icon: undefined }),
+    ).toStrictEqual({ name: "Air travel" });
+  });
 });

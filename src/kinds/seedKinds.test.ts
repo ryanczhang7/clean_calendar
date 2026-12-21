@@ -37,27 +37,30 @@ function seededRows(): Kind[] {
 // the fourth column is each kind's booking type, read out of
 // kinds-palette.md, "v2 (2026-12-03)" - Movies, Flights and Hotel stays carry
 // one, the other eight carry null.
+// CAL-145 AC-5, Block 6: the fifth column is each kind's icon key, read out
+// of kind-icons.md, "Defaults for the eleven seeded kinds".
 const ELEVEN = (
   [
-    ["Movies", "#7E3FB8", "#CFA8F0", "movie"],
-    ["Entertainment", "#BD8200", "#F5CC6A", null],
-    ["Flights", "#0B6E80", "#7AD4E4", "flight"],
-    ["Hotel stays", "#5147C9", "#B3AEF7", "hotel"],
-    ["Other travel", "#0D7265", "#74D3C2", null],
-    ["Restaurant reservations", "#BF4A17", "#F5A47C", null],
-    ["Birthdays", "#C2185B", "#F39BBE", null],
-    ["Gym", "#2E7D32", "#9BD69B", null],
-    ["Work / meetings", "#2A5BD7", "#A3C0FA", null],
-    ["Appointments", "#7D5234", "#D8B297", null],
-    ["Social / personal", "#5E7114", "#C9D66B", null],
+    ["Movies", "#7E3FB8", "#CFA8F0", "movie", "clapperboard"],
+    ["Entertainment", "#BD8200", "#F5CC6A", null, "ticket"],
+    ["Flights", "#0B6E80", "#7AD4E4", "flight", "plane"],
+    ["Hotel stays", "#5147C9", "#B3AEF7", "hotel", "bed"],
+    ["Other travel", "#0D7265", "#74D3C2", null, "train"],
+    ["Restaurant reservations", "#BF4A17", "#F5A47C", null, "utensils"],
+    ["Birthdays", "#C2185B", "#F39BBE", null, "cake"],
+    ["Gym", "#2E7D32", "#9BD69B", null, "dumbbell"],
+    ["Work / meetings", "#2A5BD7", "#A3C0FA", null, "briefcase"],
+    ["Appointments", "#7D5234", "#D8B297", null, "stethoscope"],
+    ["Social / personal", "#5E7114", "#C9D66B", null, "users"],
   ] as const
-).map(([name, colorLight, colorDark, template], i) => ({
+).map(([name, colorLight, colorDark, template, icon], i) => ({
   name,
   colorLight,
   colorDark,
   sortOrder: i + 1,
   isDefault: true,
   template,
+  icon,
 }));
 
 type Fake = {
