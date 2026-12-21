@@ -11,6 +11,8 @@
 
 import { bearer, jsonResponse } from "../_shared/owner.ts";
 import {
+  flightFrom,
+  type KindRef,
   type OccurrenceReminder,
   plan,
   type SeriesRow,
@@ -34,6 +36,8 @@ export type PushPayload = {
   startTz: string | null;
   /** `YYYY-MM-DD`. Present ONLY on a dated reminder; otherwise the key is absent. */
   startDate?: string;
+  /** A flight's From, verbatim; "" when the flight has none. Present for EVERY flight; for any other event the key is absent. */
+  from?: string;
 };
 export type PushOutcome =
   | { status: "sent" }
@@ -51,6 +55,9 @@ export type ReminderRow = {
     location: string | null;
     start_date?: string | null;
     start_tz?: string | null;
+    /** jsonb */
+    details?: unknown;
+    kind?: KindRef | null;
   };
 };
 export type SendDeps = {
@@ -179,6 +186,11 @@ function withDates(
   };
 }
 
+/** CAL-141 Block 3: a string, "" included, is sent as the `from` key (its
+ *  presence says "a flight"); null or undefined sends no key at all. */
+const fromKey = (from: string | null | undefined): { from?: string } =>
+  typeof from === "string" ? { from } : {};
+
 export function payloadFor(row: ReminderRow): PushPayload {
   return withDates(
     {
@@ -187,6 +199,7 @@ export function payloadFor(row: ReminderRow): PushPayload {
       startsAt: row.event.starts_at,
       allDay: row.event.all_day,
       location: row.event.location === "" ? null : row.event.location,
+      ...fromKey(flightFrom(row.event.details, row.event.kind)),
     },
     zoneOf(row.event.start_tz),
     rowDated(row),
@@ -209,6 +222,7 @@ export function payloadForOccurrence(c: OccurrenceReminder): PushPayload {
       startsAt: c.occurrence.startsAt.toISOString(),
       allDay: c.occurrence.allDay,
       location: c.occurrence.location === "" ? null : c.occurrence.location,
+      ...fromKey(c.from),
     },
     c.startTz ?? null,
     occurrenceDated(c),
@@ -217,13 +231,13 @@ export function payloadForOccurrence(c: OccurrenceReminder): PushPayload {
 
 /** CAL-029 Block 4 step 1, the query string from `select=`: GET `${base}/events?${SERIES_QUERY}`. */
 export const SERIES_QUERY =
-  "select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence,start_date,end_date,start_tz," +
+  "select=id,title,kind_id,starts_at,ends_at,all_day,location,notes,recurrence,start_date,end_date,start_tz,details,kind:kinds(template,deleted_at)," +
   "reminders(id,minutes_before,sent_at,occurrence_date,deleted_at)," +
-  "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes,start_date,end_date,start_tz)" +
+  "event_overrides(occurrence_date,cancelled,title,kind_id,starts_at,ends_at,all_day,location,notes,start_date,end_date,start_tz,details,kind:kinds(template,deleted_at))" +
   "&deleted_at=is.null&recurrence=not.is.null";
 
 const CANDIDATES_QUERY =
-  "select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location,start_date,start_tz)" +
+  "select=id,minutes_before,sent_at,event:events!inner(id,title,starts_at,all_day,location,start_date,start_tz,details,kind:kinds(template,deleted_at))" +
   "&deleted_at=is.null&occurrence_date=is.null&event.deleted_at=is.null&event.recurrence=is.null";
 
 /** GET a JSON array, or null on a non-2xx, a throw or a non-array body. */
