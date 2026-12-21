@@ -105,14 +105,14 @@ isOneToOne: false
                   ]
                 },"kinds": {
                   Row: {
-                    "color_dark": string,"color_light": string,"created_at": string,"deleted_at": string | null,"id": string,"is_default": boolean,"name": string,"sort_order": number,"template": string | null,"updated_at": string
+                    "color_dark": string,"color_light": string,"created_at": string,"deleted_at": string | null,"icon": string | null,"id": string,"is_default": boolean,"name": string,"sort_order": number,"template": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "color_dark": string,"color_light": string,"created_at"?: string,"deleted_at"?: string | null,"id"?: string,"is_default"?: boolean,"name": string,"sort_order"?: number,"template"?: string | null,"updated_at"?: string
+                    "color_dark": string,"color_light": string,"created_at"?: string,"deleted_at"?: string | null,"icon"?: string | null,"id"?: string,"is_default"?: boolean,"name": string,"sort_order"?: number,"template"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "color_dark"?: string,"color_light"?: string,"created_at"?: string,"deleted_at"?: string | null,"id"?: string,"is_default"?: boolean,"name"?: string,"sort_order"?: number,"template"?: string | null,"updated_at"?: string
+                    "color_dark"?: string,"color_light"?: string,"created_at"?: string,"deleted_at"?: string | null,"icon"?: string | null,"id"?: string,"is_default"?: boolean,"name"?: string,"sort_order"?: number,"template"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     

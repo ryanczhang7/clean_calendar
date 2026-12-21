@@ -30,6 +30,11 @@ export type Kind = {
    *  "none"; an absent key is a kind built by code that does not know the
    *  field - a reader treats it as null. */
   template?: string | null;
+  /** CAL-145 Block 5. The icon key exactly as the server wrote it, not an
+   *  `IconKey`: a key the set does not have is kept, and `KindIcon` draws
+   *  nothing for it. `null` is "no icon"; an absent key is a kind built by
+   *  code that does not know the field - a reader treats it as null. */
+  icon?: string | null;
 };
 
 /** CAL-137 Block 2. A row's `details` as stored: a JSON object, keys not
@@ -137,9 +142,10 @@ export type EventOverridePatch = Partial<NewEventOverride>;
 export type ReminderPatch = Partial<Pick<NewReminder, "minutesBefore">>;
 
 type Bookkeeping = "id" | "created_at" | "updated_at" | "deleted_at";
-// CAL-137 Block 2: the columns they had required, the new one optional.
-export type KindInsert = Omit<KindRow, Bookkeeping | "template"> &
-  Partial<Pick<KindRow, "template">>;
+// CAL-137 Block 2: the columns they had required, the new one optional;
+// CAL-145 Block 5: `icon` joins it.
+export type KindInsert = Omit<KindRow, Bookkeeping | "template" | "icon"> &
+  Partial<Pick<KindRow, "template" | "icon">>;
 // CAL-119 Block 2: the v1 columns required, the four new columns optional;
 // CAL-137 Block 2: `details` joins them.
 type DateZoneCols = "start_date" | "end_date" | "start_tz" | "end_tz";
@@ -258,6 +264,8 @@ export function toKind(row: KindRow): Kind {
   };
   // CAL-137 Block 3: the string exactly as written; no check, no case change.
   put(kind, "template", row.template);
+  // CAL-145 Block 5: the same rule for the icon key.
+  put(kind, "icon", row.icon);
   return kind;
 }
 
@@ -274,6 +282,7 @@ export function fromNewKind(
     is_default: kind.isDefault,
   };
   put(row, "template", kind.template);
+  put(row, "icon", kind.icon);
   return id === undefined ? row : { id, ...row };
 }
 
@@ -282,6 +291,7 @@ export function fromKind(kind: Kind): KindRow {
     id: kind.id,
     ...fromNewKind(kind),
     template: kind.template ?? null,
+    icon: kind.icon ?? null,
     deleted_at: kind.deletedAt,
     created_at: kind.createdAt,
     updated_at: kind.updatedAt,
@@ -296,6 +306,7 @@ export function fromKindPatch(patch: KindPatch): Partial<KindRow> {
   put(out, "sort_order", patch.sortOrder);
   put(out, "is_default", patch.isDefault);
   put(out, "template", patch.template);
+  put(out, "icon", patch.icon);
   return out;
 }
 
