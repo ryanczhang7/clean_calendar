@@ -2,7 +2,7 @@
 id: EPIC-12
 title: Kinds that know what they are
 status: todo
-stories: [CAL-135, CAL-136, CAL-137, CAL-138, CAL-139, CAL-140, CAL-141, CAL-142, CAL-143]
+stories: [CAL-135, CAL-136, CAL-137, CAL-138, CAL-139, CAL-140, CAL-141, CAL-142, CAL-143, CAL-173, CAL-174]
 ---
 
 ## Goal
@@ -28,6 +28,8 @@ Sharing a flight confirmation produces a review screen with From, To, both times
 - CAL-141 - A flight's reminder says its route
 - CAL-142 - Capture returns each booking type's details and a flight's From
 - CAL-143 - Captured details appear on the review screen and are written into Notes
+- CAL-173 - A flight's To says it was the Location, the kind editor warns about existing events, and a conflict names From (after CAL-139; its PO decisions 5 and 6)
+- CAL-174 - A flight's time zones are labelled Departure and Arrival (after CAL-139; its PO decision 7)
 
 ## Deliberately not in this epic
 

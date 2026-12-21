@@ -4,10 +4,12 @@ import {
   format,
   startOfDay,
 } from "date-fns";
+import { eventFieldsFor } from "../../shared/kindTemplates";
 import { isDated } from "../../shared/recurrence";
 import { instantToWall, isZone, wallToInstant } from "../../shared/zone";
 import type {
   Event,
+  EventDetails,
   EventPatch,
   Kind,
   NewEvent,
@@ -45,6 +47,8 @@ export type EventFormValue = {
   startTz?: string | null;
   /** The same for `endDate`/`endTime`. */
   endTz?: string | null;
+  /** CAL-139. A flight's departure place (`details.from`). Absent reads as "". */
+  from?: string;
 };
 
 export type RepeatFreq = "none" | "daily" | "weekly" | "monthly" | "yearly";
@@ -188,6 +192,7 @@ export function newEventValue(
     ...NO_REPEAT,
     startTz: zone,
     endTz: zone,
+    from: "",
   };
   if (allDay) {
     const day = format(start, DATE);
@@ -239,7 +244,32 @@ export function valueFromEvent(event: Event): EventFormValue {
     ...repeatOf(event.recurrence),
     startTz,
     endTz,
+    from: fromOf(event.details),
   };
+}
+
+/** CAL-139 Block 1. The stored From: `details.from` when it is a string, else "". */
+export function fromOf(details: EventDetails | null | undefined): string {
+  const from = details?.from;
+  return typeof from === "string" ? from : "";
+}
+
+/** CAL-139 Block 1. True when the kind's booking type adds the From field;
+ *  decided by the template, never the kind's name. `undefined` is false. */
+export function hasFromField(
+  kind: Pick<Kind, "template"> | undefined,
+): boolean {
+  return eventFieldsFor(kind?.template).includes("from");
+}
+
+/** CAL-139 Block 4. Notes after "Add to notes": "From: <from>" after one
+ *  blank line, unless the notes' last line is already that line. */
+export function addFromToNotes(notes: string, from: string): string {
+  const line = `From: ${from.trim()}`;
+  const base = notes.trimEnd();
+  if (base === "") return line;
+  if (base.split("\n").at(-1) === line) return notes;
+  return `${base}\n\n${line}`;
 }
 
 function repeatOf(recurrence: Recurrence | null): RepeatPart {
@@ -409,7 +439,29 @@ export function toNewEvent(value: EventFormValue, kindId: string): NewEvent {
     made.startDate = value.startDate;
     made.endDate = value.endDate;
   }
+  // CAL-139 Block 1: a blank From adds no `details` key at all.
+  const from = fromValue(value);
+  if (from !== "") made.details = { from };
   return made;
+}
+
+/** CAL-139 Block 1: the value's From as it would be stored, "" when blank. */
+function fromValue(value: EventFormValue): string {
+  const from = value.from ?? "";
+  return from.trim() === "" ? "" : from;
+}
+
+/** CAL-139 Block 1: the whole `details` to store, or undefined when the From
+ *  would not change. Every other key of the original is kept; a cleared From
+ *  removes the key (never `null`: on an override that means "as the series"). */
+function detailsPatch(
+  original: Event,
+  value: EventFormValue,
+): EventDetails | undefined {
+  const next = fromValue(value);
+  if (next === fromOf(original.details)) return undefined; // CAL-139 AC-7
+  const { from: _stored, ...rest } = original.details ?? {};
+  return next === "" ? rest : { ...rest, from: next };
 }
 
 /** Both of the original's dates kept by the value (CAL-121 Block 5, A.1). */
@@ -473,5 +525,8 @@ export function patchOf(original: Event, value: EventFormValue): EventPatch {
   const recurrence = recurrenceOf(value);
   if (!sameRecurrence(recurrence, original.recurrence))
     patch.recurrence = recurrence;
+  // CAL-139: From may change on one occurrence too (AC-6).
+  const details = detailsPatch(original, value);
+  if (details !== undefined) patch.details = details;
   return patch;
 }

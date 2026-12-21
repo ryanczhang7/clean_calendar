@@ -320,6 +320,8 @@ describe("proposalToFormValue: the form's first value (AC-7, Block 4)", () => {
       repeat: "none",
       repeatEnds: "never",
       repeatUntil: "",
+      // CAL-139 Block 1: the producers always carry the From key.
+      from: "",
       startTz: deviceZone(),
       endTz: deviceZone(),
     });

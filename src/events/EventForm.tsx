@@ -10,6 +10,7 @@ import {
   type EventFormValue,
   type FormErrors,
   deviceZone,
+  hasFromField,
   moveStart,
   setAllDay,
   TITLE_MAX,
@@ -18,6 +19,7 @@ import type { ReminderChoice } from "../domain/reminder";
 import { rowHelpers } from "../domain/zoneText";
 import styles from "./EventForm.module.css";
 import { KindPicker } from "./KindPicker";
+import { joinIds, PlaceFields, WarningGlyph } from "./PlaceFields";
 import { ReminderField } from "./ReminderField";
 import { RepeatField } from "./RepeatField";
 import { TimeZoneField } from "./TimeZoneField";
@@ -35,35 +37,6 @@ import { TimeZoneField } from "./TimeZoneField";
 // no `fieldStates` (the sheet) the markup is what it always was.
 
 type Marked = Exclude<FieldState, "confident">;
-
-/** A 16px triangle-bang; aria-hidden, because the helper carries the meaning. */
-function WarningGlyph(): JSX.Element {
-  return (
-    <svg
-      aria-hidden="true"
-      data-glyph="warning"
-      className={styles.glyph}
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      focusable="false"
-    >
-      <path d="M8 1.5 15 14.5H1Z" fill="currentColor" />
-      <path
-        d="M8 6v4M8 11.75v.5"
-        stroke="var(--color-surface)"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-/** The ids, space-joined; undefined when there are none. */
-function joinIds(...list: (string | undefined)[]): string | undefined {
-  const present = list.filter((id) => id !== undefined);
-  return present.length === 0 ? undefined : present.join(" ");
-}
 
 export function EventForm(props: {
   value: EventFormValue;
@@ -102,7 +75,6 @@ export function EventForm(props: {
   const ids = useId();
   const titleErrorId = `${ids}-title-error`;
   const endErrorId = `${ids}-end-error`;
-  const locationId = `${ids}-location`;
   const notesId = `${ids}-notes`;
   const startRowId = `${ids}-start-row`;
   const endRowId = `${ids}-end-row`;
@@ -294,21 +266,14 @@ export function EventForm(props: {
         />
       )}
 
-      <div className={styles.field} data-state={stateOf("location")}>
-        <label htmlFor={locationId} className={styles.label}>
-          Location
-          {glyph("location")}
-        </label>
-        <input
-          id={locationId}
-          type="text"
-          className={styles.input}
-          value={value.location}
-          aria-describedby={helperIdOf("location")}
-          onChange={(e) => set({ location: e.target.value })}
-        />
-        {helper("location")}
-      </div>
+      <PlaceFields
+        flight={hasFromField(kinds.find((k) => k.id === value.kindId))}
+        location={value.location}
+        from={value.from ?? ""}
+        notes={value.notes}
+        onChange={set}
+        state={stateOf("location")}
+      />
 
       <div className={styles.field}>
         <label htmlFor={notesId} className={styles.label}>

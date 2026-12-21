@@ -82,6 +82,7 @@ function overrideFieldsOf(patch: EventPatch): OverrideFields {
   if ("allDay" in patch) fields.allDay = patch.allDay;
   if ("location" in patch) fields.location = patch.location;
   if ("notes" in patch) fields.notes = patch.notes;
+  if ("details" in patch) fields.details = patch.details; // CAL-139 AC-6
   return fields;
 }
 

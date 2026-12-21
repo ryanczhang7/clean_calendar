@@ -456,6 +456,15 @@ for the rule's shape, which matters because the calendar's expansion has no
   an event's kind, or a kind's booking type, moves and loses nothing. `details`
   is kept on an event whose kind is no longer a flight, hidden, with an "Add
   to notes" offer.
+- **How `details` is written and overridden (CAL-139).** A save that leaves
+  From as it was names no `details` key. One that changes it writes the
+  whole object: the row's other keys kept, `from` set, or the key removed
+  when From was cleared, so a cleared From is `{}` and never `null`. On an
+  override `null` means "as the series", and an override whose `details` is
+  an object **replaces the series' object whole** for that occurrence; keys
+  are not merged between the two. With one key that is exact. A second key
+  in `details` would have to decide whether it rides along or merges, and
+  this is where that decision is recorded.
 - **A `Kind` holds `template` as the server's string** and every reader asks
   the registry, so a value the registry does not know is kept (on the `Kind`
   and in the cache) and reads as none (CAL-137).

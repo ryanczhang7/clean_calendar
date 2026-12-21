@@ -3384,3 +3384,223 @@ describe("CAL-123 the Time zone group in the sheet (Block 6)", {
     });
   });
 });
+
+// CAL-139 Contract, Blocks 1, 5 and 6 at the sheet (AC-2 through the form,
+// AC-6, and the dirty check behind "Discard changes?"). The flight kind is
+// "Kind 8" with the flight template - never a kind named "Flight(s)" (Block
+// 0). MECHANICAL: the createEvent argument and the setOverride call are
+// pinned exactly. The scope flow reuses CAL-025's measured budget, 15 s; the
+// file's hooks are synchronous localStorage and mock resets.
+
+const FLIGHT_KIND = kind(8, "Kind 8", { template: "flight" });
+const FLIGHT_KINDS = snapshot([FLIGHT_KIND, GYM, MOVIES]);
+
+describe("CAL-139 AC-2 through the sheet: From and To typed on a flight kind reach createEvent (Block 7)", {
+  timeout: SCOPE_FLOW_TIMEOUT_MS,
+}, () => {
+  it("a new event on Kind 8, From SFO and To JFK typed: createEvent once with location JFK and details { from: SFO }", async () => {
+    await zoned("America/Chicago", async () => {
+      const { user, actions } = await openSheet(
+        createTimed(oct(15, 14), oct(15, 15)),
+        { kinds: FLIGHT_KINDS },
+      );
+      await user.type(title(), "Flight home");
+      await user.type(screen.getByRole("textbox", { name: "From" }), "SFO");
+      await user.type(screen.getByRole("textbox", { name: "To" }), "JFK");
+      expect(screen.queryByRole("textbox", { name: "Location" })).toBeNull();
+      await user.click(save());
+      expect(actions.createEvent).toHaveBeenCalledTimes(1);
+      expect(actions.createEvent.mock.calls[0]?.[0]).toStrictEqual({
+        title: "Flight home",
+        kindId: FLIGHT_KIND.id,
+        startsAt: new Date("2026-10-15T19:00:00.000Z"),
+        endsAt: new Date("2026-10-15T20:00:00.000Z"),
+        allDay: false,
+        location: "JFK",
+        notes: null,
+        origin: "manual",
+        recurrence: null,
+        captureJobId: null,
+        startTz: "America/Chicago",
+        endTz: "America/Chicago",
+        details: { from: "SFO" },
+      });
+    });
+  });
+
+  it('an existing flight with only its From edited is dirty: Close asks "Discard changes?"', async () => {
+    const flight = event({
+      title: "Flight home",
+      kindId: FLIGHT_KIND.id,
+      location: "JFK",
+      details: { from: "SFO" },
+    });
+    const { user, onClose } = await openSheet(edit(flight), {
+      kinds: FLIGHT_KINDS,
+    });
+    const from = screen.getByRole("textbox", { name: "From" });
+    expect(from).toHaveValue("SFO");
+    await user.clear(from);
+    await user.type(from, "OAK");
+    await user.click(closeButton());
+    await screen.findByRole("dialog", { name: "Discard changes?" });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("an existing flight saved after an edit to From alone: updateEvent with { details: { from: OAK } }", async () => {
+    const flight = event({
+      title: "Flight home",
+      kindId: FLIGHT_KIND.id,
+      location: "JFK",
+      details: { from: "SFO" },
+    });
+    const { user, actions } = await openSheet(edit(flight), {
+      kinds: FLIGHT_KINDS,
+    });
+    const from = screen.getByRole("textbox", { name: "From" });
+    await user.clear(from);
+    await user.type(from, "OAK");
+    await user.click(save());
+    await waitFor(() => expect(actions.updateEvent).toHaveBeenCalledTimes(1));
+    expect(actions.updateEvent.mock.calls[0]).toStrictEqual([
+      flight.id,
+      { details: { from: "OAK" } },
+      UPDATED_AT,
+    ]);
+  });
+});
+
+describe("CAL-139 AC-6: one occurrence of a repeating flight edited to a different From (Block 6)", {
+  timeout: SCOPE_FLOW_TIMEOUT_MS,
+}, () => {
+  const DEVICE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const SERIES_TOKEN = "2026-11-02T09:00:00.000042+00:00";
+  const nov = (date: number, hour = 0, minute = 0) =>
+    new Date(2026, 10, date, hour, minute);
+
+  const SERIES = event({
+    title: "Commute flight",
+    kindId: FLIGHT_KIND.id,
+    location: "JFK",
+    notes: null,
+    details: { from: "SFO" },
+    startsAt: nov(4, 9),
+    endsAt: nov(4, 10, 30),
+    recurrence: { freq: "weekly", until: null, tz: DEVICE_TZ },
+    updatedAt: SERIES_TOKEN,
+  });
+  const OCCURRENCE: Event = {
+    ...SERIES,
+    startsAt: nov(18, 9),
+    endsAt: nov(18, 10, 30),
+    occurrenceDate: "2026-11-18",
+    updatedAt: UPDATED_AT,
+  };
+
+  function fakeOverrides() {
+    const row = (fields: Partial<EventOverride>): EventOverride => ({
+      id: "20000000-0000-4000-8000-000000000001",
+      eventId: SERIES.id,
+      occurrenceDate: "2026-11-18",
+      cancelled: false,
+      title: null,
+      kindId: null,
+      startsAt: null,
+      endsAt: null,
+      allDay: null,
+      location: null,
+      notes: null,
+      createdAt: STAMP,
+      updatedAt: STAMP,
+      ...fields,
+    });
+    return {
+      setOverride: vi.fn<OverrideActions["setOverride"]>(
+        async (_id, _date, fields) => ({
+          status: "ok",
+          row: row(fields as Partial<EventOverride>),
+        }),
+      ),
+      cancelOccurrence: vi.fn<OverrideActions["cancelOccurrence"]>(
+        async () => ({ status: "ok", row: row({ cancelled: true }) }),
+      ),
+      restoreOccurrence: vi.fn<OverrideActions["restoreOccurrence"]>(
+        async (r) => ({ status: "ok", row: { ...r, cancelled: false } }),
+      ),
+    };
+  }
+
+  function FlightScopeHost(props: {
+    actions: FakeActions;
+    overrides: ReturnType<typeof fakeOverrides>;
+    onClose: () => void;
+  }): JSX.Element {
+    const [request, setRequest] = useState<SheetRequest | null>(null);
+    return (
+      <>
+        <button
+          type="button"
+          onClick={(e) =>
+            setRequest({
+              mode: "edit",
+              event: OCCURRENCE,
+              series: SERIES,
+              opener: e.currentTarget,
+            })
+          }
+        >
+          Open
+        </button>
+        <EventSheet
+          request={request}
+          kinds={FLIGHT_KINDS}
+          actions={props.actions}
+          overrides={props.overrides}
+          onClose={() => {
+            props.onClose();
+            setRequest(null);
+          }}
+        />
+      </>
+    );
+  }
+
+  async function editFromToOak(scope: string) {
+    const user = userEvent.setup();
+    const actions = fakeActions();
+    const overrides = fakeOverrides();
+    const onClose = vi.fn<() => void>();
+    render(
+      <MemoryRouter>
+        <FlightScopeHost
+          actions={actions}
+          overrides={overrides}
+          onClose={onClose}
+        />
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await screen.findByRole("dialog", { name: "Edit event: Commute flight" });
+    const from = screen.getByRole("textbox", { name: "From" });
+    expect(from).toHaveValue("SFO");
+    await user.clear(from);
+    await user.type(from, "OAK");
+    await user.click(save());
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Change which events?",
+    });
+    await user.click(within(dialog).getByRole("radio", { name: scope }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    return { actions, overrides };
+  }
+
+  it('"This event only": setOverride(series id, "2026-11-18", { details: { from: OAK } }) once, and the series is not written', async () => {
+    const { actions, overrides } = await editFromToOak("This event only");
+    expect(overrides.setOverride.mock.calls).toStrictEqual([
+      [SERIES.id, "2026-11-18", { details: { from: "OAK" } }],
+    ]);
+    expect(actions.updateEvent).not.toHaveBeenCalled();
+    expect(overrides.cancelOccurrence).not.toHaveBeenCalled();
+  });
+});

@@ -135,3 +135,19 @@
   font-size: var(--font-size-sm);
   line-height: var(--line-height-sm);
 }
+
+/* CAL-139 Block 4 (components.md "Button", ghost): "Add to notes", under the
+   notice that a flight's From is kept but not shown. Start-aligned, not a
+   full-width row. */
+.ghost {
+  align-self: flex-start;
+  min-height: var(--size-touch);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-md);
+  cursor: pointer;
+}
