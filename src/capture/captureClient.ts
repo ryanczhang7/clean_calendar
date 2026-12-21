@@ -5,6 +5,7 @@ import {
   type SupabaseClient,
 } from "@supabase/supabase-js";
 import {
+  type CaptureItem,
   type CaptureResponse,
   captureResponseSchema,
 } from "../../shared/captureSchema";
@@ -95,4 +96,16 @@ export async function proposeEvent(
   const parsed = captureResponseSchema.safeParse(data);
   if (!parsed.success) return { status: "error", code: "unreadable" };
   return { status: "ok", response: parsed.data };
+}
+
+/**
+ * Every proposal a response holds, in its order (CAL-148 Block 5). A response
+ * from a function that sends `proposals` yields that list; a v1-shaped one (no
+ * `proposals`, or an empty one) yields one item made of the response's own
+ * keys, never `jobId`, `proposals` or `more`.
+ */
+export function captureProposals(response: CaptureResponse): CaptureItem[] {
+  const { jobId: _jobId, proposals, more: _more, ...own } = response;
+  if (proposals !== undefined && proposals.length > 0) return proposals;
+  return [own];
 }

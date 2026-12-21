@@ -4,8 +4,11 @@
 // check passes. Every outbound call goes through deps.fetch.
 
 import {
+  CAPTURE_FIELDS,
   type CaptureDetail,
   type CaptureFrom,
+  type CaptureItem,
+  geminiEnvelopeSchema,
   type GeminiReply,
   geminiReplySchema,
   ZONE_FIELDS,
@@ -40,14 +43,25 @@ export const IMAGE_MIME_TYPES = [
   "image/webp",
 ] as const;
 
+/** The most proposals one capture returns (architecture, "Capture, later items"). */
+export const MAX_PROPOSALS = 10;
+
+/** One proposal as this function builds it: every key always present. */
+type Item = Required<CaptureItem>;
+
+/** A proposal as the job row keeps it (CAL-148 Block 3, step 8). */
+type RowProposal = GeminiReply["proposal"] & {
+  details: CaptureDetail[];
+  from: CaptureFrom | null;
+};
+
 type JobRow = {
   input_kind: "text" | "image";
   input_hash: string;
   model: string;
   proposal:
-    | (GeminiReply["proposal"] & {
-      details: CaptureDetail[];
-      from: CaptureFrom | null;
+    | (RowProposal & {
+      proposals: (RowProposal & { confidence: GeminiReply["confidence"] })[];
     })
     | null;
   confidence: GeminiReply["confidence"] | null;
@@ -277,20 +291,100 @@ function replyZones(reply: GeminiReply): Zones {
   return zones;
 }
 
-function unreadableReason(replyText: string): string | GeminiReply {
+/** A zod failure in today's `path: message` form; an empty path is `empty`. */
+function issueReason(
+  issues: readonly { path: PropertyKey[]; message: string }[],
+  prefix: string[],
+  empty: string,
+): string {
+  const issue = issues[0];
+  const path = [...prefix, ...(issue?.path.map(String) ?? [])].join(".");
+  return `${path === "" ? empty : path}: ${issue?.message ?? "invalid"}`;
+}
+
+/**
+ * CAL-148 Block 3, 7a to 7c: the reply's events, each parsed on its own. A
+ * string is the whole reply unreadable (the row's `error`); otherwise the
+ * readable events in the reply's order, how many there were and how many
+ * were dropped, with the first drop's reason.
+ */
+function readReply(replyText: string):
+  | string
+  | {
+    events: GeminiReply[];
+    total: number;
+    dropped: number;
+    firstDrop: string | null;
+  } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(replyText);
   } catch {
     return "unreadable: not json";
   }
-  const result = geminiReplySchema.safeParse(parsed);
-  if (result.success) return result.data;
-  const issue = result.error.issues[0];
-  const path = issue?.path.map(String).join(".") ?? "";
-  return `unreadable: ${path === "" ? "(root)" : path}: ${
-    issue?.message ?? "invalid"
-  }`;
+  const envelope = geminiEnvelopeSchema.safeParse(parsed);
+  if (!envelope.success) {
+    return `unreadable: ${issueReason(envelope.error.issues, [], "(root)")}`;
+  }
+  const events: GeminiReply[] = [];
+  let firstDrop: string | null = null;
+  envelope.data.events.forEach((entry, i) => {
+    const result = geminiReplySchema.safeParse(entry);
+    if (result.success) {
+      events.push(result.data);
+    } else {
+      firstDrop ??= issueReason(
+        result.error.issues,
+        ["events", String(i)],
+        `events.${i}`,
+      );
+    }
+  });
+  const total = envelope.data.events.length;
+  return { events, total, dropped: total - events.length, firstDrop };
+}
+
+/**
+ * CAL-148 Block 3, 7e: one readable event as one item, by the per-event
+ * steps: the kind mapped against the live names, then the details and From
+ * its own template asks for (CAL-142 Block 3), and the zones built here
+ * rather than the model's `zones` (which `mapKind`'s spread carries).
+ */
+function itemFor(said: GeminiReply, kinds: readonly PromptKind[]): Item {
+  const { reply, template } = mapKind(said, kinds);
+  const { proposal, confidence, missing } = reply;
+  return {
+    proposal,
+    confidence,
+    missing,
+    zones: replyZones(reply),
+    details: replyDetails(reply, detailLabelsFor(template)),
+    from: replyFrom(reply, template),
+  };
+}
+
+/** CAL-148 Block 3, 7g: a reply with no event is one all-missing proposal. */
+function nothingFound(): Item {
+  return {
+    proposal: {
+      title: null,
+      startsAt: null,
+      endsAt: null,
+      allDay: false,
+      location: null,
+      kindName: null,
+    },
+    confidence: {},
+    missing: [...CAPTURE_FIELDS],
+    zones: {
+      startTz: null,
+      endTz: null,
+      confidence: {},
+      missing: [...ZONE_FIELDS],
+    },
+    details: [],
+    from: null,
+  };
 }
 
 export async function handleCapture(
@@ -382,9 +476,8 @@ export async function handleCapture(
     latency_ms: Math.round(outcome.latencyMs),
   };
   let failure: Response | null = null;
-  let reply: GeminiReply | null = null;
-  let details: CaptureDetail[] = [];
-  let from: CaptureFrom | null = null;
+  let items: Item[] = [];
+  let more = false;
 
   if (outcome.kind === "network") {
     row.error = "upstream fetch";
@@ -393,25 +486,45 @@ export async function handleCapture(
     row.error = `upstream ${outcome.status}`;
     failure = upstream();
   } else {
-    const read = unreadableReason(outcome.text);
+    const read = readReply(outcome.text);
     if (typeof read === "string") {
+      // 7a, 7b: not JSON, or not a list of events.
       row.error = read;
       failure = jsonResponse({ error: "unreadable" }, 502);
+    } else if (read.total > 0 && read.events.length === 0) {
+      // 7d: events, and not one of them readable.
+      row.error = `unreadable: ${read.firstDrop}`;
+      failure = jsonResponse({ error: "unreadable" }, 502);
     } else {
-      // 7. Map the kind against the live names; then the details and From
-      // its template asks for (CAL-142 Block 3).
-      const mapped = mapKind(read, kinds);
-      reply = mapped.reply;
-      details = replyDetails(reply, detailLabelsFor(mapped.template));
-      from = replyFrom(reply, mapped.template);
-      row.proposal = { ...reply.proposal, details, from };
-      row.confidence = reply.confidence;
+      // 7e to 7g: each readable event judged on its own, capped after the
+      // drops; no event at all is one all-missing proposal.
+      items = read.total === 0 ? [nothingFound()] : read.events
+        .slice(0, MAX_PROPOSALS)
+        .map((event) => itemFor(event, kinds));
+      more = read.events.length > MAX_PROPOSALS;
+      const first = items[0];
+      row.proposal = {
+        ...first.proposal,
+        details: first.details,
+        from: first.from,
+        proposals: items.map((item) => ({
+          ...item.proposal,
+          details: item.details,
+          from: item.from,
+          confidence: item.confidence,
+        })),
+      };
+      row.confidence = first.confidence;
       row.status = "proposed";
+      if (read.dropped > 0) {
+        row.error =
+          `dropped ${read.dropped} of ${read.total}: ${read.firstDrop}`;
+      }
     }
   }
 
-  // 8. The job row: a hash of the text or the decoded image bytes, never
-  // the input itself.
+  // 8. The job row: one per call, a hash of the text or the decoded image
+  // bytes, never the input itself.
   let jobId: unknown;
   try {
     const res = await deps.fetch(`${supabaseUrl}/rest/v1/capture_jobs`, {
@@ -434,15 +547,8 @@ export async function handleCapture(
   }
 
   if (failure !== null) return failure;
-  if (typeof jobId !== "string" || reply === null) return upstream();
+  if (typeof jobId !== "string" || items.length === 0) return upstream();
 
-  // 9. The proposal, with the zones built here rather than the model's
-  // `zones` (which `mapKind`'s spread carries) passed through; the details
-  // and From are the ones built in step 7, not the model's.
-  const { proposal, confidence, missing } = reply;
-  const zones = replyZones(reply);
-  return jsonResponse(
-    { proposal, confidence, missing, zones, details, from, jobId },
-    200,
-  );
+  // 9. The first proposal in the v1 keys, and every proposal beside it.
+  return jsonResponse({ ...items[0], jobId, proposals: items, more }, 200);
 }

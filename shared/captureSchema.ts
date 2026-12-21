@@ -106,10 +106,11 @@ export const fromSchema = z.object({
 });
 
 /**
- * What the model must return (the Gemini responseSchema mirrors this). The
- * zones, details and From ride in their own keys: `proposal` is strict and
- * `confidence` and `missing` are keyed by the capture vocabulary, so a v1
- * client would refuse them anywhere else.
+ * One event as the model writes it (an entry of `geminiEnvelopeSchema`'s
+ * `events`; the Gemini responseSchema mirrors it). The zones, details and
+ * From ride in their own keys: `proposal` is strict and `confidence` and
+ * `missing` are keyed by the capture vocabulary, so a v1 client would refuse
+ * them anywhere else.
  */
 export const geminiReplySchema = z.object({
   proposal: proposalSchema,
@@ -121,18 +122,36 @@ export const geminiReplySchema = z.object({
 });
 
 /**
- * What the function returns to the client. `zones`, `details` and `from` are
- * optional so a client still reads a function that has not been redeployed;
- * this one always sends them.
+ * What the model must return (CAL-148): every event the message holds, each a
+ * `geminiReplySchema`. The entries are `unknown` here on purpose: one bad
+ * event must not fail the whole reply (AC-5), so the handler parses each.
  */
-export const captureResponseSchema = z.object({
+export const geminiEnvelopeSchema = z.object({
+  events: z.array(z.unknown()),
+});
+
+/** One proposal as the function returns it: the v1 keys and their v2 companions. */
+export const captureItemSchema = z.object({
   proposal: proposalSchema,
   confidence: confidenceSchema,
   missing: missingSchema,
   zones: zonesSchema.optional(),
   details: z.array(detailSchema).optional(),
   from: fromSchema.nullable().optional(),
+});
+
+/**
+ * What the function returns to the client: the first proposal in the v1 keys,
+ * and (CAL-148) every proposal in `proposals`, with `more` true when the
+ * function capped the list. `zones`, `details`, `from`, `proposals` and `more`
+ * are optional so a client still reads a function that has not been
+ * redeployed; this one always sends them. No maximum on `proposals`: the cap
+ * is the function's.
+ */
+export const captureResponseSchema = captureItemSchema.extend({
   jobId: z.string().uuid(),
+  proposals: z.array(captureItemSchema).optional(),
+  more: z.boolean().optional(),
 });
 
 export type Proposal = z.infer<typeof proposalSchema>;
@@ -140,4 +159,6 @@ export type Zones = z.infer<typeof zonesSchema>;
 export type CaptureDetail = z.infer<typeof detailSchema>;
 export type CaptureFrom = z.infer<typeof fromSchema>;
 export type GeminiReply = z.infer<typeof geminiReplySchema>;
+export type GeminiEnvelope = z.infer<typeof geminiEnvelopeSchema>;
+export type CaptureItem = z.infer<typeof captureItemSchema>;
 export type CaptureResponse = z.infer<typeof captureResponseSchema>;
