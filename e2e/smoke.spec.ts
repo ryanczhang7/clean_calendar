@@ -182,8 +182,10 @@ test("a stubbed flight proposal with no end marks End missing on the confirm scr
   const chip = page
     .locator(`[role="gridcell"][data-day="${dayKey(day)}"]`)
     .getByRole("button", { name: /Flight to Tokyo, Flights/ });
+  // CAL-140 (R-1): a Flights chip's name says its route; the stub gives To
+  // "NRT" and no From.
   await expect(chip).toHaveAccessibleName(
-    /^Flight to Tokyo, Flights, 10:00 to 12:00/,
+    /^Flight to Tokyo, Flights, to NRT, 10:00 to 12:00/,
   );
   // A timed chip carries its kind's colour on the dot (EventChip.tsx).
   await expect(chip.locator('[class*="dot"]')).toHaveCSS(
