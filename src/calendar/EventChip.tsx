@@ -14,9 +14,10 @@ import { isDated } from "../../shared/recurrence";
 import { instantToWall } from "../../shared/zone";
 import type { Event, Kind, Recurrence } from "../data/rows";
 import { chipText } from "../domain/colour";
-import { deviceZone } from "../domain/eventForm";
+import { deviceZone, fromOf, hasFromField } from "../domain/eventForm";
 import { reminderPhrase } from "../domain/reminder";
 import { repeatPattern } from "../domain/repeatSummary";
+import { type Route, routeOf } from "../domain/route";
 import { MIN_BLOCK_HEIGHT } from "../domain/timeGrid";
 import { foreignZoneTime } from "../domain/zoneText";
 import { chipKey } from "../sync/useOccurrences";
@@ -142,6 +143,13 @@ function repeatPart(event: Event, recurrence: Recurrence): string {
   }
 }
 
+/** CAL-140 Block 2: the route a chip shows and says - a flight's (a live
+ *  kind whose booking type adds From, never by name), else null. */
+export function chipRoute(event: Event, kind: ChipKind): Route | null {
+  const flight = kind.status === "live" && hasFromField(kind.kind);
+  return flight ? routeOf(fromOf(event.details), event.location) : null;
+}
+
 /** The accessible name, exactly as Block 5's table. */
 export function chipName(
   event: Event,
@@ -156,9 +164,12 @@ export function chipName(
   // time part (a removed kind keeps it there too, PO decision 1).
   const zoneTime = foreignZoneTime(event, deviceZone());
   const time = zoneTime === null ? when : `${when}, ${zoneTime}`;
+  // CAL-140 Block 2: a flight's spoken route after the kind's name.
+  const route = chipRoute(event, kind);
+  const spoken = route === null ? "" : `, ${route.spoken}`;
   const base =
     kind.status === "live"
-      ? `${event.title}, ${kind.kind.name}, ${time}`
+      ? `${event.title}, ${kind.kind.name}${spoken}, ${time}`
       : `${event.title}, ${time}, kind removed`;
   // CAL-024 Block 6: the repeat after the time or kind-removed part, before
   // the sync marker.
@@ -241,6 +252,9 @@ export function EventChip(props: {
     // second line only when the block is at least two text rows tall
     // (2 x MIN_BLOCK_HEIGHT = 40px, PO decision 3).
     const height = props.height ?? 0;
+    // CAL-140 Block 2: a flight's route on the time line, after the times.
+    const route = chipRoute(event, kind);
+    const times = `${hhmm(event.startsAt)} – ${hhmm(event.endsAt)}`;
     // CAL-124 Block 3: a third line, the start time in a foreign zone, on the
     // Day view only and at three text rows (60px) and over.
     const zoneTime =
@@ -275,8 +289,12 @@ export function EventChip(props: {
         {bellGlyph}
         {badge}
         {height >= 2 * MIN_BLOCK_HEIGHT && (
-          <span aria-hidden="true" className={styles.time}>
-            {`${hhmm(event.startsAt)} – ${hhmm(event.endsAt)}`}
+          <span
+            aria-hidden="true"
+            data-route={route === null ? undefined : "true"}
+            className={styles.time}
+          >
+            {route === null ? times : `${times} · ${route.text}`}
           </span>
         )}
         {zoneTime !== null && (

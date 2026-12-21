@@ -6,7 +6,7 @@ import { foreignZoneTime } from "../domain/zoneText";
 import type { KindsSnapshot } from "../sync/kindsStore";
 import { chipKey } from "../sync/useOccurrences";
 import styles from "./DayList.module.css";
-import { EventChip, useChipOpener } from "./EventChip";
+import { chipRoute, EventChip, useChipOpener } from "./EventChip";
 import { eventsOnDay, useChipKind } from "./MonthView";
 
 // CAL-011 AC-7, Contract Block 8 (layout.md "Phone specifics", voice.md
@@ -34,20 +34,27 @@ export function DayList(props: {
           {day.map((e) => {
             // CAL-124 Block 4: the foreign-zone line, by the row, after the chip.
             const zoneTime = foreignZoneTime(e, deviceZone());
+            const kind = chipKind(e);
+            // CAL-140 Block 3: a flight's route first, on the same line.
+            const route = chipRoute(e, kind);
+            const secondary = [route?.text, zoneTime ?? undefined]
+              .filter((part) => part !== undefined)
+              .join(" · ");
             return (
               <li key={chipKey(e)} className={styles.row}>
                 <EventChip
                   event={e}
-                  kind={chipKind(e)}
+                  kind={kind}
                   onActivate={chips.onActivate}
                 />
-                {zoneTime !== null && (
+                {secondary !== "" && (
                   <span
                     aria-hidden="true"
-                    data-zone-time="true"
+                    data-route={route === null ? undefined : "true"}
+                    data-zone-time={zoneTime === null ? undefined : "true"}
                     className={styles.secondary}
                   >
-                    {zoneTime}
+                    {secondary}
                   </span>
                 )}
               </li>
