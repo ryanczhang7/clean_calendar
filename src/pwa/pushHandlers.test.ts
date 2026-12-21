@@ -714,6 +714,10 @@ describe("reminderBody says a flight's route after the time (CAL-141 AC-2, Block
     ['from "" and a null To', { ...FLIGHT, from: "", location: null }],
     ['from "" and an empty To', { ...FLIGHT, from: "", location: "" }],
     ['from "," and a null To', { ...FLIGHT, from: ",", location: null }],
+    [
+      'from "" and a To with text but no short form (", Terminal 2")',
+      { ...FLIGHT, from: "", location: ", Terminal 2" },
+    ],
   ])(
     "no route (neither place has a short form): the time alone, never the To raw - %s (PASSES ON ARRIVAL, unearned: see the handoff)",
     (_label, p) => {
