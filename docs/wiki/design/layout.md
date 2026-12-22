@@ -132,3 +132,7 @@ upper one is modal (`aria-modal="true"`, focus trapped, `--z-dialog`), has
 its own scrim over the lower sheet, and closes with Escape, its Close/Cancel
 button or the system Back gesture — which closes only the upper one. Under
 reduced motion it appears in place.
+
+A confirmation `Dialog` is not a sheet and does not count as a level: the
+screenshot viewer's "Remove the screenshot?" opens over the viewer
+(CAL-152), as "Discard changes?" opens over the event sheet.

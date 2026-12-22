@@ -323,11 +323,15 @@ A route is "{from} → {to}" with the arrow U+2192 and a space each side.
 - Header line: "Captured from a screenshot, {d MMM}" · button "View
   screenshot"
 - Viewer: title "Screenshot"; alt "Screenshot this event was captured from";
-  "Actual size" / "Fit"; "Remove screenshot"
+  "Actual size" (a pressed toggle; no "Fit" label, CAL-152); "Remove
+  screenshot"
 - "Loading the screenshot…" · "The screenshot needs a connection." ·
   "Couldn't load the screenshot. Try again." (Retry)
 - Dialog: "Remove the screenshot?" — "The event stays. You can't undo this."
-  (+ " It is also removed from {n} other events.") — Cancel / Remove
+  (+ " It is also removed from {n} other events."; "1 other event") —
+  Cancel / Remove
+- Remove failed: "Couldn't remove the screenshot. Try again." · removed
+  (toast, 6 s, no action): "Removed the screenshot" (CAL-152)
 
 **To review** (`components.md`, v2; outline)
 

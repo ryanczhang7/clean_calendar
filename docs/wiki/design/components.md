@@ -717,16 +717,23 @@ A capture made from an image keeps the image with the event(s) it produced.
 - **Viewer:** a modal `dialog` named "Screenshot" — full-screen on phone,
   up to 90vw × 90vh on desktop — with Close, the image
   (`alt="Screenshot this event was captured from"`) in a scrollable region
-  that starts fitted to the width, a **Actual size / Fit** toggle button
-  (`aria-pressed`), and **Remove screenshot** (danger ghost). Escape closes;
+  that starts fitted to the width, an **Actual size** toggle button
+  (`aria-pressed`; the name never changes, there is no "Fit" label —
+  CAL-152), and **Remove screenshot** (danger ghost). Escape closes;
   focus returns to View screenshot.
 - **Remove** confirms: "Remove the screenshot?" — "The event stays. You can't
   undo this." (+ "It is also removed from {n} other events." when several
-  events share it) — Cancel / Remove.
+  events share it; "1 other event") — Cancel / Remove. A failed Remove
+  keeps the dialog open with the alert "Couldn't remove the screenshot. Try
+  again."; a finished one closes dialog and viewer, moves focus to the
+  sheet's Close button and shows the `status` toast "Removed the
+  screenshot" (CAL-152).
 - States: loading — spinner and "Loading the screenshot…" (`role="status"`);
-  offline — "The screenshot needs a connection."; error — "Couldn't load the
+  offline — "The screenshot needs a connection.", and in the sheet header
+  View screenshot stays, `aria-disabled` and described by that sentence
+  (CAL-152); error — "Couldn't load the
   screenshot. Try again." with Retry; removed elsewhere — the header button is
-  gone on next open.
+  gone on next open. Build-ready detail: CAL-152's `## Design notes`.
 - **Not kept (CAL-151):** saving never waits for the screenshot. If it could
   not be kept, the "Added {title}" toast is replaced by one `status` toast,
   "Added {title}. Couldn't keep the screenshot." with the same **View**
