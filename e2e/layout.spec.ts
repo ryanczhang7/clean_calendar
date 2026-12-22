@@ -378,40 +378,83 @@ test.describe("at 1280x800", () => {
     await expect(trigger, "Shift+Tab lands on the Kind trigger").toBeFocused();
   });
 
-  test("CAL-115 AC-4: Tab from Title to Notes visits every control once, in the v2 order", async ({
-    page,
-    owner: _owner,
-  }) => {
-    const { sheet } = await openLunch(page);
-    await settledBox(sheet, "the sheet");
-    await sheet.getByRole("textbox", { name: "Title" }).focus();
-    const record: string[] = [await focusedControl(page)];
-    for (
-      let presses = 0;
-      presses < MAX_TABS && record[record.length - 1] !== "Notes";
-      presses += 1
-    ) {
-      await page.keyboard.press("Tab");
-      record.push(await focusedControl(page));
-    }
-    // Consecutive repeats collapsed: a native date or time input takes one
-    // Tab per segment while it stays the active element (Contract Block 5).
-    const visited = record.filter(
-      (name, i) => i === 0 || name !== record[i - 1],
-    );
-    expect(visited, `the raw record: ${record.join(" | ")}`).toEqual([
-      "Title",
-      "Kind",
-      "All day",
-      "Start date",
-      "Start time",
-      "End date",
-      "End time",
-      "Repeat",
-      "Reminder",
-      "Location",
-      "Notes",
-    ]);
+  // CAL-168 Contract, Block 3: the browser zone is pinned to UTC for this walk
+  // alone. The seeded Lunch carries no zone, so the 0006 trigger stores
+  // America/Chicago for it, and the Time zone group is expanded on mount only
+  // when the event's zone is not the device's. Any zone but America/Chicago
+  // would do; UTC is the one the bug was reproduced under. Lunch at noon in the
+  // runner's zone is the same calendar day in UTC for any runner offset from
+  // UTC-11 to UTC+11, so it is still a chip in this month's grid.
+  test.describe("in a browser zone that is not the event's", () => {
+    test.use({ timezoneId: "UTC" });
+
+    test("CAL-115 AC-4, CAL-168 AC-1: Tab from Title to Notes visits every control once, in the v2 order, and never lands on <body>", async ({
+      page,
+      owner: _owner,
+    }) => {
+      const { sheet } = await openLunch(page);
+      await settledBox(sheet, "the sheet");
+      await sheet.getByRole("textbox", { name: "Title" }).focus();
+      const record: string[] = [await focusedControl(page)];
+      /** aria-expanded of the Start time zone field each time it had focus. */
+      const startZoneExpanded: (string | null)[] = [];
+      for (
+        let presses = 0;
+        presses < MAX_TABS && record[record.length - 1] !== "Notes";
+        presses += 1
+      ) {
+        await page.keyboard.press("Tab");
+        const name = await focusedControl(page);
+        record.push(name);
+        if (name === "Start time zone") {
+          startZoneExpanded.push(
+            await sheet
+              .getByRole("combobox", { name: "Start time zone" })
+              .getAttribute("aria-expanded"),
+          );
+        }
+      }
+      const raw = `the raw record: ${record.join(" | ")}`;
+      // The walk went through an open list: the precondition the bug needs.
+      expect
+        .soft(
+          startZoneExpanded,
+          `Start time zone's list opened on focus; ${raw}`,
+        )
+        .toEqual(["true"]);
+      // CAL-168 AC-1: focus is on <body> at no point in the walk.
+      expect
+        .soft(
+          record.filter((name) => name.startsWith("<body>")),
+          `focus fell to <body>; ${raw}`,
+        )
+        .toEqual([]);
+      // Consecutive repeats collapsed: a native date or time input takes one
+      // Tab per segment while it stays the active element (Contract Block 5).
+      // The order is CAL-168 Contract Block 3's, read out of components.md
+      // "Tab order", not derived from the browser. The Time zone button is
+      // aria-disabled (collapse is refused) and still takes focus; End time
+      // zone is absent because the two zones are equal.
+      const visited = record.filter(
+        (name, i) => i === 0 || name !== record[i - 1],
+      );
+      expect(visited, raw).toEqual([
+        "Title",
+        "Kind",
+        "All day",
+        "Start date",
+        "Start time",
+        "End date",
+        "End time",
+        "<button> Time zone",
+        "Start time zone",
+        "Same time zone for start and end",
+        "Repeat",
+        "Reminder",
+        "Location",
+        "Notes",
+      ]);
+    });
   });
 });
 
