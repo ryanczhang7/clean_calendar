@@ -727,6 +727,11 @@ A capture made from an image keeps the image with the event(s) it produced.
   offline — "The screenshot needs a connection."; error — "Couldn't load the
   screenshot. Try again." with Retry; removed elsewhere — the header button is
   gone on next open.
+- **Not kept (CAL-151):** saving never waits for the screenshot. If it could
+  not be kept, the "Added {title}" toast is replaced by one `status` toast,
+  "Added {title}. Couldn't keep the screenshot." with the same **View**
+  action (10 s, no Retry, one attempt); the event then has no View
+  screenshot button. Copy in `voice.md`, Toasts.
 - Deleting an event does not ask about its screenshot; the image goes when
   the last event that references it is gone for good (after the undo
   window) — the mechanism is the PO's.
