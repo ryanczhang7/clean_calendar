@@ -582,3 +582,10 @@ for the rule's shape, which matters because the calendar's expansion has no
   row it pulled or was streamed without `template` or `details`; the updated
   client does not ask for that row again. Nothing fences it (CAL-137, owner
   decision 6).
+- **A capture job deleted by hand leaves its screenshot in the bucket.**
+  Deleting a `capture_jobs` row does nothing to the object its `image_path`
+  names: the image stays in `captures`, readable by the owner and by no one
+  else, and the app has no way to show or remove it. Nothing in the app
+  deletes a job; the removal the owner can reach is CAL-152's. `image_path`
+  is the object's name inside `captures` by convention only: no foreign key
+  or check ties it to an object (CAL-150, owner decision 1, 2026-12-21).
