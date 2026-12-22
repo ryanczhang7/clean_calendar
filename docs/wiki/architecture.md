@@ -589,3 +589,9 @@ for the rule's shape, which matters because the calendar's expansion has no
   deletes a job; the removal the owner can reach is CAL-152's. `image_path`
   is the object's name inside `captures` by convention only: no foreign key
   or check ties it to an object (CAL-150, owner decision 1, 2026-12-21).
+- **A screenshot is kept on one attempt, at confirm.** Offline, refused, or
+  interrupted by closing the app, it is not kept and is not retried; the
+  owner is told ("Added {title}. Couldn't keep the screenshot."). An upload
+  whose name could not then be written to the job's `image_path` stays in
+  the bucket with no row naming it (CAL-151, PO decision 5; owner decisions
+  4 and 5, 2026-12-22).
