@@ -147,7 +147,16 @@ change") · "Offline — changes will sync later" · "{n} changes couldn't sync"
 | Back online, drained | "Back online. {n} changes synced." ("Back online. 1 change synced.") | — |
 | Kind deleted | "Deleted the kind {name}. Its events now show as Kind removed." | — |
 | Capture saved | "Added {title}" | View |
+| Capture saved, screenshot not kept | "Added {title}. Couldn't keep the screenshot." | View |
 | New version (service worker updated) | "A new version is ready." | Reload |
+
+"Capture saved, screenshot not kept" (CAL-151) replaces "Added {title}" when
+an image capture's event is saved and its screenshot could not be kept
+(upload refused, no connection, or the link to the job failed): one string
+for every cause, tone `status` (the polite region, not an alert: the event
+is saved and there is nothing to do), View going where "Added {title}"'s
+View goes, 10 s, no Retry. It shows only after "Added {title}" has been
+shown, and still shows if that toast has already gone.
 
 The `{field}` in the conflict toast is the plain field name: "title",
 "start time", "end time", "all day", "location", "departure place", "notes",
