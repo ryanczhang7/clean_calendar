@@ -137,6 +137,9 @@ const COLUMNS: Record<(typeof ALL_TABLES)[number], Col[]> = {
     ["status", TEXT, "NO"],
     ["error", TEXT, "YES"],
     ["latency_ms", INT, "YES"],
+    // CAL-150 Block 1 (migration 0009): the stored screenshot's object name
+    // in the bucket `captures`, by convention only; null is "no image".
+    ["image_path", TEXT, "YES"],
   ],
 };
 
