@@ -79,16 +79,12 @@ const notKeptText = (title: string) =>
 
 const NOT_KEPT: KeepOutcome = { status: "not_kept", step: "upload" };
 
-/** The keep, started; a keep that throws or rejects settles as not kept. */
+/** The keep, started; a keep that rejects settles as not kept. */
 function startKeep(
   keep: KeepScreenshot,
   ...args: Parameters<KeepScreenshot>
 ): Promise<KeepOutcome> {
-  try {
-    return keep(...args).catch(() => NOT_KEPT);
-  } catch {
-    return Promise.resolve(NOT_KEPT);
-  }
+  return keep(...args).catch(() => NOT_KEPT);
 }
 
 const normal = (name: string) => name.trim().toLowerCase();

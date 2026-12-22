@@ -43,7 +43,10 @@ function decode(dataUrl: string): Uint8Array | null {
   if (comma < 0) return null;
   try {
     const binary = atob(dataUrl.slice(comma + 1));
-    return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    // A plain loop: `Uint8Array.from` with a callback took ~300 ms on 4 MiB.
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
   } catch {
     return null;
   }
