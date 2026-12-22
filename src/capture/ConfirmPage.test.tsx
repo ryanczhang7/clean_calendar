@@ -7,7 +7,9 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HttpResponse } from "msw";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { HttpResponse, http } from "msw";
 import type { JSX } from "react";
 import {
   createMemoryRouter,
@@ -26,6 +28,7 @@ import {
 } from "vitest";
 import type { CaptureResponse, Proposal } from "../../shared/captureSchema";
 import { RouteFocus } from "../app/routes";
+import type { KeepScreenshot } from "../data/captureImages";
 import type { CaptureJobsRepo } from "../data/captureJobs";
 import type { Kind } from "../data/rows";
 import { END_ERROR, newEventValue, toNewEvent } from "../domain/eventForm";
@@ -33,7 +36,7 @@ import type { SeedRepo } from "../kinds/seedKinds";
 import type { EventActions } from "../sync/eventActions";
 import { createKindsStore, type KindsStore } from "../sync/kindsStore";
 import { installMatchMedia } from "../test/media";
-import { installServer, onTable } from "../test/msw";
+import { installServer, onTable, server, TEST_ORIGIN } from "../test/msw";
 import { ToastHost, ToastProvider } from "../ui/Toast";
 import { CapturePage } from "./CapturePage";
 import { ConfirmPage, proposalToFormValue } from "./ConfirmPage";
@@ -153,6 +156,14 @@ function fakeJobs(): FakeJobs {
   };
 }
 
+/** CAL-151 Block 5: the keep, resolving `kept` with the job's .jpg name. */
+function fakeKeep(): Mock<KeepScreenshot> {
+  return vi.fn<KeepScreenshot>(async (jobId) => ({
+    status: "kept",
+    path: `${jobId}.jpg`,
+  }));
+}
+
 function kindsStoreOf(rows: Kind[]): KindsStore {
   const repo: SeedRepo = {
     listAll: vi.fn<SeedRepo["listAll"]>(async () => ({ status: "ok", rows })),
@@ -177,6 +188,8 @@ function renderConfirm(
     state?: CaptureHandoff | null;
     actions?: FakeActions;
     jobs?: FakeJobs | null;
+    /** CAL-151 Block 5: a fake keep resolving `kept` unless given; null = the page's default. */
+    keep?: Mock<KeepScreenshot> | null;
     kinds?: Kind[];
     toast?: boolean;
   } = {},
@@ -184,13 +197,21 @@ function renderConfirm(
   const user = userEvent.setup();
   const actions = opts.actions ?? fakeActions();
   const jobs = opts.jobs === null ? undefined : (opts.jobs ?? fakeJobs());
+  const keep = opts.keep === null ? undefined : (opts.keep ?? fakeKeep());
   const kinds = kindsStoreOf(opts.kinds ?? [GYM, DINING, TRAVEL]);
   const state = opts.state === undefined ? handoff() : opts.state;
   const router = createMemoryRouter(
     [
       {
         path: "/capture/confirm",
-        element: <ConfirmPage actions={actions} jobs={jobs} kinds={kinds} />,
+        element: (
+          <ConfirmPage
+            actions={actions}
+            jobs={jobs}
+            keep={keep}
+            kinds={kinds}
+          />
+        ),
       },
       {
         path: "/capture",
@@ -209,7 +230,7 @@ function renderConfirm(
     },
   );
   const app = <RouterProvider router={router} />;
-  render(
+  const view = render(
     opts.toast === false ? (
       app
     ) : (
@@ -219,7 +240,7 @@ function renderConfirm(
       </ToastProvider>
     ),
   );
-  return { user, actions, jobs, router };
+  return { user, actions, jobs, keep, router, unmount: view.unmount };
 }
 
 const titleBox = () => screen.getByRole("textbox", { name: "Title" });
@@ -1837,5 +1858,456 @@ describe("CAL-121 Block 8: after an all-day capture is saved, the page opens the
       await waitFor(() => expect(where()).not.toBe("/capture/confirm"));
       expect(where()).toBe("/day/2026-12-01");
     });
+  });
+});
+
+// CAL-151 Contract, Block 5 (AC-1 to AC-5; Design notes, "The notice"). After
+// `createEvent` resolves ok, and only for an image capture, the page calls
+// `keep(jobId, { dataUrl, mime })` once and does not wait for it; if the keep
+// settles not_kept (or rejects), one toast in the design's words replaces
+// "Added {title}". `keep` is a vi.fn (renderConfirm's default resolves
+// `kept`), except where a test passes `keep: null`: then the page's default
+// keepScreenshot runs over the mocked supabase client, and MSW answers
+// /storage/v1/* (recorded below) and /rest/v1/capture_jobs.
+// MECHANICAL: call counts, arguments, order, requests. SETTLED: the notice's
+// words, action and tone, read out of docs/wiki/design/voice.md (Toasts, row
+// "Capture saved, screenshot not kept") - the last describe below checks the
+// string here against that row.
+
+const NOTICE = "Added Dinner at Lupa. Couldn't keep the screenshot.";
+
+// The downscaled image (as captureImages.test.ts): zero bytes and bytes above
+// 127, 16 bytes, so a body that is the base64 text or the data URL differs.
+const IMAGE_BYTES = Uint8Array.of(
+  0x00,
+  0xff,
+  0xd8,
+  0xff,
+  0x80,
+  0x7f,
+  0x00,
+  0x01,
+  0xfe,
+  0xc3,
+  0x28,
+  0x0a,
+  0x0d,
+  0x3d,
+  0xd9,
+  0xff,
+);
+const IMAGE_SOURCE = {
+  kind: "image",
+  dataUrl: `data:image/jpeg;base64,${btoa(String.fromCharCode(...IMAGE_BYTES))}`,
+  mime: "image/jpeg",
+} as const;
+const imageHandoff = (proposal: Partial<Proposal> = {}) =>
+  handoff(proposal, IMAGE_SOURCE);
+const OBJECT = `/storage/v1/object/captures/${JOB_ID}.jpg`;
+
+type StorageSeen = { method: string; path: string; bytes: number[] };
+
+/** Records every request under /storage/v1/ and answers it with `respond`. */
+function onStorage(
+  respond: () => Response = () =>
+    HttpResponse.json({ Key: `captures/${JOB_ID}.jpg`, Id: "x" }),
+): StorageSeen[] {
+  const seen: StorageSeen[] = [];
+  server.use(
+    http.all(`${TEST_ORIGIN}/storage/v1/*`, async ({ request }) => {
+      seen.push({
+        method: request.method,
+        path: new URL(request.url).pathname,
+        bytes: [...new Uint8Array(await request.arrayBuffer())],
+      });
+      return respond();
+    }),
+  );
+  return seen;
+}
+
+/** capture_jobs answered with the row each PATCH names. */
+function onJobPatches() {
+  return onTable("capture_jobs", (req) =>
+    HttpResponse.json([{ id: JOB_ID, ...(req.body as object) }]),
+  );
+}
+
+/** A keep that settles only when the test says so. */
+function heldKeep() {
+  let settle: (o: Awaited<ReturnType<KeepScreenshot>>) => void = () => {};
+  let fail: (e: unknown) => void = () => {};
+  const keep = vi.fn<KeepScreenshot>(
+    () =>
+      new Promise((done, reject) => {
+        settle = done;
+        fail = reject;
+      }),
+  );
+  return {
+    keep,
+    settle: (o: Awaited<ReturnType<KeepScreenshot>>) => settle(o),
+    fail: (e: unknown) => fail(e),
+  };
+}
+
+const notKept = (step: "upload" | "link") =>
+  vi.fn<KeepScreenshot>(async () => ({ status: "not_kept", step }));
+
+/** Save the default proposal and wait for the navigation. */
+async function saveAndLeave(user: ReturnType<typeof userEvent.setup>) {
+  await formReady();
+  await user.click(saveButton());
+  await waitFor(() => expect(where()).toBe("/month/2026-11"));
+}
+
+describe("CAL-151 AC-1: a confirmed image capture keeps its screenshot", () => {
+  it("keep is called exactly once, with the job id and the handoff's own dataUrl and mime", async () => {
+    const { user, keep } = renderConfirm({ state: imageHandoff() });
+    await saveAndLeave(user);
+    await waitFor(() => expect(keep).toHaveBeenCalledTimes(1));
+    expect(keep?.mock.calls[0]).toStrictEqual([
+      JOB_ID,
+      { dataUrl: IMAGE_SOURCE.dataUrl, mime: "image/jpeg" },
+    ]);
+  });
+
+  it("keep is called only after createEvent has resolved ok, never while it is in flight", async () => {
+    const actions = fakeActions();
+    let release: () => void = () => {};
+    actions.createEvent.mockImplementation(
+      (input) =>
+        new Promise((done) => {
+          release = () =>
+            done({
+              status: "ok",
+              row: {
+                ...input,
+                id: NEW_ID,
+                deletedAt: null,
+                createdAt: STAMP,
+                updatedAt: STAMP,
+              },
+            });
+        }),
+    );
+    const { user, keep } = renderConfirm({ state: imageHandoff(), actions });
+    await formReady();
+    await user.click(saveButton());
+    await waitFor(() => expect(actions.createEvent).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(keep).not.toHaveBeenCalled();
+    await act(async () => release());
+    await waitFor(() => expect(keep).toHaveBeenCalledTimes(1));
+    expect(actions.createEvent.mock.invocationCallOrder[0] ?? 0).toBeLessThan(
+      keep?.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("with the page's own keep: the image's bytes go to /storage/v1/object/captures/<jobId>.jpg, then the job is PATCHed with that image_path", async () => {
+    const uploads = onStorage();
+    const patches = onJobPatches();
+    const { user } = renderConfirm({
+      state: imageHandoff(),
+      keep: null,
+      jobs: null,
+    });
+    await saveAndLeave(user);
+    await waitFor(() =>
+      expect(
+        patches.filter((r) => "image_path" in (r.body as object)),
+      ).toHaveLength(1),
+    );
+    expect(uploads).toStrictEqual([
+      { method: "POST", path: OBJECT, bytes: [...IMAGE_BYTES] },
+    ]);
+    expect(
+      patches.map((r) => r.body).filter((b) => "image_path" in (b as object)),
+    ).toStrictEqual([{ image_path: `${JOB_ID}.jpg` }]);
+    expect(patches.map((r) => r.body)).toContainEqual({ status: "confirmed" });
+    expect(screen.queryByText(/Couldn't keep the screenshot/)).toBeNull();
+  });
+});
+
+describe("CAL-151 AC-2: a confirmed text capture uploads nothing", () => {
+  it("keep is not called", async () => {
+    const { user, keep } = renderConfirm();
+    await saveAndLeave(user);
+    await settle();
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it("with the page's own keep: no request reaches /storage/v1/, and the only PATCH is {status: confirmed}", async () => {
+    const uploads = onStorage();
+    const patches = onJobPatches();
+    const { user } = renderConfirm({ keep: null, jobs: null });
+    await saveAndLeave(user);
+    await waitFor(() => expect(patches).toHaveLength(1));
+    await settle();
+    expect(uploads).toStrictEqual([]);
+    expect(patches.map((r) => [r.method, r.body])).toStrictEqual([
+      ["PATCH", { status: "confirmed" }],
+    ]);
+  });
+});
+
+describe("CAL-151 AC-3: an image capture discarded or abandoned uploads nothing", () => {
+  it("Discard: keep is not called, and the job is marked discarded as before", async () => {
+    const { user, keep, jobs } = renderConfirm({ state: imageHandoff() });
+    await formReady();
+    await user.click(discardButton());
+    await screen.findByRole("textbox", { name: "Booking email or text" });
+    await settle();
+    expect(keep).not.toHaveBeenCalled();
+    expect(jobs?.setStatus.mock.calls).toStrictEqual([[JOB_ID, "discarded"]]);
+  });
+
+  it("the screen unmounted without saving: keep is not called", async () => {
+    const { keep, unmount } = renderConfirm({ state: imageHandoff() });
+    await formReady();
+    unmount();
+    await settle();
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it("navigated away without saving: keep is not called", async () => {
+    const { keep, router } = renderConfirm({ state: imageHandoff() });
+    await formReady();
+    await act(async () => {
+      await router.navigate("/capture");
+    });
+    await settle();
+    expect(router.state.location.pathname).toBe("/capture");
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it("Save pressed while blocked (title cleared): keep is not called", async () => {
+    const { user, keep, actions } = renderConfirm({ state: imageHandoff() });
+    await formReady();
+    await user.clear(titleBox());
+    await user.click(saveButton());
+    await settle();
+    expect(actions.createEvent).not.toHaveBeenCalled();
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it("Save pressed while invalid (end before start): keep is not called", async () => {
+    const { user, keep } = renderConfirm({ state: imageHandoff() });
+    await formReady();
+    fireEvent.change(field("End time"), { target: { value: "18:00" } });
+    await user.click(saveButton());
+    expect(await screen.findByText(END_ERROR)).toBeInTheDocument();
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it("createEvent refused: keep is not called, and the save-failed alert shows as before", async () => {
+    const actions = fakeActions();
+    actions.createEvent.mockResolvedValue({ status: "offline" });
+    const { user, keep } = renderConfirm({ state: imageHandoff(), actions });
+    await formReady();
+    await user.click(saveButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't save. Try again.",
+    );
+    await settle();
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it("/capture/confirm opened with no handoff: keep is not called", async () => {
+    const { keep } = renderConfirm({ state: null });
+    await screen.findByText(/Nothing to confirm/);
+    await settle();
+    expect(keep).not.toHaveBeenCalled();
+  });
+});
+
+describe("CAL-151 AC-4: the save does not wait on, or fail with, the keep", () => {
+  it("a keep that never settles: the job is confirmed, the page navigates and 'Added {title}' shows", async () => {
+    const held = heldKeep();
+    const { user, jobs } = renderConfirm({
+      state: imageHandoff(),
+      keep: held.keep,
+    });
+    await saveAndLeave(user);
+    expect(await screen.findByText("Added Dinner at Lupa")).toBeInTheDocument();
+    expect(jobs?.setStatus.mock.calls).toStrictEqual([[JOB_ID, "confirmed"]]);
+    expect(held.keep).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["upload", "link"] as const)(
+    "keep not_kept at step %s: the event was created, the page navigated, and the notice is the one toast, in the polite region",
+    async (step) => {
+      const keep = notKept(step);
+      const { user, actions } = renderConfirm({ state: imageHandoff(), keep });
+      await saveAndLeave(user);
+      const notice = await screen.findByText(NOTICE);
+      expect(actions.createEvent).toHaveBeenCalledTimes(1);
+      await expect(
+        actions.createEvent.mock.results[0]?.value,
+      ).resolves.toMatchObject({ status: "ok" });
+      expect(keep).toHaveBeenCalledTimes(1);
+      const region = notice.closest('[role="status"]');
+      expect(region).not.toBeNull();
+      expect(region).toHaveAttribute("aria-live", "polite");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getAllByRole("button", { name: "View" })).toHaveLength(1);
+      expect(screen.queryByText("Added Dinner at Lupa")).toBeNull();
+    },
+  );
+
+  it("a keep that rejects is treated as not_kept: the notice shows", async () => {
+    const keep = vi.fn<KeepScreenshot>(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const { user } = renderConfirm({ state: imageHandoff(), keep });
+    await saveAndLeave(user);
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+  });
+
+  it("the keep failing at once, before 'Added {title}' could show, still ends with the notice, not 'Added {title}'", async () => {
+    const keep = vi.fn<KeepScreenshot>(() =>
+      Promise.resolve({ status: "not_kept", step: "upload" }),
+    );
+    const { user } = renderConfirm({ state: imageHandoff(), keep });
+    await saveAndLeave(user);
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    await settle();
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    expect(screen.queryByText("Added Dinner at Lupa")).toBeNull();
+  });
+
+  it("the notice's View opens the event's day with the chip to focus, as 'Added {title}' does", async () => {
+    const { user } = renderConfirm({
+      state: imageHandoff(),
+      keep: notKept("upload"),
+    });
+    await saveAndLeave(user);
+    const notice = await screen.findByText(NOTICE);
+    const region = notice.closest('[role="status"]') as HTMLElement;
+    await user.click(within(region).getByRole("button", { name: "View" }));
+    await waitFor(() => expect(where()).toBe("/day/2026-11-03"));
+    expect(routerState()).toStrictEqual({ focusEventId: NEW_ID });
+  });
+
+  it("the notice's View is not an undo: Ctrl+Z while it shows does nothing", async () => {
+    const { user } = renderConfirm({
+      state: imageHandoff(),
+      keep: notKept("upload"),
+    });
+    await saveAndLeave(user);
+    await screen.findByText(NOTICE);
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    await settle();
+    expect(where()).toBe("/month/2026-11");
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+  });
+
+  it("the keep failing after the owner pressed View on 'Added {title}' still shows the notice, with its View", async () => {
+    const held = heldKeep();
+    const { user } = renderConfirm({ state: imageHandoff(), keep: held.keep });
+    await saveAndLeave(user);
+    const added = await screen.findByText("Added Dinner at Lupa");
+    const region = added.closest('[role="status"]') as HTMLElement;
+    await user.click(within(region).getByRole("button", { name: "View" }));
+    await waitFor(() => expect(where()).toBe("/day/2026-11-03"));
+    expect(screen.queryByText("Added Dinner at Lupa")).toBeNull();
+    await act(async () => held.settle({ status: "not_kept", step: "link" }));
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "View" })).toHaveLength(1);
+  });
+
+  it("keep kept: 'Added {title}' stays and no notice is shown", async () => {
+    const held = heldKeep();
+    const { user } = renderConfirm({ state: imageHandoff(), keep: held.keep });
+    await saveAndLeave(user);
+    await screen.findByText("Added Dinner at Lupa");
+    expect(held.keep).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      held.settle({ status: "kept", path: `${JOB_ID}.jpg` }),
+    );
+    await settle();
+    expect(screen.getByText("Added Dinner at Lupa")).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't keep the screenshot\./)).toBeNull();
+  });
+
+  it("outside a ToastProvider a failed keep shows nothing and throws nothing; the save still navigates", async () => {
+    const keep = notKept("upload");
+    const { user } = renderConfirm({
+      state: imageHandoff(),
+      keep,
+      toast: false,
+    });
+    await saveAndLeave(user);
+    await waitFor(() => expect(keep).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(screen.queryByText(/Couldn't keep the screenshot/)).toBeNull();
+  });
+
+  it("with the page's own keep, offline: the event is saved, nothing is requested from storage, and the notice shows", async () => {
+    const uploads = onStorage();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const { user, actions } = renderConfirm({
+      state: imageHandoff(),
+      keep: null,
+    });
+    await saveAndLeave(user);
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    expect(actions.createEvent).toHaveBeenCalledTimes(1);
+    expect(uploads).toStrictEqual([]);
+  });
+
+  it("with the page's own keep, the upload refused (HTTP 400, statusCode 403): the notice shows and the job gets no image_path", async () => {
+    const uploads = onStorage(() =>
+      HttpResponse.json(
+        {
+          statusCode: "403",
+          error: "Unauthorized",
+          message: "new row violates row-level security policy",
+        },
+        { status: 400 },
+      ),
+    );
+    const patches = onJobPatches();
+    const { user } = renderConfirm({
+      state: imageHandoff(),
+      keep: null,
+      jobs: null,
+    });
+    await saveAndLeave(user);
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    expect(uploads.map((r) => r.path)).toStrictEqual([OBJECT]);
+    expect(
+      patches.filter((r) => "image_path" in (r.body as object)),
+    ).toStrictEqual([]);
+  });
+});
+
+describe("CAL-151 AC-5: the event a confirm saves carries the job whose image is kept", () => {
+  it("the job id passed to keep is the captureJobId the event was created with", async () => {
+    const { user, actions, keep } = renderConfirm({ state: imageHandoff() });
+    await saveAndLeave(user);
+    await waitFor(() => expect(keep).toHaveBeenCalledTimes(1));
+    const created = actions.createEvent.mock.calls[0]?.[0];
+    expect(created?.captureJobId).toBe(JOB_ID);
+    expect(keep?.mock.calls[0]?.[0]).toBe(created?.captureJobId);
+  });
+});
+
+describe("CAL-151 AC-4: the notice's words are the design's", () => {
+  it('voice.md\'s Toasts row "Capture saved, screenshot not kept" is "Added {title}. Couldn\'t keep the screenshot." with action View', () => {
+    const voice = readFileSync(
+      join(import.meta.dirname, "../../docs/wiki/design/voice.md"),
+      "utf8",
+    );
+    const row = voice
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith("| Capture saved, screenshot not kept |"));
+    expect(row).toHaveLength(1);
+    const cells = (row[0] ?? "").split("|").map((c) => c.trim());
+    expect(cells[2]).toBe('"Added {title}. Couldn\'t keep the screenshot."');
+    expect(cells[3]).toBe("View");
+    expect(
+      (cells[2] ?? "").slice(1, -1).replace("{title}", "Dinner at Lupa"),
+    ).toBe(NOTICE);
   });
 });

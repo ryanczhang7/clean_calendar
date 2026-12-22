@@ -107,3 +107,93 @@ describe("captureJobs, the app's instance (Block 6)", () => {
     expect(seen.map((r) => r.method)).toStrictEqual(["PATCH"]);
   });
 });
+
+// CAL-151 Contract, Block 2 (AC-1). `setImagePath` writes the stored
+// screenshot's object name on the job: one PATCH of exactly {image_path},
+// straight to PostgREST, `.select("id, image_path")` and never `.single()`,
+// through fromPostgrestOne as setStatus is. MECHANICAL.
+
+const IMAGE_PATH = `${JOB_ID}.jpg`;
+
+describe("captureJobs.setImagePath (CAL-151 AC-1, Block 2)", () => {
+  it("is one PATCH of exactly {image_path} on capture_jobs?id=eq.<id>: no status, nothing else", async () => {
+    const seen = onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, image_path: IMAGE_PATH }]),
+    );
+    await captureJobsRepo(testClient()).setImagePath(JOB_ID, IMAGE_PATH);
+
+    expect(seen).toHaveLength(1);
+    const [req] = seen;
+    expect(req?.method).toBe("PATCH");
+    expect(req?.url.pathname).toBe("/rest/v1/capture_jobs");
+    expect(req?.url.searchParams.get("id")).toBe(`eq.${JOB_ID}`);
+    expect(req?.url.searchParams.getAll("id")).toHaveLength(1);
+    expect(req?.body).toStrictEqual({ image_path: IMAGE_PATH });
+  });
+
+  it("asks for id and image_path back, as the representation, so zero rows can be told from one", async () => {
+    const seen = onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, image_path: IMAGE_PATH }]),
+    );
+    await captureJobsRepo(testClient()).setImagePath(JOB_ID, IMAGE_PATH);
+    expect(seen[0]?.url.searchParams.get("select")).toBe("id,image_path");
+    expect(preferTokens(seen[0]?.prefer ?? null)).toContain(
+      "return=representation",
+    );
+  });
+
+  it("one row back is ok with that row's id and imagePath", async () => {
+    onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, image_path: IMAGE_PATH }]),
+    );
+    await expect(
+      captureJobsRepo(testClient()).setImagePath(JOB_ID, IMAGE_PATH),
+    ).resolves.toStrictEqual({
+      status: "ok",
+      row: { id: JOB_ID, imagePath: IMAGE_PATH },
+    });
+  });
+
+  it("zero rows back (no such job, or not the owner's) is conflict", async () => {
+    onTable("capture_jobs", () => HttpResponse.json([]));
+    await expect(
+      captureJobsRepo(testClient()).setImagePath(JOB_ID, IMAGE_PATH),
+    ).resolves.toStrictEqual({ status: "conflict" });
+  });
+
+  it("an HTTP refusal is an error carrying PostgREST's code, message and the status", async () => {
+    onTable("capture_jobs", () =>
+      pgError(403, "42501", "permission denied for table capture_jobs"),
+    );
+    await expect(
+      captureJobsRepo(testClient()).setImagePath(JOB_ID, IMAGE_PATH),
+    ).resolves.toStrictEqual({
+      status: "error",
+      code: "42501",
+      message: "permission denied for table capture_jobs",
+      http: 403,
+    });
+  });
+
+  it("a rejected fetch is offline, and does not throw", async () => {
+    onTable("capture_jobs", () => HttpResponse.error());
+    await expect(
+      captureJobsRepo(testClient()).setImagePath(JOB_ID, IMAGE_PATH),
+    ).resolves.toStrictEqual({ status: "offline" });
+  });
+
+  it("the app's instance has it too, bound to the app's client", async () => {
+    const seen = onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, image_path: IMAGE_PATH }]),
+    );
+    await expect(
+      captureJobs.setImagePath(JOB_ID, IMAGE_PATH),
+    ).resolves.toStrictEqual({
+      status: "ok",
+      row: { id: JOB_ID, imagePath: IMAGE_PATH },
+    });
+    expect(seen.map((r) => [r.method, r.body])).toStrictEqual([
+      ["PATCH", { image_path: IMAGE_PATH }],
+    ]);
+  });
+});
