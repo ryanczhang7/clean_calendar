@@ -11,6 +11,11 @@ import { Link, useLocation, useNavigate } from "react-router";
 import type { Proposal } from "../../shared/captureSchema";
 import { useBreakpoint } from "../calendar/media";
 import { periodOf, periodPath, readView } from "../calendar/period";
+import {
+  type KeepOutcome,
+  type KeepScreenshot,
+  keepScreenshot,
+} from "../data/captureImages";
 import { type CaptureJobsRepo, captureJobs } from "../data/captureJobs";
 import type { Kind } from "../data/rows";
 import {
@@ -66,6 +71,24 @@ function nextWholeHour(now: Date): Date {
   d.setMinutes(0, 0, 0);
   if (d.getTime() < now.getTime()) d.setHours(d.getHours() + 1);
   return d;
+}
+
+/** voice.md, Toasts, "Capture saved, screenshot not kept" (CAL-151 AC-4). */
+const notKeptText = (title: string) =>
+  `Added ${title}. Couldn't keep the screenshot.`;
+
+const NOT_KEPT: KeepOutcome = { status: "not_kept", step: "upload" };
+
+/** The keep, started; a keep that throws or rejects settles as not kept. */
+function startKeep(
+  keep: KeepScreenshot,
+  ...args: Parameters<KeepScreenshot>
+): Promise<KeepOutcome> {
+  try {
+    return keep(...args).catch(() => NOT_KEPT);
+  } catch {
+    return Promise.resolve(NOT_KEPT);
+  }
 }
 
 const normal = (name: string) => name.trim().toLowerCase();
@@ -167,6 +190,7 @@ type Props = {
   actions?: EventActions;
   jobs?: Pick<CaptureJobsRepo, "setStatus">;
   kinds?: KindsStore;
+  keep?: KeepScreenshot;
 };
 
 function isHandoff(state: unknown): state is CaptureHandoff {
@@ -199,7 +223,12 @@ function NothingToConfirm(): JSX.Element {
 }
 
 function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
-  const { handoff, actions = eventActions, jobs = captureJobs } = props;
+  const {
+    handoff,
+    actions = eventActions,
+    jobs = captureJobs,
+    keep = keepScreenshot,
+  } = props;
   const { proposal, jobId } = handoff.response;
   const { source } = handoff;
   const navigate = useNavigate();
@@ -312,6 +341,12 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
       setFailed(true);
       return;
     }
+    // CAL-151 Block 5: the screenshot is kept beside the save, never
+    // awaited by it; the keep outlives this screen.
+    const kept =
+      source.kind === "image"
+        ? startKeep(keep, jobId, { dataUrl: source.dataUrl, mime: source.mime })
+        : null;
     // The event is the record that matters; a failed status update is
     // ignored (PO decision 5).
     await jobs.setStatus(jobId, "confirmed");
@@ -320,12 +355,16 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
     // CAL-121 Block 8: the stored row placed on this device's days first.
     const shownAt = placed(row).startsAt;
     navigate(periodPath(periodOf(readView(), shownAt, phone)), { state });
-    toast?.showToast({
-      text: `Added ${row.title}`,
-      action: {
-        label: "View",
-        onClick: () => navigate(`/day/${dayKey(shownAt)}`, { state }),
-      },
+    const view = {
+      label: "View",
+      onClick: () => navigate(`/day/${dayKey(shownAt)}`, { state }),
+    };
+    toast?.showToast({ text: `Added ${row.title}`, action: view });
+    // Only after "Added": the region shows one toast, and a newer replaces
+    // an older, so the notice carries the saved fact and its View too.
+    void kept?.then((outcome) => {
+      if (outcome.status === "not_kept")
+        toast?.showToast({ text: notKeptText(row.title), action: view });
     });
   };
 
