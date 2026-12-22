@@ -39,14 +39,14 @@ export type Database = {
                   ]
                 },"capture_jobs": {
                   Row: {
-                    "confidence": Json | null,"created_at": string,"error": string | null,"id": string,"input_hash": string,"input_kind": string,"latency_ms": number | null,"model": string,"proposal": Json | null,"status": string,"updated_at": string
+                    "confidence": Json | null,"created_at": string,"error": string | null,"id": string,"image_path": string | null,"input_hash": string,"input_kind": string,"latency_ms": number | null,"model": string,"proposal": Json | null,"status": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "confidence"?: Json | null,"created_at"?: string,"error"?: string | null,"id"?: string,"input_hash": string,"input_kind": string,"latency_ms"?: number | null,"model": string,"proposal"?: Json | null,"status"?: string,"updated_at"?: string
+                    "confidence"?: Json | null,"created_at"?: string,"error"?: string | null,"id"?: string,"image_path"?: string | null,"input_hash": string,"input_kind": string,"latency_ms"?: number | null,"model": string,"proposal"?: Json | null,"status"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "confidence"?: Json | null,"created_at"?: string,"error"?: string | null,"id"?: string,"input_hash"?: string,"input_kind"?: string,"latency_ms"?: number | null,"model"?: string,"proposal"?: Json | null,"status"?: string,"updated_at"?: string
+                    "confidence"?: Json | null,"created_at"?: string,"error"?: string | null,"id"?: string,"image_path"?: string | null,"input_hash"?: string,"input_kind"?: string,"latency_ms"?: number | null,"model"?: string,"proposal"?: Json | null,"status"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     
