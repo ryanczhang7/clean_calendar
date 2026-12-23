@@ -278,6 +278,17 @@ describe("loading and shown (Block 6, AC-2)", () => {
     ]);
   });
 
+  it("unmounted while the download is still running: the late image makes no object URL, which nothing would revoke (R-3)", async () => {
+    const pending = deferred<DownloadResult>();
+    const download = vi.fn<Download>(() => pending.promise);
+    const { unmount } = setup({ download });
+    expect(download).toHaveBeenCalledTimes(1);
+    unmount();
+    pending.resolve(OK);
+    await flush();
+    expect(urls).not.toHaveBeenCalled();
+  });
+
   it("the device going offline after the image is shown leaves the image in place", async () => {
     await shown();
     onLine.mockReturnValue(false);

@@ -336,6 +336,99 @@ describe("imageRemoved (Block 3, AC-4)", () => {
   });
 });
 
+describe("a lookup overtaken by a Remove (Block 3, R-2, AC-4)", () => {
+  type Answer = Awaited<ReturnType<Get>>;
+
+  /** A `get` whose calls stay in flight until the test answers them, by call order. */
+  function jobsInFlight() {
+    const calls: ((answer: Answer) => void)[] = [];
+    const get = vi.fn<Get>(
+      () =>
+        new Promise<Answer>((resolve) => {
+          calls.push(resolve);
+        }),
+    );
+    const answer = (call: number, value: Answer) => {
+      const resolve = calls[call];
+      if (resolve === undefined) throw new Error(`no get call ${call}`);
+      resolve(value);
+    };
+    return { get, answer };
+  }
+
+  const WITH_PATH = `{"inputKind":"image","imagePath":"${PATH}"}`;
+  const NO_PATH = '{"inputKind":"image","imagePath":null}';
+
+  it("an answer read before the Remove does not bring the path back: it resolves to no image, and that is what is stored", async () => {
+    const storage = memoryStorage({ [KEY]: WITH_PATH });
+    const jobs = jobsInFlight();
+    const sources = createCaptureSources(jobs, storage);
+    const looking = sources.lookup(JOB);
+    sources.imageRemoved(JOB);
+    jobs.answer(0, imageRow(PATH));
+    await expect(looking).resolves.toStrictEqual({
+      inputKind: "image",
+      imagePath: null,
+    });
+    expect(storage.items.get(KEY)).toBe(NO_PATH);
+  });
+
+  it("with a storage that throws, the overtaken answer still resolves to an image capture with no image", async () => {
+    const jobs = jobsInFlight();
+    const sources = createCaptureSources(jobs, brokenStorage());
+    const looking = sources.lookup(JOB);
+    sources.imageRemoved(JOB);
+    jobs.answer(0, imageRow(PATH));
+    await expect(looking).resolves.toStrictEqual({
+      inputKind: "image",
+      imagePath: null,
+    });
+  });
+
+  it("two lookups in flight across one Remove both lose the path", async () => {
+    const storage = memoryStorage({ [KEY]: WITH_PATH });
+    const jobs = jobsInFlight();
+    const sources = createCaptureSources(jobs, storage);
+    const looking = [sources.lookup(JOB), sources.lookup(JOB)];
+    sources.imageRemoved(JOB);
+    jobs.answer(0, imageRow(PATH));
+    jobs.answer(1, imageRow(PATH));
+    await expect(Promise.all(looking)).resolves.toStrictEqual([
+      { inputKind: "image", imagePath: null },
+      { inputKind: "image", imagePath: null },
+    ]);
+    expect(storage.items.get(KEY)).toBe(NO_PATH);
+  });
+
+  it("control: a Remove of another job leaves this job's lookup its path", async () => {
+    const storage = memoryStorage({ [KEY]: WITH_PATH });
+    const jobs = jobsInFlight();
+    const sources = createCaptureSources(jobs, storage);
+    const looking = sources.lookup(JOB);
+    sources.imageRemoved(OTHER);
+    jobs.answer(0, imageRow(PATH));
+    await expect(looking).resolves.toStrictEqual({
+      inputKind: "image",
+      imagePath: PATH,
+    });
+    expect(storage.items.get(KEY)).toBe(WITH_PATH);
+  });
+
+  it("control: a lookup called after the Remove shows the server's answer as it is", async () => {
+    const storage = memoryStorage({ [KEY]: WITH_PATH });
+    const jobs = jobsInFlight();
+    const sources = createCaptureSources(jobs, storage);
+    sources.imageRemoved(JOB);
+    const looking = sources.lookup(JOB);
+    jobs.answer(0, imageRow(PATH));
+    await expect(looking).resolves.toStrictEqual({
+      inputKind: "image",
+      imagePath: PATH,
+    });
+    expect(storage.items.get(KEY)).toBe(WITH_PATH);
+  });
+});
+
 describe("the defaults (Block 3)", () => {
   it("with no storage given it remembers in localStorage", async () => {
     const sources = createCaptureSources(jobsAnswering(imageRow(PATH)));

@@ -4210,5 +4210,66 @@ describe("CAL-152 the screenshot in the sheet (AC-1, AC-4, AC-5, AC-6, Block 5)"
       expect(within(second).getByText(SHOT.lineImage)).toBeInTheDocument();
       expect(queryViewButton(second)).toBeNull();
     });
+
+    it("a lookup still in flight when the Remove finishes does not bring View screenshot back when its old answer arrives (R-2)", async () => {
+      type Answer = Awaited<ReturnType<CaptureJobsRepo["get"]>>;
+      let answer: (value: Answer) => void = () => {};
+      const get = vi.fn<CaptureJobsRepo["get"]>(
+        () =>
+          new Promise<Answer>((resolve) => {
+            answer = resolve;
+          }),
+      );
+      // Remembered from an earlier open, so the button is there while the
+      // lookup is still waiting.
+      const items = new Map([
+        [`cc.captureSource.${JOB}`, JSON.stringify(IMAGE_SOURCE)],
+      ]);
+      const storage = {
+        getItem: (k: string) => items.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          items.set(k, v);
+        },
+        removeItem: (k: string) => {
+          items.delete(k);
+        },
+      };
+      const captureSourceModule = "./captureSource";
+      const { createCaptureSources } = (await import(
+        /* @vite-ignore */ captureSourceModule
+      )) as typeof import("./captureSource");
+      const { user, remove } = renderShot({
+        sources: createCaptureSources({ get }, storage),
+      });
+
+      const dialog = await openShot(user);
+      expect(get.mock.calls).toStrictEqual([[JOB]]);
+      await openViewer(user, dialog);
+      await user.click(
+        screen.getByRole("button", { name: SHOT.removeScreenshot }),
+      );
+      await user.click(
+        within(
+          screen.getByRole("alertdialog", { name: SHOT.confirmTitle }),
+        ).getByRole("button", { name: SHOT.remove }),
+      );
+      await waitFor(() => expect(queryViewButton(dialog)).toBeNull());
+      expect(remove.mock.calls).toStrictEqual([[JOB, PATH]]);
+
+      // The row as it was read before the Remove cleared it.
+      await act(async () => {
+        answer({
+          status: "ok",
+          row: { id: JOB, inputKind: "image", imagePath: PATH },
+        });
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(
+        queryViewButton(dialog),
+        "View screenshot after the old answer arrived",
+      ).toBeNull();
+      expect(within(dialog).getByText(SHOT.lineImage)).toBeInTheDocument();
+    });
   });
 });
