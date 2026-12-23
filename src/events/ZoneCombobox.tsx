@@ -338,6 +338,7 @@ export function ZoneCombobox(props: {
             role="listbox"
             aria-labelledby={labelId}
             className={styles.list}
+            tabIndex={-1}
             // A press on the list must not blur the input before its click.
             onMouseDown={keepFocus}
           >

@@ -808,3 +808,17 @@ describe("ZoneCombobox (AC-1): a mouse reopen keeps the label selected (R-8)", (
     ).toBe(true);
   });
 });
+
+// CAL-168 Contract, Block 2 (AC-2). MECHANICAL: the open list's tabindex is
+// pinned by value, not presence - tabindex="0" would keep the bug. jsdom lays
+// nothing out, so it cannot show the browser's half (a scrolling list taken as
+// a Tab stop, focus falling to <body>); e2e/layout.spec.ts does.
+describe("ZoneCombobox (CAL-168 AC-2): the open list is not a Tab stop of its own", () => {
+  it("with the list open on an unlocked field, the listbox has tabindex -1, so the input stays the field's one Tab stop", async () => {
+    const { user, input } = setup();
+    await user.tab();
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    expect(listbox()).toHaveAttribute("tabindex", "-1");
+  });
+});

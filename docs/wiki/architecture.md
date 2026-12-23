@@ -491,7 +491,11 @@ for the rule's shape, which matters because the calendar's expansion has no
   links it; the event reaches it through `capture_job_id`. Shown through a
   `blob:` URL, which `public/_headers` must allow in `img-src` in the same
   story (CAL-152; "Response headers" above). This reverses the v1 limit
-  "images are not stored". Not available offline.
+  "images are not stored". Not available offline. The sheet asks for the job's
+  `input_kind` and `image_path` when it opens online and keeps the last answer
+  on the device (`localStorage`, `cc.captureSource.<jobId>`), so an offline
+  sheet can still say what the capture was (CAL-152). Remove deletes the
+  object first and clears the path second.
 - **Learning from corrections:** on confirm the client records what was saved
   beside what was proposed (`capture_jobs.saved`); the function puts the most
   recent corrected pairs into the prompt as examples (CAL-153, CAL-154). No
