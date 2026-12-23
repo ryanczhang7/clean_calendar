@@ -300,7 +300,9 @@ test("offline after one online open: View screenshot is aria-disabled with its d
     await expect(view).toHaveAttribute("aria-disabled", "true");
     await expect(view).toHaveAccessibleDescription(SHOT.offline);
     await expect(sheet.getByText(SHOT.offline, { exact: true })).toBeVisible();
-    await view.click();
+    // Forced: a plain click() waits for "enabled", which aria-disabled never is,
+    // so the press would never be delivered. This one is, and must open nothing.
+    await view.click({ force: true });
     await page.waitForTimeout(300);
     await expect(page.getByRole("dialog", { name: SHOT.viewer })).toHaveCount(
       0,
