@@ -9,7 +9,8 @@
 // (materialise.ts's plan, one conflict-ignoring POST), and fires the due
 // materialised rows after the plain ones.
 
-import { bearer, jsonResponse } from "../_shared/owner.ts";
+import { jsonResponse } from "../_shared/owner.ts";
+import { isServiceRole } from "../_shared/serviceRole.ts";
 import {
   flightFrom,
   type KindRef,
@@ -71,32 +72,9 @@ export type SendDeps = {
   log: (line: string) => void;
 };
 
+export { isServiceRole };
+
 export const WINDOW_MS = 5 * 60_000;
-
-function base64UrlDecode(segment: string): string {
-  const b64 = segment.replaceAll("-", "+").replaceAll("_", "/");
-  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
-  const bin = atob(padded);
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-}
-
-/** A bearer JWT whose payload's `role` is exactly `service_role`. No signature check: the gateway did it. */
-export function isServiceRole(req: Request): boolean {
-  const header = bearer(req);
-  if (header === null) return false;
-  const token = header.replace(/^Bearer\s+/i, "").trim();
-  const parts = token.split(".");
-  if (parts.length !== 3) return false;
-  try {
-    const claims: unknown = JSON.parse(base64UrlDecode(parts[1]!));
-    return typeof claims === "object" && claims !== null &&
-      !Array.isArray(claims) &&
-      (claims as Record<string, unknown>).role === "service_role";
-  } catch {
-    return false;
-  }
-}
 
 export function fireAt(startsAt: string, minutesBefore: number): Date {
   return new Date(Date.parse(startsAt) - minutesBefore * 60_000);

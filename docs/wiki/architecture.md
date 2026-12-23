@@ -496,6 +496,9 @@ for the rule's shape, which matters because the calendar's expansion has no
   on the device (`localStorage`, `cc.captureSource.<jobId>`), so an offline
   sheet can still say what the capture was (CAL-152). Remove deletes the
   object first and clears the path second.
+  A purge run deletes a screenshot once its capture has had no live event
+  for 7 days by the server's clock, object first and `image_path` second;
+  nothing schedules that run yet (CAL-177; the schedule is CAL-178).
 - **Learning from corrections:** on confirm the client records what was saved
   beside what was proposed (`capture_jobs.saved`); the function puts the most
   recent corrected pairs into the prompt as examples (CAL-153, CAL-154). No
@@ -599,3 +602,11 @@ for the rule's shape, which matters because the calendar's expansion has no
   whose name could not then be written to the job's `image_path` stays in
   the bucket with no row naming it (CAL-151, PO decision 5; owner decisions
   4 and 5, 2026-12-22).
+- **An Undo that reaches the server after the purge brings the event back
+  without its screenshot.** A purge run (`purge-screenshots`, CAL-177) takes
+  the image of a capture that has had no live event for 7 days. The 7 days
+  are read from the server's `updated_at` on the event and job rows, never
+  from `deleted_at`: that is the device's clock and, for a delete made
+  offline, the time of the tap rather than of its arrival. A restore that
+  lands between a run reading its list and deleting the object loses the
+  image the same way; the window is one run (owner decision 4, 2026-12-23).
