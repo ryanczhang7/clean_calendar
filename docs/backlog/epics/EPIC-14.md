@@ -2,7 +2,7 @@
 id: EPIC-14
 title: Capture that keeps up
 status: todo
-stories: [CAL-148, CAL-149, CAL-150, CAL-151, CAL-152, CAL-153, CAL-154]
+stories: [CAL-148, CAL-149, CAL-150, CAL-151, CAL-152, CAL-176, CAL-153, CAL-154]
 ---
 
 ## Goal
@@ -24,6 +24,7 @@ A return-flight confirmation yields two proposals the owner saves together; the 
 - CAL-150 - A private place to keep capture screenshots exists
 - CAL-151 - Confirming an image capture keeps its screenshot
 - CAL-152 - The screenshot can be viewed and removed from the event
+- CAL-176 - Escape pressed again and again cannot close a dialog that is refusing to close (fix; after CAL-152, from its diff review)
 - CAL-153 - What the owner saved is recorded beside what was proposed
 - CAL-154 - Capture uses the owner's recent corrections
 
