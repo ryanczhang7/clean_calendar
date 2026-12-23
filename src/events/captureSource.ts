@@ -82,15 +82,21 @@ export function createCaptureSources(
     }
   };
 
+  // Removes seen per job, in memory because storage may throw: a lookup whose
+  // count moved while it waited may hold a path read before the Remove.
+  const removals = new Map<string, number>();
+
   return {
     remembered,
     lookup: async (jobId) => {
+      const removalsBefore = removals.get(jobId);
       try {
         const answer = await jobs.get(jobId);
         if (answer.status === "ok") {
+          const overtaken = removals.get(jobId) !== removalsBefore;
           const source: CaptureSource = {
             inputKind: answer.row.inputKind === "image" ? "image" : "text",
-            imagePath: answer.row.imagePath,
+            imagePath: overtaken ? null : answer.row.imagePath,
           };
           remember(jobId, source);
           return source;
@@ -105,6 +111,7 @@ export function createCaptureSources(
       return remembered(jobId);
     },
     imageRemoved: (jobId) => {
+      removals.set(jobId, (removals.get(jobId) ?? 0) + 1);
       const kind = remembered(jobId)?.inputKind ?? "image";
       remember(jobId, { inputKind: kind, imagePath: null });
     },
