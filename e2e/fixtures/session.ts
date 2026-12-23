@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { crc32, deflateSync } from "node:zlib";
 import type { BrowserContext } from "@playwright/test";
 import type { Session } from "@supabase/supabase-js";
 import { DEFAULT_KINDS } from "../../src/kinds/defaultKinds.ts";
@@ -195,6 +196,10 @@ export type SeedEvent = {
   ends_at: string;
   all_day?: boolean;
   recurrence?: { freq: "daily" | "weekly" | "yearly"; until: null; tz: string };
+  /** CAL-152 Block 8: a captured event. Default (the column's) "manual". */
+  origin?: "manual" | "capture";
+  /** CAL-152 Block 8: the capture job the event came from. */
+  capture_job_id?: string;
 };
 
 export type Seed = {
@@ -300,3 +305,152 @@ export const test = base.extend<Fixtures>({
     await use(seed);
   },
 });
+
+// --- CAL-152 Block 8: capture jobs and their stored screenshots --------------
+// Placed with the service key, as the capture function and the confirm screen
+// would have left them; read back with the service key, so an assertion about
+// the bucket or the row does not go through the app it is judging.
+
+/** The private bucket of migration 0009 (CAPTURES_BUCKET). */
+export const CAPTURES_BUCKET = "captures";
+
+/** A `capture_jobs` row and the object name its `image_path` holds, if any. */
+export type SeededCapture = { jobId: string; imagePath: string | null };
+
+async function storage(
+  path: string,
+  init: { method: string; body?: BodyInit; contentType?: string },
+): Promise<Response> {
+  const { url, serviceKey } = local();
+  const headers: Record<string, string> = {
+    apikey: serviceKey,
+    authorization: `Bearer ${serviceKey}`,
+  };
+  if (init.contentType !== undefined)
+    headers["content-type"] = init.contentType;
+  return fetch(`${url}/storage/v1/${path}`, {
+    method: init.method,
+    headers,
+    body: init.body,
+  });
+}
+
+export const captures = {
+  /**
+   * Inserts an image capture job (`input_kind` image, the not-null
+   * `input_hash` and `model`, status confirmed) with `image_path` as given.
+   */
+  async job(imagePath: string | null = null): Promise<string> {
+    const [row] = (await rest("capture_jobs", {
+      method: "POST",
+      prefer: "return=representation",
+      body: {
+        input_kind: "image",
+        input_hash: `cal152-${crypto.randomUUID()}`,
+        model: "e2e",
+        status: "confirmed",
+        image_path: imagePath,
+      },
+    })) as { id: string }[];
+    if (row === undefined)
+      throw new Error("capture_jobs insert returned no row");
+    return row.id;
+  },
+  /** Sets a job's `image_path`. */
+  async setImagePath(jobId: string, imagePath: string | null): Promise<void> {
+    await rest(`capture_jobs?id=eq.${jobId}`, {
+      method: "PATCH",
+      prefer: "return=minimal",
+      body: { image_path: imagePath },
+    });
+  },
+  /** A job's `image_path`, as the service role reads it. */
+  async imagePath(jobId: string): Promise<string | null> {
+    const rows = (await rest(
+      `capture_jobs?id=eq.${jobId}&select=image_path`,
+    )) as { image_path: string | null }[];
+    const [row] = rows;
+    if (row === undefined) throw new Error(`no capture_jobs row ${jobId}`);
+    return row.image_path;
+  },
+  /** Stores `bytes` as `name` in the bucket (an upsert). */
+  async putObject(
+    name: string,
+    bytes: Uint8Array,
+    mime = "image/png",
+  ): Promise<void> {
+    const res = await storage(`object/${CAPTURES_BUCKET}/${name}`, {
+      method: "POST",
+      body: bytes.slice(),
+      contentType: mime,
+    });
+    if (!res.ok) throw await failure(`store ${name}`, res);
+    await res.body?.cancel();
+  },
+  /** Whether the bucket holds `name`, read with the service key. */
+  async hasObject(name: string): Promise<boolean> {
+    const res = await storage(`object/${CAPTURES_BUCKET}/${name}`, {
+      method: "GET",
+    });
+    await res.body?.cancel();
+    if (res.ok) return true;
+    if (res.status === 400 || res.status === 404) return false;
+    throw new Error(`read ${name}: HTTP ${res.status}`);
+  },
+  /** Deletes `names` from the bucket; a name that is not there is no error. */
+  async removeObjects(names: string[]): Promise<void> {
+    if (names.length === 0) return;
+    const res = await storage(`object/${CAPTURES_BUCKET}`, {
+      method: "DELETE",
+      body: JSON.stringify({ prefixes: names }),
+      contentType: "application/json",
+    });
+    if (!res.ok) throw await failure("remove objects", res);
+    await res.body?.cancel();
+  },
+  /** Deletes the jobs (their events' capture_job_id is set null by the FK). */
+  async removeJobs(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await rest(`capture_jobs?id=in.(${ids.join(",")})`, {
+      method: "DELETE",
+      prefer: "return=minimal",
+    });
+  },
+};
+
+/**
+ * A real, decodable PNG of `width` x `height` in one colour: an 8-bit RGB
+ * image, one IDAT, filter 0 on every row. What the viewer shows has to decode
+ * in the browser, so its `naturalWidth` is `width` only if the image was
+ * actually displayed.
+ */
+export function solidPng(
+  width: number,
+  height: number,
+  rgb: [number, number, number] = [11, 110, 128],
+): Uint8Array {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 2; // colour type: RGB
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x++) row.set(rgb, 1 + x * 3);
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return new Uint8Array(
+    Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", header),
+      chunk("IDAT", deflateSync(raw)),
+      chunk("IEND", Buffer.alloc(0)),
+    ]),
+  );
+}

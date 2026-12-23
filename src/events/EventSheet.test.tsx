@@ -19,6 +19,13 @@ import {
   type Mock,
   vi,
 } from "vitest";
+import type {
+  CaptureImagesRepo,
+  DownloadResult,
+  RemoveOutcome,
+  RemoveScreenshot,
+} from "../data/captureImages";
+import type { CaptureJobsRepo } from "../data/captureJobs";
 import type { Result } from "../data/result";
 import type { Event, EventOverride, Kind, Reminder } from "../data/rows";
 import type { CalendarDb, OutboxOp } from "../sync/db";
@@ -27,6 +34,7 @@ import {
   createOutboxEventActions,
   type EventActions,
 } from "../sync/eventActions";
+import type { EventsStore } from "../sync/eventsStore";
 import type { KindsSnapshot } from "../sync/kindsStore";
 import type { OverrideActions } from "../sync/overrideActions";
 import {
@@ -36,6 +44,10 @@ import {
 import type { RemindersSnapshot, RemindersStore } from "../sync/remindersStore";
 import type { SheetSync } from "../sync/sheetSync";
 import { freshDb } from "../test/cache-fixtures";
+import { ToastHost, ToastProvider } from "../ui/Toast";
+// Types only, so this file still loads while ./captureSource does not exist:
+// the one test that needs the real module imports it itself, below.
+import type { CaptureSource, CaptureSources } from "./captureSource";
 import { EventSheet, SAVE_FAILED, type SheetRequest } from "./EventSheet";
 
 vi.mock(
@@ -3602,5 +3614,601 @@ describe("CAL-139 AC-6: one occurrence of a repeating flight edited to a differe
     ]);
     expect(actions.updateEvent).not.toHaveBeenCalled();
     expect(overrides.cancelOccurrence).not.toHaveBeenCalled();
+  });
+});
+
+// CAL-152 Contract, Block 5, and the Design notes "Sheet header", "Viewer" and
+// "Remove" (AC-1, AC-4, AC-5, AC-6 at the sheet). The sheet is handed its
+// capture sources, the viewer's download, the Remove and the events snapshot
+// as props, each a fake here. Strings are read out of the Design notes /
+// voice.md "Screenshot" exactly. MECHANICAL: by role and name; the call
+// counts; where focus is. Where focus lands in a REAL browser after Escape
+// and after a finished Remove is also pinned by e2e/screenshot.spec.ts.
+
+describe("CAL-152 the screenshot in the sheet (AC-1, AC-4, AC-5, AC-6, Block 5)", () => {
+  const JOB = "c0ffee00-1234-4567-89ab-cdef01234567";
+  const OTHER_JOB = "5d1e9f30-7a2b-4c6d-8e0f-1a2b3c4d5e6f";
+  const PATH = `${JOB}.png`;
+  const CAPTURED_AT = "2026-10-12T12:00:00.000001+00:00";
+
+  const SHOT = {
+    lineImage: "Captured from a screenshot, 12 Oct",
+    lineText: "Captured from text, 12 Oct",
+    view: "View screenshot",
+    offline: "The screenshot needs a connection.",
+    viewer: "Screenshot",
+    alt: "Screenshot this event was captured from",
+    removeScreenshot: "Remove screenshot",
+    confirmTitle: "Remove the screenshot?",
+    confirmOne: "The event stays. You can't undo this.",
+    confirmTwoOthers:
+      "The event stays. You can't undo this. It is also removed from 2 other events.",
+    cancel: "Cancel",
+    remove: "Remove",
+    toast: "Removed the screenshot",
+  } as const;
+
+  const IMAGE_SOURCE: CaptureSource = { inputKind: "image", imagePath: PATH };
+  const IMAGE_GONE: CaptureSource = { inputKind: "image", imagePath: null };
+  const TEXT_SOURCE: CaptureSource = { inputKind: "text", imagePath: null };
+
+  const FLIGHT = event({
+    id: "10000000-0000-4000-8000-000000000011",
+    title: "Flight to Tokyo",
+    origin: "capture",
+    captureJobId: JOB,
+    createdAt: CAPTURED_AT,
+  });
+  const HOTEL = event({
+    id: "10000000-0000-4000-8000-000000000012",
+    title: "Hotel in Tokyo",
+    origin: "capture",
+    captureJobId: JOB,
+    createdAt: CAPTURED_AT,
+  });
+  const TRAIN = event({
+    id: "10000000-0000-4000-8000-000000000013",
+    title: "Train to Kyoto",
+    origin: "capture",
+    captureJobId: JOB,
+    createdAt: CAPTURED_AT,
+  });
+  const ELSEWHERE = event({
+    id: "10000000-0000-4000-8000-000000000014",
+    title: "Museum",
+    origin: "capture",
+    captureJobId: OTHER_JOB,
+    createdAt: CAPTURED_AT,
+  });
+
+  type FakeSources = {
+    remembered: Mock<CaptureSources["remembered"]>;
+    lookup: Mock<CaptureSources["lookup"]>;
+    imageRemoved: Mock<CaptureSources["imageRemoved"]>;
+  };
+
+  function fakeSources(
+    remembered: CaptureSource | null,
+    answer: CaptureSource | null | Promise<CaptureSource | null> = remembered,
+  ): FakeSources {
+    return {
+      remembered: vi.fn<CaptureSources["remembered"]>(() => remembered),
+      lookup: vi.fn<CaptureSources["lookup"]>(() => Promise.resolve(answer)),
+      imageRemoved: vi.fn<CaptureSources["imageRemoved"]>(),
+    };
+  }
+
+  const snapshotOf = (events: Event[]): Pick<EventsStore, "getSnapshot"> => {
+    const snap = { status: "ready" as const, events };
+    return { getSnapshot: () => snap };
+  };
+
+  let onLine: ReturnType<typeof deviceOnline>;
+  function deviceOnline() {
+    return vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  }
+
+  beforeEach(() => {
+    onLine = deviceOnline();
+    let n = 0;
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn(() => {
+        n += 1;
+        return `blob:http://localhost/object-${n}`;
+      }),
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: vi.fn(),
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(URL, "createObjectURL");
+    Reflect.deleteProperty(URL, "revokeObjectURL");
+  });
+
+  /** One "Open <title>" button per event, each opening that event's sheet. */
+  function ShotHost(props: {
+    events: Event[];
+    sources: CaptureSources;
+    images: Pick<CaptureImagesRepo, "download">;
+    removeScreenshot: RemoveScreenshot;
+    snapshot: Pick<EventsStore, "getSnapshot">;
+    onClose: () => void;
+  }): JSX.Element {
+    const [request, setRequest] = useState<SheetRequest | null>(null);
+    return (
+      <>
+        {props.events.map((e) => (
+          <button
+            key={e.id}
+            type="button"
+            onClick={(click) =>
+              setRequest({
+                mode: "edit",
+                event: e,
+                opener: click.currentTarget,
+              })
+            }
+          >
+            {`Open ${e.title}`}
+          </button>
+        ))}
+        <EventSheet
+          request={request}
+          kinds={KINDS}
+          actions={fakeActions()}
+          onDelete={vi.fn()}
+          captureSources={props.sources}
+          images={props.images}
+          removeScreenshot={props.removeScreenshot}
+          events={props.snapshot}
+          onClose={() => {
+            props.onClose();
+            setRequest(null);
+          }}
+        />
+      </>
+    );
+  }
+
+  function renderShot(
+    options: {
+      sources?: CaptureSources;
+      events?: Event[];
+      snapshot?: Event[];
+      download?: Mock<CaptureImagesRepo["download"]>;
+      remove?: Mock<RemoveScreenshot>;
+      toasts?: boolean;
+    } = {},
+  ) {
+    const user = userEvent.setup();
+    const sources = options.sources ?? fakeSources(IMAGE_SOURCE);
+    const events = options.events ?? [FLIGHT];
+    const download =
+      options.download ??
+      vi.fn<CaptureImagesRepo["download"]>(
+        async () =>
+          ({
+            status: "ok",
+            blob: new Blob([Uint8Array.of(1, 2, 3)], { type: "image/png" }),
+          }) satisfies DownloadResult,
+      );
+    const remove =
+      options.remove ??
+      vi.fn<RemoveScreenshot>(
+        async () => ({ status: "removed" }) satisfies RemoveOutcome,
+      );
+    const onClose = vi.fn<() => void>();
+    const host = (
+      <ShotHost
+        events={events}
+        sources={sources}
+        images={{ download }}
+        removeScreenshot={remove}
+        snapshot={snapshotOf(options.snapshot ?? events)}
+        onClose={onClose}
+      />
+    );
+    render(
+      <MemoryRouter>
+        {options.toasts ? (
+          <ToastProvider>
+            {host}
+            <ToastHost />
+          </ToastProvider>
+        ) : (
+          host
+        )}
+      </MemoryRouter>,
+    );
+    return { user, sources, download, remove, onClose };
+  }
+
+  async function openShot(
+    user: ReturnType<typeof userEvent.setup>,
+    e: Event = FLIGHT,
+  ) {
+    await user.click(screen.getByRole("button", { name: `Open ${e.title}` }));
+    const dialog = screen.getByRole("dialog", {
+      name: `Edit event: ${e.title}`,
+    });
+    // Let a lookup the sheet started on mount answer.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    return dialog;
+  }
+
+  const viewButton = (dialog: HTMLElement) =>
+    within(dialog).getByRole("button", { name: SHOT.view });
+  const queryViewButton = (dialog: HTMLElement) =>
+    within(dialog).queryByRole("button", { name: SHOT.view });
+
+  async function openViewer(
+    user: ReturnType<typeof userEvent.setup>,
+    dialog: HTMLElement,
+  ) {
+    await user.click(viewButton(dialog));
+    await screen.findByRole("img", { name: SHOT.alt });
+    return screen.getByRole("dialog", { name: SHOT.viewer });
+  }
+
+  describe("what the header offers (AC-1, Design notes table)", () => {
+    it('an image capture with a stored image, online: "Captured from a screenshot, 12 Oct" and a "View screenshot" button', async () => {
+      const { user } = renderShot();
+      const dialog = await openShot(user);
+      expect(within(dialog).getByText(SHOT.lineImage)).toBeInTheDocument();
+      expect(viewButton(dialog)).not.toHaveAttribute("aria-disabled", "true");
+      expect(within(dialog).queryByText(SHOT.lineText)).toBeNull();
+    });
+
+    it("an image capture with no image stored: the screenshot line, and no button", async () => {
+      const { user } = renderShot({ sources: fakeSources(IMAGE_GONE) });
+      const dialog = await openShot(user);
+      expect(within(dialog).getByText(SHOT.lineImage)).toBeInTheDocument();
+      expect(queryViewButton(dialog)).toBeNull();
+    });
+
+    it("a text capture: v1's line, unchanged, and no button", async () => {
+      const { user } = renderShot({ sources: fakeSources(TEXT_SOURCE) });
+      const dialog = await openShot(user);
+      expect(within(dialog).getByText(SHOT.lineText)).toBeInTheDocument();
+      expect(queryViewButton(dialog)).toBeNull();
+      expect(within(dialog).queryByText(SHOT.lineImage)).toBeNull();
+    });
+
+    it("a job not known yet (nothing remembered, the lookup finds nothing): v1's text line, and no button", async () => {
+      const { user } = renderShot({ sources: fakeSources(null, null) });
+      const dialog = await openShot(user);
+      expect(within(dialog).getByText(SHOT.lineText)).toBeInTheDocument();
+      expect(queryViewButton(dialog)).toBeNull();
+    });
+
+    it("a capture with no job id: v1's line, and no lookup at all", async () => {
+      const sources = fakeSources(IMAGE_SOURCE);
+      const orphan = event({
+        title: "Orphan",
+        origin: "capture",
+        captureJobId: null,
+        createdAt: CAPTURED_AT,
+      });
+      const { user } = renderShot({ sources, events: [orphan] });
+      const dialog = await openShot(user, orphan);
+      expect(within(dialog).getByText(SHOT.lineText)).toBeInTheDocument();
+      expect(queryViewButton(dialog)).toBeNull();
+      expect(sources.lookup).not.toHaveBeenCalled();
+    });
+
+    it("a manual event: no capture line, no button, no lookup", async () => {
+      const sources = fakeSources(IMAGE_SOURCE);
+      const { user } = renderShot({ sources, events: [DENTIST] });
+      const dialog = await openShot(user, DENTIST);
+      expect(within(dialog).queryByText(/^Captured from/)).toBeNull();
+      expect(queryViewButton(dialog)).toBeNull();
+      expect(sources.lookup).not.toHaveBeenCalled();
+    });
+
+    it("online, the lookup runs once on mount, for this event's job", async () => {
+      const sources = fakeSources(IMAGE_SOURCE);
+      const { user } = renderShot({ sources });
+      await openShot(user);
+      expect(sources.lookup.mock.calls).toStrictEqual([[JOB]]);
+    });
+
+    it("the remembered answer shows at once, before the lookup has answered", async () => {
+      const never = new Promise<CaptureSource | null>(() => {});
+      const { user } = renderShot({
+        sources: fakeSources(IMAGE_SOURCE, never),
+      });
+      const dialog = await openShot(user);
+      expect(within(dialog).getByText(SHOT.lineImage)).toBeInTheDocument();
+      expect(viewButton(dialog)).toBeInTheDocument();
+    });
+
+    it("the lookup's answer replaces what was remembered: the line and button just appear, and focus stays on Close", async () => {
+      let answer: (value: CaptureSource | null) => void = () => {};
+      const later = new Promise<CaptureSource | null>((resolve) => {
+        answer = resolve;
+      });
+      const { user } = renderShot({
+        sources: fakeSources(TEXT_SOURCE, later),
+      });
+      const dialog = await openShot(user);
+      expect(within(dialog).getByText(SHOT.lineText)).toBeInTheDocument();
+      expect(queryViewButton(dialog)).toBeNull();
+      await act(async () => {
+        answer(IMAGE_SOURCE);
+      });
+      expect(within(dialog).getByText(SHOT.lineImage)).toBeInTheDocument();
+      expect(viewButton(dialog)).toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("button", { name: "Close" }),
+      ).toHaveFocus();
+    });
+
+    it("a lookup answering 'no image any more' takes the remembered button away", async () => {
+      const { user } = renderShot({
+        sources: fakeSources(IMAGE_SOURCE, IMAGE_GONE),
+      });
+      const dialog = await openShot(user);
+      expect(within(dialog).getByText(SHOT.lineImage)).toBeInTheDocument();
+      expect(queryViewButton(dialog)).toBeNull();
+    });
+
+    it("DOM order in the header: Close, Delete, View screenshot, then Title (Tab order)", async () => {
+      const { user } = renderShot();
+      const dialog = await openShot(user);
+      const order = [
+        within(dialog).getByRole("button", { name: "Close" }),
+        within(dialog).getByRole("button", { name: `Delete ${FLIGHT.title}` }),
+        viewButton(dialog),
+        within(dialog).getByRole("textbox", { name: "Title" }),
+      ];
+      for (let i = 1; i < order.length; i++) {
+        const before = order[i - 1] as HTMLElement;
+        const after = order[i] as HTMLElement;
+        expect(
+          before.compareDocumentPosition(after) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+          `${before.getAttribute("aria-label") ?? before.textContent} before ${after.getAttribute("aria-label") ?? after.textContent}`,
+        ).toBeTruthy();
+      }
+      expect(viewButton(dialog).getAttribute("tabindex")).not.toBe("-1");
+    });
+  });
+
+  describe("offline (AC-5, Design notes table)", () => {
+    it('the remembered image shows the button aria-disabled, described by a visible "The screenshot needs a connection."; no lookup', async () => {
+      onLine.mockReturnValue(false);
+      const sources = fakeSources(IMAGE_SOURCE);
+      const { user } = renderShot({ sources });
+      const dialog = await openShot(user);
+      expect(within(dialog).getByText(SHOT.lineImage)).toBeInTheDocument();
+      const button = viewButton(dialog);
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveAccessibleDescription(SHOT.offline);
+      expect(within(dialog).getByText(SHOT.offline)).toBeVisible();
+      expect(sources.lookup).not.toHaveBeenCalled();
+    });
+
+    it("pressing the disabled button opens nothing", async () => {
+      onLine.mockReturnValue(false);
+      const { user, download } = renderShot();
+      const dialog = await openShot(user);
+      await user.click(viewButton(dialog));
+      expect(screen.queryByRole("dialog", { name: SHOT.viewer })).toBeNull();
+      expect(download).not.toHaveBeenCalled();
+    });
+
+    it("the connection returning runs the lookup once, and the button is enabled", async () => {
+      onLine.mockReturnValue(false);
+      const sources = fakeSources(IMAGE_SOURCE);
+      const { user } = renderShot({ sources });
+      const dialog = await openShot(user);
+      expect(sources.lookup).not.toHaveBeenCalled();
+      onLine.mockReturnValue(true);
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(sources.lookup.mock.calls).toStrictEqual([[JOB]]);
+      expect(viewButton(dialog)).not.toHaveAttribute("aria-disabled", "true");
+      expect(within(dialog).queryByText(SHOT.offline)).toBeNull();
+    });
+  });
+
+  describe("the viewer from the sheet (AC-6, Block 5)", () => {
+    it("View screenshot opens the viewer as a sibling of the sheet, not inside it, and downloads the job's path", async () => {
+      const { user, download } = renderShot();
+      const dialog = await openShot(user);
+      const viewer = await openViewer(user, dialog);
+      expect(dialog.contains(viewer)).toBe(false);
+      expect(download.mock.calls).toStrictEqual([[PATH]]);
+    });
+
+    it("Escape closes the viewer, not the sheet, and focus returns to View screenshot", async () => {
+      const { user, onClose } = renderShot();
+      const dialog = await openShot(user);
+      await openViewer(user, dialog);
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog", { name: SHOT.viewer })).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog", { name: /Edit event/ })).toBe(dialog);
+      expect(viewButton(dialog)).toHaveFocus();
+    });
+
+    it("an edited form stays edited through the viewer, and no Discard changes? is asked", async () => {
+      const { user } = renderShot();
+      const dialog = await openShot(user);
+      await user.clear(title());
+      await user.type(title(), "Flight to Osaka");
+      await openViewer(user, dialog);
+      await user.keyboard("{Escape}");
+      expect(title()).toHaveValue("Flight to Osaka");
+      expect(
+        screen.queryByRole("dialog", { name: "Discard changes?" }),
+      ).toBeNull();
+    });
+  });
+
+  describe("Remove from the sheet (AC-4, Block 5)", () => {
+    it("the confirmation counts the OTHER live events of this capture from the snapshot: two others", async () => {
+      const { user } = renderShot({
+        snapshot: [FLIGHT, HOTEL, TRAIN, ELSEWHERE, DENTIST],
+      });
+      const dialog = await openShot(user);
+      await openViewer(user, dialog);
+      await user.click(
+        screen.getByRole("button", { name: SHOT.removeScreenshot }),
+      );
+      const confirm = screen.getByRole("alertdialog", {
+        name: SHOT.confirmTitle,
+      });
+      expect(
+        within(confirm).getByText(SHOT.confirmTwoOthers, { exact: true }),
+      ).toBeInTheDocument();
+    });
+
+    it("this event alone in the snapshot: the one-event body", async () => {
+      const { user } = renderShot({ snapshot: [FLIGHT, ELSEWHERE] });
+      const dialog = await openShot(user);
+      await openViewer(user, dialog);
+      await user.click(
+        screen.getByRole("button", { name: SHOT.removeScreenshot }),
+      );
+      const confirm = screen.getByRole("alertdialog", {
+        name: SHOT.confirmTitle,
+      });
+      expect(
+        within(confirm).getByText(SHOT.confirmOne, { exact: true }),
+      ).toBeInTheDocument();
+    });
+
+    it("confirmed: removeScreenshot(job, path), imageRemoved(job), the line stays with no button, the viewer closes, focus on the sheet's Close, the status toast", async () => {
+      const sources = fakeSources(IMAGE_SOURCE);
+      const { user, remove } = renderShot({ sources, toasts: true });
+      const dialog = await openShot(user);
+      await openViewer(user, dialog);
+      await user.click(
+        screen.getByRole("button", { name: SHOT.removeScreenshot }),
+      );
+      await user.click(
+        within(
+          screen.getByRole("alertdialog", { name: SHOT.confirmTitle }),
+        ).getByRole("button", { name: SHOT.remove }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: SHOT.viewer })).toBeNull(),
+      );
+      expect(remove.mock.calls).toStrictEqual([[JOB, PATH]]);
+      expect(sources.imageRemoved.mock.calls).toStrictEqual([[JOB]]);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(within(dialog).getByText(SHOT.lineImage)).toBeInTheDocument();
+      expect(queryViewButton(dialog)).toBeNull();
+      expect(
+        within(dialog).getByRole("button", { name: "Close" }),
+      ).toHaveFocus();
+      const status = screen
+        .getAllByRole("status")
+        .find((s) => s.textContent?.includes(SHOT.toast));
+      expect(status).toHaveTextContent(SHOT.toast);
+    });
+
+    it("confirmed with no toast provider: no toast and nothing throws", async () => {
+      const { user } = renderShot();
+      const dialog = await openShot(user);
+      await openViewer(user, dialog);
+      await user.click(
+        screen.getByRole("button", { name: SHOT.removeScreenshot }),
+      );
+      await user.click(
+        within(
+          screen.getByRole("alertdialog", { name: SHOT.confirmTitle }),
+        ).getByRole("button", { name: SHOT.remove }),
+      );
+      await waitFor(() => expect(queryViewButton(dialog)).toBeNull());
+      expect(screen.queryByText(SHOT.toast)).toBeNull();
+    });
+
+    it("cancelled: nothing changes - no remove, no imageRemoved, the viewer and the button stay", async () => {
+      const sources = fakeSources(IMAGE_SOURCE);
+      const { user, remove } = renderShot({ sources });
+      const dialog = await openShot(user);
+      await openViewer(user, dialog);
+      await user.click(
+        screen.getByRole("button", { name: SHOT.removeScreenshot }),
+      );
+      await user.click(
+        within(
+          screen.getByRole("alertdialog", { name: SHOT.confirmTitle }),
+        ).getByRole("button", { name: SHOT.cancel }),
+      );
+      expect(remove).not.toHaveBeenCalled();
+      expect(sources.imageRemoved).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("dialog", { name: SHOT.viewer }),
+      ).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(viewButton(dialog)).toBeInTheDocument();
+    });
+
+    it("after a Remove, another event from the same capture opens with no View screenshot, even before its lookup answers", async () => {
+      // The server's state, as a capture_jobs row: the Remove clears it.
+      let serverPath: string | null = PATH;
+      const get = vi.fn<CaptureJobsRepo["get"]>(async (id) => ({
+        status: "ok",
+        row: { id, inputKind: "image", imagePath: serverPath },
+      }));
+      const items = new Map<string, string>();
+      const storage = {
+        getItem: (k: string) => items.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          items.set(k, v);
+        },
+        removeItem: (k: string) => {
+          items.delete(k);
+        },
+      };
+      // A computed specifier: Vite resolves a literal one when it transforms
+      // the file, which would fail the whole file while the module is absent.
+      const captureSourceModule = "./captureSource";
+      const { createCaptureSources } = (await import(
+        /* @vite-ignore */ captureSourceModule
+      )) as typeof import("./captureSource");
+      const sources = createCaptureSources({ get }, storage);
+      const remove = vi.fn<RemoveScreenshot>(async () => {
+        serverPath = null;
+        return { status: "removed" };
+      });
+      const { user } = renderShot({
+        sources,
+        events: [FLIGHT, HOTEL],
+        remove,
+      });
+
+      const first = await openShot(user, FLIGHT);
+      await openViewer(user, first);
+      await user.click(
+        screen.getByRole("button", { name: SHOT.removeScreenshot }),
+      );
+      await user.click(
+        within(
+          screen.getByRole("alertdialog", { name: SHOT.confirmTitle }),
+        ).getByRole("button", { name: SHOT.remove }),
+      );
+      await waitFor(() => expect(queryViewButton(first)).toBeNull());
+      await user.click(within(first).getByRole("button", { name: "Close" }));
+
+      // The lookup for the second sheet never answers: what it shows is
+      // what this device remembered after the Remove.
+      get.mockImplementation(() => new Promise(() => {}));
+      const second = await openShot(user, HOTEL);
+      expect(within(second).getByText(SHOT.lineImage)).toBeInTheDocument();
+      expect(queryViewButton(second)).toBeNull();
+    });
   });
 });
