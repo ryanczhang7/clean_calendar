@@ -29,9 +29,15 @@ export function captureImagePath(jobId: string, mime: string): string | null {
 }
 
 export type UploadResult = { status: "ok"; path: string } | Failure;
+export type DownloadResult = { status: "ok"; blob: Blob } | Failure;
+export type DeleteResult = { status: "ok" } | Failure;
 
 export type CaptureImagesRepo = {
   upload(jobId: string, image: ImageToKeep): Promise<UploadResult>;
+  /** The object's bytes, through the session. A missing object is an `error` (CAL-152 Block 2). */
+  download(path: string): Promise<DownloadResult>;
+  /** Deletes the object. An object that is not there is `ok` (CAL-152 PO decision 5). */
+  remove(path: string): Promise<DeleteResult>;
 };
 
 /**
@@ -61,6 +67,22 @@ function hasHttpStatus(
     error !== null &&
     typeof (error as { status?: unknown }).status === "number"
   );
+}
+
+/**
+ * A storage error as a Failure: one that got an HTTP answer is `error` with
+ * `http`; anything else (no answer at all) is `offline`.
+ */
+function storageFailure(error: unknown): Failure {
+  if (hasHttpStatus(error)) {
+    return {
+      status: "error",
+      code: String(error.statusCode ?? error.status),
+      message: error.message,
+      http: error.status,
+    };
+  }
+  return { status: "offline" };
 }
 
 export function captureImagesRepo(
@@ -93,15 +115,30 @@ export function captureImagesRepo(
           .from(CAPTURES_BUCKET)
           .upload(path, bytes, { contentType: image.mime, upsert: true });
         if (error === null) return { status: "ok", path };
-        if (hasHttpStatus(error)) {
-          return {
-            status: "error",
-            code: String(error.statusCode ?? error.status),
-            message: error.message,
-            http: error.status,
-          };
-        }
+        return storageFailure(error);
+      } catch {
         return { status: "offline" };
+      }
+    },
+    // Neither consults navigator.onLine first (CAL-152 PO decision 6).
+    download: async (path) => {
+      try {
+        const { data, error } = await client.storage
+          .from(CAPTURES_BUCKET)
+          .download(path);
+        if (error === null) return { status: "ok", blob: data };
+        return storageFailure(error);
+      } catch {
+        return { status: "offline" };
+      }
+    },
+    remove: async (path) => {
+      try {
+        const { error } = await client.storage
+          .from(CAPTURES_BUCKET)
+          .remove([path]);
+        if (error === null) return { status: "ok" };
+        return storageFailure(error);
       } catch {
         return { status: "offline" };
       }
@@ -146,4 +183,46 @@ export async function keepScreenshot(
     // Treated as any other failed link.
   }
   return { status: "not_kept", step: "link" };
+}
+
+export type RemoveOutcome =
+  | { status: "removed" }
+  | { status: "not_removed"; step: "delete" | "clear" };
+
+export type RemoveScreenshot = (
+  jobId: string,
+  path: string,
+) => Promise<RemoveOutcome>;
+
+export type RemoveDeps = {
+  images: Pick<CaptureImagesRepo, "remove">;
+  jobs: Pick<CaptureJobsRepo, "setImagePath">;
+};
+
+/**
+ * Delete the object, then clear the job's path (CAL-152 PO decision 4): the
+ * other order could leave a private image nothing points at. Never throws.
+ */
+export async function removeScreenshot(
+  jobId: string,
+  path: string,
+  deps: RemoveDeps = { images: captureImages, jobs: captureJobs },
+): Promise<RemoveOutcome> {
+  try {
+    const deleted = await deps.images.remove(path);
+    if (deleted.status !== "ok")
+      return { status: "not_removed", step: "delete" };
+  } catch {
+    return { status: "not_removed", step: "delete" };
+  }
+  try {
+    const cleared = await deps.jobs.setImagePath(jobId, null);
+    // `conflict`: the job row is gone, so nothing points at the image (decision 5).
+    if (cleared.status === "ok" || cleared.status === "conflict") {
+      return { status: "removed" };
+    }
+  } catch {
+    // Treated as any other failed clear.
+  }
+  return { status: "not_removed", step: "clear" };
 }

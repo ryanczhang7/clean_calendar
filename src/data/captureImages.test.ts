@@ -19,6 +19,8 @@ import {
   type ImageToKeep,
   type KeepDeps,
   keepScreenshot,
+  type RemoveDeps,
+  removeScreenshot,
 } from "./captureImages";
 import { type CaptureJobsRepo, captureJobsRepo } from "./captureJobs";
 
@@ -590,6 +592,354 @@ describe("one job, one image (AC-5, Block 4)", () => {
     expect([...objects.keys()]).toStrictEqual([
       `/storage/v1/object/captures/${JOB_ID}.jpg`,
       `/storage/v1/object/captures/${OTHER_JOB}.jpg`,
+    ]);
+  });
+});
+
+// CAL-152 Contract, Block 2 (AC-2, AC-4, AC-5). Reading the object back and
+// deleting it, observed at the HTTP boundary as the upload is. SETTLED (RED's
+// probe of supabase-js 2.117.3 through MSW, 2026-12-22): `download(path)` is
+// one GET of /storage/v1/object/captures/<path> and resolves a Blob of the
+// reply's bytes; a refusal answered HTTP 400 {statusCode:"404"} surfaces as a
+// StorageApiError with status 400 and statusCode "404"; a rejected fetch as a
+// StorageUnknownError with no status. `remove([path])` is one DELETE of
+// /storage/v1/object/captures with the JSON body {"prefixes":[path]}, and an
+// empty array back (the object was not there) is no error. MECHANICAL.
+
+const PNG_PATH = `${JOB_ID}.png`;
+/** The bytes the bucket holds for PNG_PATH: a zero byte and bytes above 127. */
+const STORED = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x0d, 0x0a);
+
+/** The object read back as the Storage API sends it: the raw bytes. */
+function objectBytes(): Response {
+  return new HttpResponse(STORED, { headers: { "content-type": "image/png" } });
+}
+
+/** The Storage API's reply to a read of a name the bucket does not hold. */
+function notFound(): Response {
+  return HttpResponse.json(
+    { statusCode: "404", error: "not_found", message: "Object not found" },
+    { status: 400 },
+  );
+}
+
+const textOf = (seen: StorageSeen | undefined) =>
+  new TextDecoder().decode(seen?.bytes ?? new Uint8Array());
+
+describe("captureImagesRepo.download: the stored object, through the session (CAL-152 AC-2, AC-5, Block 2)", () => {
+  it("is one GET of /storage/v1/object/captures/<path>, carrying the owner's session", async () => {
+    const seen = onStorage(objectBytes);
+    await captureImagesRepo(ownerClient()).download(PNG_PATH);
+
+    expect(seen.map((r) => [r.method, r.url.pathname])).toStrictEqual([
+      ["GET", `/storage/v1/object/captures/${PNG_PATH}`],
+    ]);
+    expect(seen[0]?.headers.get("authorization")).toBe(`Bearer ${OWNER_TOKEN}`);
+  });
+
+  it("a stored object is ok with a Blob holding exactly the object's bytes", async () => {
+    onStorage(objectBytes);
+    const result = await captureImagesRepo(testClient()).download(PNG_PATH);
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.blob).toBeInstanceOf(Blob);
+    expect([...new Uint8Array(await result.blob.arrayBuffer())]).toStrictEqual([
+      ...STORED,
+    ]);
+    expect(Object.keys(result).sort()).toStrictEqual(["blob", "status"]);
+  });
+
+  it("a missing object (HTTP 400, statusCode 404) is an error carrying that code, the message and http 400", async () => {
+    onStorage(notFound);
+    await expect(
+      captureImagesRepo(testClient()).download(PNG_PATH),
+    ).resolves.toStrictEqual({
+      status: "error",
+      code: "404",
+      message: "Object not found",
+      http: 400,
+    });
+  });
+
+  it("a rejected fetch is offline, and does not throw", async () => {
+    onStorage(() => HttpResponse.error());
+    await expect(
+      captureImagesRepo(testClient()).download(PNG_PATH),
+    ).resolves.toStrictEqual({ status: "offline" });
+  });
+
+  it("does not consult navigator.onLine first: with it false the GET is still sent (PO decision 6)", async () => {
+    const seen = onStorage(objectBytes);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const result = await captureImagesRepo(testClient()).download(PNG_PATH);
+    expect(result.status).toBe("ok");
+    expect(seen).toHaveLength(1);
+  });
+
+  it("the app's instance has it, bound to the app's client", async () => {
+    const seen = onStorage(objectBytes);
+    const result = await captureImages.download(PNG_PATH);
+    expect(result.status).toBe("ok");
+    expect(seen.map((r) => [r.method, r.url.pathname])).toStrictEqual([
+      ["GET", `/storage/v1/object/captures/${PNG_PATH}`],
+    ]);
+  });
+});
+
+describe("captureImagesRepo.remove: deleting the object (CAL-152 AC-4, Block 2, PO decision 5)", () => {
+  it('is one DELETE of /storage/v1/object/captures whose body is {"prefixes":[path]}, carrying the owner\'s session', async () => {
+    const seen = onStorage(() => HttpResponse.json([{ name: PNG_PATH }]));
+    await captureImagesRepo(ownerClient()).remove(PNG_PATH);
+
+    expect(seen.map((r) => [r.method, r.url.pathname])).toStrictEqual([
+      ["DELETE", "/storage/v1/object/captures"],
+    ]);
+    expect(JSON.parse(textOf(seen[0]))).toStrictEqual({ prefixes: [PNG_PATH] });
+    expect(seen[0]?.headers.get("authorization")).toBe(`Bearer ${OWNER_TOKEN}`);
+  });
+
+  it("an object deleted is ok, and nothing else", async () => {
+    onStorage(() => HttpResponse.json([{ name: PNG_PATH }]));
+    await expect(
+      captureImagesRepo(testClient()).remove(PNG_PATH),
+    ).resolves.toStrictEqual({ status: "ok" });
+  });
+
+  it("an object that is not there (an empty array back) is ok too (PO decision 5)", async () => {
+    onStorage(() => HttpResponse.json([]));
+    await expect(
+      captureImagesRepo(testClient()).remove(PNG_PATH),
+    ).resolves.toStrictEqual({ status: "ok" });
+  });
+
+  it("a refusal (HTTP 400, statusCode 403) is an error carrying that code, the message and http 400", async () => {
+    onStorage(() =>
+      HttpResponse.json(
+        {
+          statusCode: "403",
+          error: "Unauthorized",
+          message: "new row violates row-level security policy",
+        },
+        { status: 400 },
+      ),
+    );
+    await expect(
+      captureImagesRepo(testClient()).remove(PNG_PATH),
+    ).resolves.toStrictEqual({
+      status: "error",
+      code: "403",
+      message: "new row violates row-level security policy",
+      http: 400,
+    });
+  });
+
+  it("a rejected fetch is offline, and does not throw", async () => {
+    onStorage(() => HttpResponse.error());
+    await expect(
+      captureImagesRepo(testClient()).remove(PNG_PATH),
+    ).resolves.toStrictEqual({ status: "offline" });
+  });
+
+  it("does not consult navigator.onLine first: with it false the DELETE is still sent", async () => {
+    const seen = onStorage(() => HttpResponse.json([]));
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await expect(
+      captureImagesRepo(testClient()).remove(PNG_PATH),
+    ).resolves.toStrictEqual({ status: "ok" });
+    expect(seen).toHaveLength(1);
+  });
+
+  it("the app's instance has it, bound to the app's client", async () => {
+    const seen = onStorage(() => HttpResponse.json([]));
+    await expect(captureImages.remove(PNG_PATH)).resolves.toStrictEqual({
+      status: "ok",
+    });
+    expect(seen.map((r) => [r.method, r.url.pathname])).toStrictEqual([
+      ["DELETE", "/storage/v1/object/captures"],
+    ]);
+  });
+});
+
+type RemoveFakes = {
+  remove: ReturnType<typeof vi.fn<CaptureImagesRepo["remove"]>>;
+  setImagePath: ReturnType<typeof vi.fn<CaptureJobsRepo["setImagePath"]>>;
+  deps: RemoveDeps;
+};
+
+function removeFakes(): RemoveFakes {
+  const remove = vi.fn<CaptureImagesRepo["remove"]>(async () => ({
+    status: "ok",
+  }));
+  const setImagePath = vi.fn<CaptureJobsRepo["setImagePath"]>(
+    async (id, path) => ({ status: "ok", row: { id, imagePath: path } }),
+  );
+  return {
+    remove,
+    setImagePath,
+    deps: { images: { remove }, jobs: { setImagePath } },
+  };
+}
+
+describe("removeScreenshot: delete the object, then clear the path (CAL-152 AC-4, Block 2, PO decision 4)", () => {
+  it("removes the object at `path`, then sets the job's image_path to null: removed", async () => {
+    const f = removeFakes();
+    await expect(
+      removeScreenshot(JOB_ID, PNG_PATH, f.deps),
+    ).resolves.toStrictEqual({ status: "removed" });
+    expect(f.remove.mock.calls).toStrictEqual([[PNG_PATH]]);
+    expect(f.setImagePath.mock.calls).toStrictEqual([[JOB_ID, null]]);
+    expect(f.remove.mock.invocationCallOrder[0] ?? 0).toBeLessThan(
+      f.setImagePath.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("the path is cleared only after the delete has resolved, not merely started", async () => {
+    const f = removeFakes();
+    let release: () => void = () => {};
+    f.remove.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ status: "ok" });
+        }),
+    );
+    const pending = removeScreenshot(JOB_ID, PNG_PATH, f.deps);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.setImagePath).not.toHaveBeenCalled();
+    release();
+    await expect(pending).resolves.toStrictEqual({ status: "removed" });
+    expect(f.setImagePath).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ status: "offline" } as const],
+    [{ status: "error", code: "403", message: "refused", http: 400 } as const],
+  ])(
+    "a delete that is not ok (%j) is not_removed at step delete, and the path is never cleared",
+    async (failed) => {
+      const f = removeFakes();
+      f.remove.mockResolvedValue(failed);
+      await expect(
+        removeScreenshot(JOB_ID, PNG_PATH, f.deps),
+      ).resolves.toStrictEqual({ status: "not_removed", step: "delete" });
+      expect(f.setImagePath).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a delete that throws is not_removed at step delete, and the path is never cleared", async () => {
+    const f = removeFakes();
+    f.remove.mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(
+      removeScreenshot(JOB_ID, PNG_PATH, f.deps),
+    ).resolves.toStrictEqual({ status: "not_removed", step: "delete" });
+    expect(f.setImagePath).not.toHaveBeenCalled();
+  });
+
+  it("a clear answered conflict (the job row is gone) still counts as removed (PO decision 5)", async () => {
+    const f = removeFakes();
+    f.setImagePath.mockResolvedValue({ status: "conflict" });
+    await expect(
+      removeScreenshot(JOB_ID, PNG_PATH, f.deps),
+    ).resolves.toStrictEqual({ status: "removed" });
+  });
+
+  it.each([
+    [{ status: "offline" } as const],
+    [{ status: "error", code: "42501", message: "denied", http: 403 } as const],
+  ])(
+    "a clear that is not ok or conflict (%j) is not_removed at step clear",
+    async (failed) => {
+      const f = removeFakes();
+      f.setImagePath.mockResolvedValue(failed);
+      await expect(
+        removeScreenshot(JOB_ID, PNG_PATH, f.deps),
+      ).resolves.toStrictEqual({ status: "not_removed", step: "clear" });
+      expect(f.remove).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("a clear that throws is not_removed at step clear, and does not throw", async () => {
+    const f = removeFakes();
+    f.setImagePath.mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(
+      removeScreenshot(JOB_ID, PNG_PATH, f.deps),
+    ).resolves.toStrictEqual({ status: "not_removed", step: "clear" });
+  });
+
+  it("calling it again after a failed clear is the retry: the delete of the now-missing object is ok, the clear succeeds, removed", async () => {
+    const f = removeFakes();
+    f.setImagePath.mockResolvedValueOnce({ status: "offline" });
+    await expect(
+      removeScreenshot(JOB_ID, PNG_PATH, f.deps),
+    ).resolves.toStrictEqual({ status: "not_removed", step: "clear" });
+    await expect(
+      removeScreenshot(JOB_ID, PNG_PATH, f.deps),
+    ).resolves.toStrictEqual({ status: "removed" });
+    expect(f.remove.mock.calls).toStrictEqual([[PNG_PATH], [PNG_PATH]]);
+    expect(f.setImagePath.mock.calls).toStrictEqual([
+      [JOB_ID, null],
+      [JOB_ID, null],
+    ]);
+  });
+});
+
+describe("removeScreenshot at the HTTP boundary (CAL-152 AC-4, Blocks 1 and 2)", () => {
+  it("the DELETE of the object comes back before the PATCH of {image_path: null} on that job is sent", async () => {
+    const log: string[] = [];
+    const deletes = onStorage(
+      () => HttpResponse.json([{ name: PNG_PATH }]),
+      log,
+    );
+    const patches = onJobs(log);
+    await expect(
+      removeScreenshot(JOB_ID, PNG_PATH, {
+        images: captureImagesRepo(testClient()),
+        jobs: captureJobsRepo(testClient()),
+      }),
+    ).resolves.toStrictEqual({ status: "removed" });
+
+    expect(log).toStrictEqual([
+      "upload /storage/v1/object/captures",
+      "upload replied",
+      "patch",
+    ]);
+    expect(deletes.map((r) => r.method)).toStrictEqual(["DELETE"]);
+    expect(JSON.parse(textOf(deletes[0]))).toStrictEqual({
+      prefixes: [PNG_PATH],
+    });
+    expect(patches.map((r) => [r.method, r.body])).toStrictEqual([
+      ["PATCH", { image_path: null }],
+    ]);
+    expect(patches[0]?.url.searchParams.get("id")).toBe(`eq.${JOB_ID}`);
+  });
+
+  it("a refused DELETE sends no PATCH: not_removed at delete", async () => {
+    onStorage(() =>
+      HttpResponse.json(
+        { statusCode: "403", error: "Unauthorized", message: "denied" },
+        { status: 400 },
+      ),
+    );
+    const patches = onJobs();
+    await expect(
+      removeScreenshot(JOB_ID, PNG_PATH, {
+        images: captureImagesRepo(testClient()),
+        jobs: captureJobsRepo(testClient()),
+      }),
+    ).resolves.toStrictEqual({ status: "not_removed", step: "delete" });
+    expect(patches).toHaveLength(0);
+  });
+
+  it("with no deps it uses the app's repositories: the same DELETE, then the same PATCH", async () => {
+    const deletes = onStorage(() => HttpResponse.json([]));
+    const patches = onJobs();
+    await expect(removeScreenshot(JOB_ID, PNG_PATH)).resolves.toStrictEqual({
+      status: "removed",
+    });
+    expect(deletes.map((r) => [r.method, r.url.pathname])).toStrictEqual([
+      ["DELETE", "/storage/v1/object/captures"],
+    ]);
+    expect(patches.map((r) => [r.method, r.body])).toStrictEqual([
+      ["PATCH", { image_path: null }],
     ]);
   });
 });

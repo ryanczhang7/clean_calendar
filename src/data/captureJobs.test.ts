@@ -197,3 +197,130 @@ describe("captureJobs.setImagePath (CAL-151 AC-1, Block 2)", () => {
     ]);
   });
 });
+
+// CAL-152 Contract, Block 1 (AC-1, AC-4). `get` reads the three columns the
+// sheet needs, `.select("id, input_kind, image_path").eq("id", id)` through
+// fromPostgrestOne, never `.single()`; `setImagePath` is widened to take null,
+// which clears the path (the Remove's second step). MECHANICAL.
+
+describe("captureJobs.get (CAL-152 AC-1, Block 1)", () => {
+  it("is one GET of capture_jobs?id=eq.<id> selecting exactly id, input_kind and image_path, with no body", async () => {
+    const seen = onTable("capture_jobs", () =>
+      HttpResponse.json([
+        { id: JOB_ID, input_kind: "image", image_path: IMAGE_PATH },
+      ]),
+    );
+    await captureJobsRepo(testClient()).get(JOB_ID);
+
+    expect(seen).toHaveLength(1);
+    const [req] = seen;
+    expect(req?.method).toBe("GET");
+    expect(req?.url.pathname).toBe("/rest/v1/capture_jobs");
+    expect(req?.url.searchParams.get("id")).toBe(`eq.${JOB_ID}`);
+    expect(req?.url.searchParams.getAll("id")).toHaveLength(1);
+    expect(req?.url.searchParams.get("select")).toBe(
+      "id,input_kind,image_path",
+    );
+    expect(req?.body).toBeUndefined();
+  });
+
+  it("one row back is ok with id, inputKind and imagePath, camel-cased", async () => {
+    onTable("capture_jobs", () =>
+      HttpResponse.json([
+        { id: JOB_ID, input_kind: "image", image_path: IMAGE_PATH },
+      ]),
+    );
+    await expect(
+      captureJobsRepo(testClient()).get(JOB_ID),
+    ).resolves.toStrictEqual({
+      status: "ok",
+      row: { id: JOB_ID, inputKind: "image", imagePath: IMAGE_PATH },
+    });
+  });
+
+  it("a text capture's row (image_path null) is ok with imagePath null and inputKind text", async () => {
+    onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, input_kind: "text", image_path: null }]),
+    );
+    await expect(
+      captureJobsRepo(testClient()).get(JOB_ID),
+    ).resolves.toStrictEqual({
+      status: "ok",
+      row: { id: JOB_ID, inputKind: "text", imagePath: null },
+    });
+  });
+
+  it("zero rows back (no such job, or not the owner's) is conflict, not an error: never .single()", async () => {
+    onTable("capture_jobs", () => HttpResponse.json([]));
+    await expect(
+      captureJobsRepo(testClient()).get(JOB_ID),
+    ).resolves.toStrictEqual({ status: "conflict" });
+  });
+
+  it("an HTTP refusal is an error carrying PostgREST's code, message and the status", async () => {
+    onTable("capture_jobs", () =>
+      pgError(403, "42501", "permission denied for table capture_jobs"),
+    );
+    await expect(
+      captureJobsRepo(testClient()).get(JOB_ID),
+    ).resolves.toStrictEqual({
+      status: "error",
+      code: "42501",
+      message: "permission denied for table capture_jobs",
+      http: 403,
+    });
+  });
+
+  it("a rejected fetch is offline, and does not throw", async () => {
+    onTable("capture_jobs", () => HttpResponse.error());
+    await expect(
+      captureJobsRepo(testClient()).get(JOB_ID),
+    ).resolves.toStrictEqual({ status: "offline" });
+  });
+
+  it("the app's instance has it too, bound to the app's client", async () => {
+    const seen = onTable("capture_jobs", () =>
+      HttpResponse.json([
+        { id: JOB_ID, input_kind: "image", image_path: IMAGE_PATH },
+      ]),
+    );
+    await expect(captureJobs.get(JOB_ID)).resolves.toStrictEqual({
+      status: "ok",
+      row: { id: JOB_ID, inputKind: "image", imagePath: IMAGE_PATH },
+    });
+    expect(seen.map((r) => r.method)).toStrictEqual(["GET"]);
+  });
+});
+
+describe("captureJobs.setImagePath(id, null) clears the path (CAL-152 AC-4, Block 1)", () => {
+  it('is one PATCH whose body is exactly {"image_path":null}', async () => {
+    const seen = onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, image_path: null }]),
+    );
+    await captureJobsRepo(testClient()).setImagePath(JOB_ID, null);
+
+    expect(seen).toHaveLength(1);
+    const [req] = seen;
+    expect(req?.method).toBe("PATCH");
+    expect(req?.url.searchParams.get("id")).toBe(`eq.${JOB_ID}`);
+    expect(req?.body).toStrictEqual({ image_path: null });
+    expect(Object.hasOwn(req?.body as object, "image_path")).toBe(true);
+  });
+
+  it("one row back is ok with imagePath null; zero rows back is conflict", async () => {
+    onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, image_path: null }]),
+    );
+    await expect(
+      captureJobsRepo(testClient()).setImagePath(JOB_ID, null),
+    ).resolves.toStrictEqual({
+      status: "ok",
+      row: { id: JOB_ID, imagePath: null },
+    });
+
+    onTable("capture_jobs", () => HttpResponse.json([]));
+    await expect(
+      captureJobsRepo(testClient()).setImagePath(JOB_ID, null),
+    ).resolves.toStrictEqual({ status: "conflict" });
+  });
+});

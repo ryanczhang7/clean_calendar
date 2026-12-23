@@ -141,11 +141,13 @@ function readHeaders(): string {
 }
 
 // AC-1, settled: Contract Block 1's policy, read out, not re-derived.
+// CAL-152 Block 7 (AC-3, settled): img-src gains blob: and nothing else - the
+// viewer shows the stored screenshot from an object URL.
 const POLICY: Record<string, string[]> = {
   "default-src": ["'self'"],
   "script-src": ["'self'"],
   "style-src": ["'self'"],
-  "img-src": ["'self'", "data:"],
+  "img-src": ["'self'", "data:", "blob:"],
   "connect-src": ["'self'", "https://*.supabase.co", "wss://*.supabase.co"],
   "worker-src": ["'self'"],
   "manifest-src": ["'self'"],
@@ -561,5 +563,46 @@ describe("public/_headers sets each security header once, under /* only (CAL-108
       [...securityHeaderSetters(parseHeaders(readHeaders()))].sort(),
       "every `pattern: header` line setting a security header",
     ).toEqual(ONLY_UNDER_SPLAT);
+  });
+});
+
+// CAL-152 Contract, Block 7 (AC-3, settled: "`img-src 'self' data:` becomes
+// `img-src 'self' data: blob:`. Nothing else in the file changes."). v1's
+// header value is written out here verbatim, as public/_headers held it
+// before this story, so the comparison is against v1 and not against a table
+// this story also edits: the policy sent must be v1's text with exactly that
+// one substitution, byte for byte - directive order and spacing included.
+const V1_POLICY =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const V1_IMG_SRC = "img-src 'self' data:;";
+const CAL152_IMG_SRC = "img-src 'self' data: blob:;";
+
+describe("CAL-152 the policy gains blob: in img-src, and nothing else (AC-3, Block 7)", () => {
+  test("control: v1's value holds exactly one img-src, the one the substitution replaces", () => {
+    expect(V1_POLICY.split(V1_IMG_SRC)).toHaveLength(2);
+    expect(V1_POLICY.replace(V1_IMG_SRC, CAL152_IMG_SRC)).not.toBe(V1_POLICY);
+  });
+
+  test("the /* rule's Content-Security-Policy is v1's value with img-src 'self' data: blob:, byte for byte", () => {
+    const values = headerValuesFor(
+      parseHeaders(readHeaders()),
+      "/",
+      "Content-Security-Policy",
+    );
+    expect(values).toEqual([V1_POLICY.replace(V1_IMG_SRC, CAL152_IMG_SRC)]);
+  });
+
+  test("img-src is exactly 'self', data: and blob:; every other directive is v1's, source for source", () => {
+    const [sent] = headerValuesFor(
+      parseHeaders(readHeaders()),
+      "/",
+      "Content-Security-Policy",
+    );
+    const now = policyShape(parsePolicy(sent ?? ""));
+    const v1 = policyShape(parsePolicy(V1_POLICY));
+    expect(now["img-src"]).toEqual(["'self'", "blob:", "data:"]);
+    const { "img-src": _nowImg, ...nowOthers } = now;
+    const { "img-src": _v1Img, ...v1Others } = v1;
+    expect(nowOthers).toEqual(v1Others);
   });
 });
