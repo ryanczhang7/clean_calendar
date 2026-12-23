@@ -8,6 +8,12 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  type CaptureImagesRepo,
+  captureImages,
+  type RemoveScreenshot,
+  removeScreenshot as appRemoveScreenshot,
+} from "../data/captureImages";
 import type { Event, EventPatch } from "../data/rows";
 import {
   defaultKindId,
@@ -23,7 +29,9 @@ import {
 } from "../domain/eventForm";
 import { seriesSpan } from "../domain/moveEvent";
 import { choiceFor, minutesFor, type ReminderChoice } from "../domain/reminder";
+import { useOnline } from "../lib/useOnline";
 import { type EventActions, eventActions } from "../sync/eventActions";
+import { type EventsStore, eventsStore } from "../sync/eventsStore";
 import type { KindsSnapshot } from "../sync/kindsStore";
 import {
   type OverrideActions,
@@ -38,9 +46,16 @@ import {
 } from "../sync/remindersStore";
 import { type FailedOp, type SheetSync, sheetSync } from "../sync/sheetSync";
 import { Dialog } from "../ui/Dialog";
+import { useMaybeToast } from "../ui/Toast";
+import {
+  type CaptureSource,
+  type CaptureSources,
+  captureSources as appCaptureSources,
+} from "./captureSource";
 import { type EditScope, EditScopeDialog } from "./EditScopeDialog";
 import { EventForm } from "./EventForm";
 import styles from "./EventSheet.module.css";
+import { ScreenshotViewer } from "./ScreenshotViewer";
 
 // CAL-012 Contract, Block 5 (components.md "Event sheet"; voice.md;
 // accessibility.md). Not a native <dialog>: the docked desktop panel must not
@@ -55,6 +70,10 @@ import styles from "./EventSheet.module.css";
 // the series" updates the series row, its times moved by the occurrence's
 // wall-clock delta (seriesSpan). A repeat-rule change is always the series'
 // (PO decision 4).
+//
+// CAL-152 Contract, Block 5: an image capture's header offers "View
+// screenshot", which opens the ScreenshotViewer - a sibling too, so a key
+// pressed in it never reaches the sheet's Escape handler.
 
 export type SheetRequest =
   | {
@@ -130,6 +149,14 @@ export function EventSheet(props: {
   reminderActions?: ReminderActions;
   /** CAL-057 Block 4: what the Reminder field shows; default the app's. */
   remindersStore?: RemindersStore;
+  /** CAL-152 Block 3: what the capture line shows. */
+  captureSources?: CaptureSources;
+  /** CAL-152 Block 6: the viewer's image. */
+  images?: Pick<CaptureImagesRepo, "download">;
+  /** CAL-152 Block 2: the viewer's Remove. */
+  removeScreenshot?: RemoveScreenshot;
+  /** CAL-152 decision 8: the other events of the capture are counted from its snapshot. */
+  events?: Pick<EventsStore, "getSnapshot">;
 }): JSX.Element | null {
   const {
     request,
@@ -139,6 +166,10 @@ export function EventSheet(props: {
     sync = sheetSync,
     reminderActions: reminders = reminderActions,
     remindersStore: reminderStore = remindersStore,
+    captureSources = appCaptureSources,
+    images = captureImages,
+    removeScreenshot = appRemoveScreenshot,
+    events = eventsStore,
     onClose,
     onDelete,
   } = props;
@@ -166,6 +197,7 @@ export function EventSheet(props: {
       sync={sync}
       reminders={reminders}
       reminderStore={reminderStore}
+      shot={{ sources: captureSources, images, removeScreenshot, events }}
       onClose={onClose}
       onDelete={onDelete}
       onDiscarded={(fresh) =>
@@ -194,6 +226,14 @@ function initialOf(
   return { value: removed ? { ...value, kindId: null } : value, removed };
 }
 
+/** CAL-152 Block 5: what the screenshot part of the header needs. */
+type ShotDeps = {
+  sources: CaptureSources;
+  images: Pick<CaptureImagesRepo, "download">;
+  removeScreenshot: RemoveScreenshot;
+  events: Pick<EventsStore, "getSnapshot">;
+};
+
 const sameValue = (a: EventFormValue, b: EventFormValue) =>
   (Object.keys(a) as Array<keyof EventFormValue>).every((k) => a[k] === b[k]);
 
@@ -205,6 +245,7 @@ function OpenSheet(props: {
   sync: SheetSync;
   reminders: ReminderActions;
   reminderStore: RemindersStore;
+  shot: ShotDeps;
   onClose: () => void;
   onDelete: ((event: Event) => void) | undefined;
   /** CAL-045 Block 2: Discard left this row; the outer sheet reopens on it. */
@@ -217,6 +258,7 @@ function OpenSheet(props: {
     sync,
     reminders,
     reminderStore,
+    shot,
     onClose,
     onDelete,
     onDiscarded,
@@ -236,6 +278,43 @@ function OpenSheet(props: {
   const saving = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+
+  // CAL-152 Block 5: the capture job behind a captured event, what this
+  // device remembers about it, then what the server says.
+  const jobId =
+    request.mode === "edit" && request.event.origin === "capture"
+      ? request.event.captureJobId
+      : null;
+  const online = useOnline();
+  const toast = useMaybeToast();
+  const [source, setSource] = useState<CaptureSource | null>(() =>
+    jobId === null ? null : shot.sources.remembered(jobId),
+  );
+  // The viewer, with the count of other events taken when it opened.
+  const [viewer, setViewer] = useState<{ others: number } | null>(null);
+  const viewButton = useRef<HTMLButtonElement>(null);
+  // Where focus goes once the viewer has gone: back to "View screenshot"
+  // after Escape or Close, to the sheet's Close after a Remove.
+  const afterViewer = useRef<"view" | "close" | null>(null);
+
+  useEffect(() => {
+    if (jobId === null || !online) return;
+    let live = true;
+    void shot.sources.lookup(jobId).then((answer) => {
+      if (live) setSource(answer);
+    });
+    return () => {
+      live = false;
+    };
+  }, [shot.sources, jobId, online]);
+
+  useEffect(() => {
+    if (viewer !== null) return;
+    const target = afterViewer.current;
+    afterViewer.current = null;
+    if (target === "view") viewButton.current?.focus();
+    else if (target === "close") closeButton.current?.focus();
+  }, [viewer]);
 
   // CAL-045 Block 2: the event's failed outbox op, once asked for.
   const [syncFailure, setSyncFailure] = useState<FailedOp | null>(null);
@@ -492,10 +571,44 @@ function OpenSheet(props: {
     request.mode === "create"
       ? "New event"
       : `Edit event: ${request.event.title}`;
-  const captured =
+  const capturedOn =
     request.mode === "edit" && request.event.origin === "capture"
-      ? `Captured from text, ${format(new Date(request.event.createdAt), "d MMM")}`
+      ? format(new Date(request.event.createdAt), "d MMM")
       : null;
+  const fromImage = jobId !== null && source?.inputKind === "image";
+  const captured =
+    capturedOn === null
+      ? null
+      : fromImage
+        ? `Captured from a screenshot, ${capturedOn}`
+        : `Captured from text, ${capturedOn}`;
+  const imagePath = fromImage ? (source?.imagePath ?? null) : null;
+  const offlineReasonId = `${ids}-shot-offline`;
+
+  const openViewer = () => {
+    if (!online || jobId === null || imagePath === null) return;
+    const others = shot.events
+      .getSnapshot()
+      .events.filter(
+        (e) =>
+          e.captureJobId === jobId &&
+          (request.mode !== "edit" || e.id !== request.event.id),
+      ).length;
+    setViewer({ others });
+  };
+
+  const viewerClosed = () => {
+    afterViewer.current = "view";
+    setViewer(null);
+  };
+
+  const imageRemoved = () => {
+    if (jobId !== null) shot.sources.imageRemoved(jobId);
+    setSource((s) => (s === null ? s : { ...s, imagePath: null }));
+    afterViewer.current = "close";
+    setViewer(null);
+    toast?.showToast({ text: "Removed the screenshot", tone: "status" });
+  };
 
   return (
     <>
@@ -522,9 +635,6 @@ function OpenSheet(props: {
             <h2 id={headingId} className={styles.title}>
               {heading}
             </h2>
-            {captured === null ? null : (
-              <p className={styles.captured}>{captured}</p>
-            )}
           </div>
           {/* CAL-025 Block 4: an occurrence has Delete too; the page asks which. */}
           {request.mode === "edit" && onDelete !== undefined ? (
@@ -553,6 +663,31 @@ function OpenSheet(props: {
               </svg>
             </button>
           ) : null}
+          {/* CAL-152: after Delete in the DOM, so Tab runs Close, Delete, View screenshot, Title. */}
+          {captured === null ? null : (
+            <div className={styles.capturedRow}>
+              <p className={styles.captured}>{captured}</p>
+              {imagePath === null ? null : (
+                <>
+                  <button
+                    ref={viewButton}
+                    type="button"
+                    aria-disabled={online ? undefined : "true"}
+                    aria-describedby={online ? undefined : offlineReasonId}
+                    className={styles.viewShot}
+                    onClick={openViewer}
+                  >
+                    View screenshot
+                  </button>
+                  {online ? null : (
+                    <span id={offlineReasonId} className={styles.shotReason}>
+                      The screenshot needs a connection.
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </header>
         <form
           noValidate
@@ -648,6 +783,17 @@ function OpenSheet(props: {
           <p>You've edited this event.</p>
         </Dialog>
       ) : null}
+      {viewer === null || jobId === null || imagePath === null ? null : (
+        <ScreenshotViewer
+          jobId={jobId}
+          path={imagePath}
+          others={viewer.others}
+          images={shot.images}
+          remove={shot.removeScreenshot}
+          onClose={viewerClosed}
+          onRemoved={imageRemoved}
+        />
+      )}
       <EditScopeDialog
         open={scoping !== null}
         kind="change"

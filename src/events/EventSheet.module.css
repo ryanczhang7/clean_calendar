@@ -22,6 +22,7 @@
 
 .header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
@@ -69,8 +70,50 @@
   font-weight: var(--font-weight-semibold);
 }
 
+/* CAL-152: the capture row comes after Delete in the DOM (Tab order) and
+   sits on its own row under the title row, aligned with the title. */
+.capturedRow {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
+  padding-left: calc(var(--size-touch) + var(--space-2));
+}
+
 .captured {
-  margin: var(--space-1) 0 0;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+}
+
+/* A link-styled ghost button; padding makes the hit area 44px high on the
+   phone and 24px from 600px, with no visual change. */
+.viewShot {
+  min-height: var(--size-touch);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.viewShot[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.viewShot:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.shotReason {
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-sm);
@@ -188,6 +231,10 @@
 }
 
 @media (min-width: 600px) {
+  .viewShot {
+    min-height: 24px;
+  }
+
   .sheet {
     inset: 0 0 0 auto;
     width: 400px;
