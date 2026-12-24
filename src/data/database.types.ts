@@ -159,6 +159,11 @@ isOneToOne: false
           Functions: {
             "is_owner":
 { Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"purgeable_capture_images":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "image_path": string,"job_id": string
+            }[]
                            }
           }
           Enums: {
