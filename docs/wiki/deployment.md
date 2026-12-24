@@ -211,3 +211,129 @@ Reminders (CAL-028) add their own one-time steps, not part of this story:
 
 CAL-028's story says how to create each. `send-reminders` itself needs no
 change to the workflow: `supabase functions deploy` deploys every function.
+
+## Later (CAL-178): the screenshot purge
+
+A daily job, `purge-screenshots`, calls the edge function of the same name at
+09:17 UTC. The function deletes a stored screenshot once its capture has had
+no live event for 7 days. The deploy brings the job and the function; one
+Supabase Vault entry is made by hand, once, after the reminder entries of
+"Later (CAL-028)" exist. Until then the job runs every day and does nothing.
+
+It reads two entries: `purge_screenshots_url`, made below, and
+`send_reminders_key`, which **both jobs read**, the reminders and the purge.
+Change or remove that key and both are affected.
+
+Nothing reports a purge that does nothing or fails; its screenshots simply
+stay. Steps 6 and 7 below, on any later day, are how to find out whether it
+works.
+
+Nothing in these steps asks for, shows or stores a key or a token, and you
+type no project-specific value. **Never paste a Vault value, a key or the
+project's URL into a chat, an issue or this repository.**
+
+1. In the Supabase dashboard open the project, then **SQL Editor**, then a
+   new query. Every statement below is run there, one at a time. A true/false
+   column may be shown as `t`/`f` or as `true`/`false`.
+2. Check the job arrived:
+
+   ```sql
+   select jobname, schedule, active from cron.job order by jobname;
+   ```
+
+   Expected: two rows, `purge-screenshots | 17 9 * * * | t` and
+   `send-reminders | * * * * * | t`. If the first is missing the deploy did
+   not apply the migration: stop, and look at the deploy's Push migrations
+   step.
+3. Check what Vault already holds (names only):
+
+   ```sql
+   select name from vault.secrets
+   where name in ('send_reminders_url', 'send_reminders_key', 'purge_screenshots_url')
+   order by name;
+   ```
+
+   Expected: `send_reminders_key` and `send_reminders_url`. If either is
+   missing, stop and make it first ("Later (CAL-028)"). If
+   `purge_screenshots_url` is already there, skip step 4.
+4. Make the one new entry, from the reminder URL that is already there:
+
+   ```sql
+   select vault.create_secret(
+     regexp_replace(decrypted_secret, '/send-reminders/?$', '/purge-screenshots'),
+     'purge_screenshots_url'
+   ) is not null as created
+   from vault.decrypted_secrets
+   where name = 'send_reminders_url';
+   ```
+
+   Expected: one row, `created = t`.
+5. Check its shape without displaying it:
+
+   ```sql
+   select decrypted_secret ~ '^https://[a-z0-9]+\.supabase\.co/functions/v1/purge-screenshots$' as ok
+   from vault.decrypted_secrets
+   where name = 'purge_screenshots_url';
+   ```
+
+   Expected: `ok = t`. If it is `f`, **do not go on to step 6**: step 4 has
+   saved some other URL, and both step 6 and the daily job would send the key
+   to it. Take the entry out again, which touches neither reminder entry:
+
+   ```sql
+   delete from vault.secrets where name = 'purge_screenshots_url';
+   ```
+
+   Expected: one row deleted. With the entry gone the job does nothing. The
+   reminder URL then has a shape step 4 does not expect (it expects
+   `https://<project-ref>.supabase.co/functions/v1/send-reminders`); find out
+   why before making the entry again.
+6. Make a run:
+
+   ```sql
+   select public.invoke_purge_screenshots() as request_id;
+   ```
+
+   Expected: a number. Keep it for step 7. `null` means an entry is
+   missing: go back to step 3.
+7. Wait about a minute, then read the answer, with the number from step 6 in
+   place of `<request_id>`:
+
+   ```sql
+   select status_code, timed_out, error_msg, content as body
+   from net._http_response
+   where id = <request_id>;
+   ```
+
+   Expected: `status_code = 200`, `timed_out = f`, `error_msg` empty, and a
+   body of the form `{"candidates":N,"removed":N,"failed":0}`. `N` may be 0:
+   no screenshot is purged before it is 7 days old. No row yet: wait and run
+   it again. The row is believed to be kept for a few hours only, so read it
+   in the same sitting.
+8. If you write the result down or ask for help with it, the status code,
+   whether it timed out and the three numbers are enough. If a step differed
+   from "Expected", add the step number and what was shown instead, never a
+   Vault value.
+
+What a wrong answer in step 7 means:
+
+- `401`: the key entry is not the service-role JWT the function accepts.
+- `404`: the function is not deployed under that name, or the URL is wrong.
+- `502` with the body `{"error":"upstream"}`: the function ran and could not
+  read its list, so nothing was deleted.
+- `timed_out = t`: the run took longer than 30 s, which is safe and is
+  finished by the next run. Do step 6 again and read again.
+- `failed` above 0: the run's own log names the job and the step. It is in
+  the dashboard under **Edge Functions → purge-screenshots → Logs**.
+
+To see that the scheduled run fires, on any day after 09:17 UTC:
+
+```sql
+select status, return_message, start_time
+from cron.job_run_details
+where jobid = (select jobid from cron.job where jobname = 'purge-screenshots')
+order by start_time desc limit 3;
+```
+
+This shows only that the job ran, not what the function answered: a run with
+an entry missing succeeds here too.

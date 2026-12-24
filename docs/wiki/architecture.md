@@ -67,6 +67,10 @@ deleted render in `--chip-neutral`.
   URL and key read from Vault. The function uses the service role to read
   across RLS; it is not callable by the browser (checks for the service-role
   claim).
+- **Postgres → purge-screenshots:** a `pg_cron` job daily at 09:17 UTC, by the
+  same `security definer` pattern (CAL-178). The URL is read from the Vault
+  entry `purge_screenshots_url` and the key from `send_reminders_key`, which
+  both jobs read.
 - **send-reminders → device:** Web Push protocol with VAPID. The payload is
   `{eventId, title, startsAt, allDay, location}`; the service worker formats
   the body ("09:30 · 12 High Street", or "All day") and the
@@ -498,7 +502,7 @@ for the rule's shape, which matters because the calendar's expansion has no
   object first and clears the path second.
   A purge run deletes a screenshot once its capture has had no live event
   for 7 days by the server's clock, object first and `image_path` second;
-  nothing schedules that run yet (CAL-177; the schedule is CAL-178).
+  a `pg_cron` job starts the run every day at 09:17 UTC (CAL-177, CAL-178).
 - **Learning from corrections:** on confirm the client records what was saved
   beside what was proposed (`capture_jobs.saved`); the function puts the most
   recent corrected pairs into the prompt as examples (CAL-153, CAL-154). No
@@ -610,3 +614,8 @@ for the rule's shape, which matters because the calendar's expansion has no
   offline, the time of the tap rather than of its arrival. A restore that
   lands between a run reading its list and deleting the object loses the
   image the same way; the window is one run (owner decision 4, 2026-12-23).
+- **The purge does nothing, silently, when its Vault entry is missing or its
+  key is refused.** Nothing reports it; the screenshots simply stay.
+  `docs/wiki/deployment.md`, "Later (CAL-178): the screenshot purge", is how
+  to look. The HTTP call from the database to the function is covered by no
+  automated test, only by the hosted check of CAL-178.
