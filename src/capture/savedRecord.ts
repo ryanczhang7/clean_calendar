@@ -2,7 +2,8 @@ import type { Proposal } from "../../shared/captureSchema";
 import type { EventFormValue } from "../domain/eventForm";
 
 // What the owner saved, beside what was proposed (CAL-153 Contract, Block 4).
-// A field the owner did not change is the proposal's own value, verbatim; a
+// A field the owner did not change is the proposal's own value, verbatim, or
+// null when the review showed it blank although the proposal had a value; a
 // changed one is written the way the capture function writes that field. So a
 // correction is any key whose value differs from the proposal's.
 
@@ -38,6 +39,16 @@ function written({ date, time }: Side, allDay: boolean): string | null {
   return allDay ? date : `${date}T${time}:00`;
 }
 
+const isBlank = (text: string | null): boolean =>
+  text === null || text.trim() === "";
+
+/**
+ * What an unchanged field records. A reply can list a field as missing and give
+ * it a value all the same: the owner saw a blank, and the event has none.
+ */
+const unchanged = (shown: string, proposed: string | null): string | null =>
+  isBlank(shown) && !isBlank(proposed) ? null : proposed;
+
 export function savedFields(input: {
   /** The proposal this review was opened on, exactly as the function returned it. */
   proposal: Proposal;
@@ -62,9 +73,11 @@ export function savedFields(input: {
   return {
     title: saved.title === shown.title ? proposal.title : saved.title,
     startsAt: side(startOf, proposal.startsAt),
-    endsAt: side(endOf, proposal.endsAt),
+    endsAt: side(endOf, unchanged(shown.endDate, proposal.endsAt)),
     allDay,
-    location: sameLocation ? proposal.location : typedLocation,
+    location: sameLocation
+      ? unchanged(shown.location, proposal.location)
+      : typedLocation,
     kindName: sameKind ? proposal.kindName : kindName,
   };
 }
