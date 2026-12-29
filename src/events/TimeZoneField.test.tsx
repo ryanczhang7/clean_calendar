@@ -1,8 +1,13 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type JSX, useState } from "react";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
+import type { ReviewZones } from "../capture/proposalZones";
 import type { EventFormValue } from "../domain/eventForm";
+import { parseCss } from "../test/css";
+import formStyles from "./EventForm.module.css";
 import { TimeZoneField } from "./TimeZoneField";
 
 // CAL-123 Contract, Block 4 (AC-1, AC-2, AC-3; time-zones.md "The Time zone
@@ -72,7 +77,13 @@ function value(extra: Partial<EventFormValue> = {}): EventFormValue {
   };
 }
 
-function setup(initial: EventFormValue, options: { locked?: boolean } = {}) {
+/** CAL-158 Block 5: what the review screen passes. */
+type Review = Pick<ReviewZones, "startMark" | "endMark" | "found">;
+
+function setup(
+  initial: EventFormValue,
+  options: { locked?: boolean; review?: Review } = {},
+) {
   const onChange: Mock<(next: EventFormValue) => void> = vi.fn();
   function Host(): JSX.Element {
     const [current, setCurrent] = useState(initial);
@@ -80,6 +91,7 @@ function setup(initial: EventFormValue, options: { locked?: boolean } = {}) {
       <TimeZoneField
         value={current}
         locked={options.locked}
+        review={options.review}
         onChange={(next: EventFormValue) => {
           onChange(next);
           setCurrent(next);
@@ -477,5 +489,240 @@ describe("TimeZoneField: locked, for an occurrence of a series (CAL-123 Block 4;
     await user.keyboard("seo{ArrowDown}{Enter}");
     expect(startField()).toHaveValue("Tokyo · GMT+9");
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+// CAL-158 Contract, Block 5 (AC-1, AC-4, AC-7). MECHANICAL: when the group
+// opens, the checkbox's first state, and the marks' markup and wiring, exactly
+// as Block 5 gives them. The device is in Chicago throughout; the labels are
+// the rows above ("Chicago · GMT-6").
+const LOW = "Not sure about this — check it";
+const ASSUMED = "Not found in the text — using your time zone";
+
+const review = (extra: Partial<Review> = {}): Review => ({
+  startMark: null,
+  endMark: null,
+  found: true,
+  ...extra,
+});
+
+/** The helper texts an input is described by, in the order it names them. */
+const describedBy = (input: HTMLElement): (string | null)[] =>
+  (input.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .filter((id) => id !== "")
+    .map((id) => document.getElementById(id)?.textContent ?? null);
+
+/** The nearest data-state around a control, inside the region only. */
+const markOf = (control: HTMLElement): string | null => {
+  const wrapper = control.closest("[data-state]");
+  return wrapper !== null && region().contains(wrapper)
+    ? wrapper.getAttribute("data-state")
+    : null;
+};
+
+describe("CAL-158 TimeZoneField: when a review opens the group (AC-1, AC-4, AC-7, Block 5)", {
+  timeout: TIMEOUT_MS,
+}, () => {
+  it("a captured zone equal to the device's: open at first, and the owner may close it", async () => {
+    onDevice(CHICAGO);
+    const { user } = setup(value(), { review: review() });
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(toggle()).not.toHaveAttribute("aria-disabled");
+    expect(markOf(startField())).toBeNull();
+    await user.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(toggle()).toHaveAccessibleName("Time zone: Chicago · GMT-6");
+  });
+
+  it.each<[string, Partial<Review>]>([
+    ["the start marked", { startMark: "assumed" }],
+    ["the end marked", { endMark: "assumed" }],
+  ])("nothing found, %s: open at first", (_label, marks) => {
+    onDevice(CHICAGO);
+    setup(value(), { review: review({ found: false, ...marks }) });
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("nothing found and nothing marked: collapsed, as with no review", () => {
+    onDevice(CHICAGO);
+    setup(value(), { review: review({ found: false }) });
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(toggle()).toHaveAccessibleName("Time zone: Chicago · GMT-6");
+  });
+
+  it("equal zones with one mark on both sides: the box is ticked and one field shows", () => {
+    onDevice(CHICAGO);
+    setup(value(), {
+      review: review({
+        startMark: "assumed",
+        endMark: "assumed",
+        found: false,
+      }),
+    });
+    expect(sameBox()).toBeChecked();
+    expect(markOf(startField())).toBe("assumed");
+    expect(
+      screen.queryByRole("combobox", { name: "End time zone" }),
+    ).toBeNull();
+  });
+
+  it("equal zones with different marks: the box is not ticked, both fields show, only the second is marked", () => {
+    onDevice(CHICAGO);
+    setup(value(), { review: review({ endMark: "assumed" }) });
+    expect(sameBox()).not.toBeChecked();
+    expect(startField()).toHaveValue("Chicago · GMT-6");
+    expect(endField()).toHaveValue("Chicago · GMT-6");
+    expect(markOf(startField())).toBeNull();
+    expect(markOf(endField())).toBe("assumed");
+  });
+});
+
+describe("CAL-158 TimeZoneField: a marked side (AC-4, AC-7, Block 5; time-zones.md, On the review screen)", {
+  timeout: TIMEOUT_MS,
+}, () => {
+  it("a low start and an assumed end: each field's <div data-state> holds the field and its helper, and the field is described by it", () => {
+    onDevice(CHICAGO);
+    setup(value({ startTz: LA }), {
+      review: review({ startMark: "low", endMark: "assumed" }),
+    });
+    for (const [input, state, text] of [
+      [startField(), "low", LOW],
+      [endField(), "assumed", ASSUMED],
+    ] as const) {
+      const wrapper = input.closest("[data-state]") as HTMLElement;
+      expect(wrapper.tagName).toBe("DIV");
+      expect(wrapper).toHaveAttribute("data-state", state);
+      expect(region().contains(wrapper)).toBe(true);
+      expect(within(wrapper).getAllByRole("combobox")).toStrictEqual([input]);
+      const helper = within(wrapper).getByText(text);
+      expect(helper.tagName).toBe("P");
+      expect(helper.id).not.toBe("");
+      expect(helper).toHaveClass(formStyles.helper ?? "no .helper class");
+      expect(input).toHaveAttribute("aria-describedby", helper.id);
+      // A warning, never an error or an announcement.
+      expect(input).not.toHaveAttribute("aria-invalid");
+      expect(helper).not.toHaveAttribute("aria-live");
+      expect(helper).not.toHaveAttribute("role");
+    }
+    // The checkbox is neither side's, and is described by neither.
+    expect(markOf(sameBox())).toBeNull();
+    expect(sameBox()).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("the warning glyph follows the label's text inside a marked field's label, hidden from the name; an unmarked field has none", () => {
+    onDevice(CHICAGO);
+    // startField() and endField() match the exact names, glyph or not.
+    setup(value({ startTz: LA, endTz: NEW_YORK }), {
+      review: review({ startMark: "low" }),
+    });
+    const label = within(region()).getByText("Start time zone");
+    expect(label.tagName).toBe("LABEL");
+    const glyph = label.lastElementChild;
+    expect(glyph).toHaveAttribute("data-glyph", "warning");
+    expect(glyph).toHaveAttribute("aria-hidden", "true");
+    expect(startField()).toHaveAccessibleName("Start time zone");
+    expect(endField()).toHaveAccessibleName("End time zone");
+    expect(region().querySelectorAll('[data-glyph="warning"]')).toHaveLength(1);
+    expect(markOf(endField())).toBeNull();
+    expect(endField()).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("marked and locked: the field names its helper first, then the locked sentence", () => {
+    onDevice(CHICAGO);
+    setup(value({ startTz: LA, endTz: NEW_YORK }), {
+      locked: true,
+      review: review({ startMark: "low" }),
+    });
+    expect(describedBy(startField())).toStrictEqual([LOW, LOCKED_TEXT]);
+    expect(describedBy(endField())).toStrictEqual([LOCKED_TEXT]);
+  });
+
+  it("TimeZoneField.module.css gives a marked side's input the background var(--color-warning-subtle)", () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "TimeZoneField.module.css"),
+      "utf8",
+    );
+    const tinted = parseCss(css)
+      .filter((block) =>
+        /(?:^|;)\s*background(?:-color)?\s*:\s*var\(--color-warning-subtle\)\s*(?:;|$)/.test(
+          block.body,
+        ),
+      )
+      .map((block) => block.prelude);
+    expect(tinted).toHaveLength(1);
+    expect(tinted[0]).toMatch(/input/);
+  });
+});
+
+describe("CAL-158 TimeZoneField: the marks as the owner edits (Block 5; PO decision 6)", {
+  timeout: TIMEOUT_MS,
+}, () => {
+  it("a low zone stays marked after another zone is picked", async () => {
+    onDevice(CHICAGO);
+    const { user } = setup(value({ startTz: LA, endTz: NEW_YORK }), {
+      review: review({ startMark: "low" }),
+    });
+    await user.click(startField());
+    await user.keyboard("tok{Enter}");
+    expect(startField()).toHaveValue("Tokyo · GMT+9");
+    expect(markOf(startField())).toBe("low");
+    expect(describedBy(startField())).toStrictEqual([LOW]);
+  });
+
+  it('an assumed zone loses its mark once another zone is picked, since "using your time zone" is no longer true, and has it again on the device\'s', async () => {
+    onDevice(CHICAGO);
+    const { user } = setup(value({ startTz: LA }), {
+      review: review({ endMark: "assumed" }),
+    });
+    expect(describedBy(endField())).toStrictEqual([ASSUMED]);
+    await user.click(endField());
+    await user.keyboard("tok{Enter}");
+    expect(endField()).toHaveValue("Tokyo · GMT+9");
+    expect(markOf(endField())).toBeNull();
+    expect(endField()).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByText(ASSUMED)).toBeNull();
+    expect(region().querySelector('[data-glyph="warning"]')).toBeNull();
+    await user.click(endField());
+    await user.keyboard("chicago{Enter}");
+    expect(endField()).toHaveValue("Chicago · GMT-6");
+    expect(describedBy(endField())).toStrictEqual([ASSUMED]);
+  });
+
+  it("All day on and off again: the zones, the marks, the unticked box and the open group come back", async () => {
+    onDevice(CHICAGO);
+    const user = userEvent.setup();
+    const timed = value();
+    function Host(): JSX.Element {
+      const [allDay, setAllDay] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setAllDay(!allDay)}>
+            All day
+          </button>
+          <TimeZoneField
+            value={{ ...timed, allDay }}
+            onChange={() => {}}
+            review={review({ endMark: "assumed" })}
+          />
+        </>
+      );
+    }
+    render(<Host />);
+    const allDay = screen.getByRole("button", { name: "All day" });
+    expect(markOf(endField())).toBe("assumed");
+    await user.click(allDay);
+    expect(screen.queryByRole("group")).toBeNull();
+    await user.click(allDay);
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(sameBox()).not.toBeChecked();
+    expect(markOf(startField())).toBeNull();
+    expect(markOf(endField())).toBe("assumed");
+    // Closed by the owner, it is still closed after All day.
+    await user.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    await user.click(allDay);
+    await user.click(allDay);
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
   });
 });

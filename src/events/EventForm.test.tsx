@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { type JSX, useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
+import type { ReviewZones } from "../capture/proposalZones";
 import type { Kind } from "../data/rows";
 import {
   END_ERROR,
@@ -1062,6 +1063,7 @@ function ZoneHost(props: {
   errors: FormErrors;
   fieldStates?: FieldStatesProp;
   zonesLocked?: boolean;
+  zoneReview?: ReviewZones;
   onChange: (value: EventFormValue) => void;
 }): JSX.Element {
   const [value, setValue] = useState(props.initial);
@@ -1078,6 +1080,7 @@ function ZoneHost(props: {
       titleId="the-title"
       fieldStates={props.fieldStates}
       zonesLocked={props.zonesLocked}
+      zoneReview={props.zoneReview}
     />
   );
 }
@@ -1088,6 +1091,7 @@ function renderZoned(
     errors?: FormErrors;
     fieldStates?: FieldStatesProp;
     zonesLocked?: boolean;
+    zoneReview?: ReviewZones;
   } = {},
 ) {
   const user = userEvent.setup();
@@ -1099,6 +1103,7 @@ function renderZoned(
         errors={options.errors ?? {}}
         fieldStates={options.fieldStates}
         zonesLocked={options.zonesLocked}
+        zoneReview={options.zoneReview}
         onChange={onChange}
       />
     </MemoryRouter>,
@@ -1170,6 +1175,39 @@ describe("CAL-123 the Time zone group in the form (AC-1, Block 5)", {
     expect(startZone()).toHaveAccessibleDescription(
       "A repeating event keeps its time zone.",
     );
+  });
+});
+
+describe("CAL-158 the review's zones reach the form's Time zone group (AC-4, AC-7, Block 5)", {
+  timeout: TZ_TIMEOUT_MS,
+}, () => {
+  afterEach(() => {
+    process.env.TZ = ZONE_BEFORE;
+  }, TZ_TIMEOUT_MS);
+
+  it("with zoneReview the group opens and the marked side is described by its helper; the same value without it is collapsed", () => {
+    onDevice(CHICAGO);
+    renderZoned(FLIGHT_DAY, {
+      zoneReview: {
+        startTz: CHICAGO,
+        endTz: CHICAGO,
+        startFromReply: true,
+        endFromReply: false,
+        startMark: "low",
+        endMark: "assumed",
+        found: true,
+      },
+    });
+    expect(zoneButtons()[0]).toHaveAttribute("aria-expanded", "true");
+    expect(startZone()).toHaveAccessibleDescription(
+      "Not sure about this — check it",
+    );
+    expect(endZone()).toHaveAccessibleDescription(
+      "Not found in the text — using your time zone",
+    );
+    cleanup();
+    renderZoned(FLIGHT_DAY);
+    expect(zoneButtons()[0]).toHaveAttribute("aria-expanded", "false");
   });
 });
 

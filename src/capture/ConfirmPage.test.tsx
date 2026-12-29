@@ -26,7 +26,11 @@ import {
   type Mock,
   vi,
 } from "vitest";
-import type { CaptureResponse, Proposal } from "../../shared/captureSchema";
+import type {
+  CaptureResponse,
+  Proposal,
+  Zones,
+} from "../../shared/captureSchema";
 import { RouteFocus } from "../app/routes";
 import type { KeepScreenshot } from "../data/captureImages";
 import type { CaptureJobsRepo } from "../data/captureJobs";
@@ -47,6 +51,7 @@ import { ToastHost, ToastProvider } from "../ui/Toast";
 import { CapturePage } from "./CapturePage";
 import { ConfirmPage, proposalToFormValue } from "./ConfirmPage";
 import type { CaptureHandoff } from "./captureClient";
+import type { ReviewZones } from "./proposalZones";
 
 vi.mock(
   "../lib/supabase",
@@ -208,6 +213,8 @@ function renderConfirm(
     /** CAL-151 Block 5: a fake keep resolving `kept` unless given; null = the page's default. */
     keep?: Mock<KeepScreenshot> | null;
     kinds?: Kind[];
+    /** CAL-158: a store of the test's own, in place of one over `kinds`. */
+    store?: KindsStore;
     toast?: boolean;
   } = {},
 ) {
@@ -215,7 +222,7 @@ function renderConfirm(
   const actions = opts.actions ?? fakeActions();
   const jobs = opts.jobs === null ? undefined : (opts.jobs ?? fakeJobs());
   const keep = opts.keep === null ? undefined : (opts.keep ?? fakeKeep());
-  const kinds = kindsStoreOf(opts.kinds ?? [GYM, DINING, TRAVEL]);
+  const kinds = opts.store ?? kindsStoreOf(opts.kinds ?? [GYM, DINING, TRAVEL]);
   const state = opts.state === undefined ? handoff() : opts.state;
   const router = createMemoryRouter(
     [
@@ -319,18 +326,24 @@ const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 let media: ReturnType<typeof installMatchMedia>;
 
+// CAL-158: its tests render the page with the zone fields open, and some open
+// a zone list (418 ids on Node 24.19.0). The same budget, for the same cost,
+// as TimeZoneField.test.tsx's; the hooks of the file carry it too.
+const ZONES_TIMEOUT_MS =
+  15_000 * Math.max(1, Intl.supportedValuesOf("timeZone").length / 418);
+
 beforeEach(() => {
   media = installMatchMedia({ width: 1280, colorScheme: "light" });
   localStorage.clear();
   sessionStorage.clear();
-});
+}, ZONES_TIMEOUT_MS);
 
 afterEach(() => {
   media.restore();
   localStorage.clear();
   sessionStorage.clear();
   vi.restoreAllMocks();
-});
+}, ZONES_TIMEOUT_MS);
 
 describe("proposalToFormValue: the form's first value (AC-7, Block 4)", () => {
   const NOW = new Date(2026, 9, 26, 14, 20, 30);
@@ -2783,5 +2796,1060 @@ describe("CAL-153 AC-6: the event is saved whatever becomes of the record", () =
     expect(router.state.location.pathname).toBe("/capture/confirm");
     await act(async () => release());
     await waitFor(() => expect(where()).toBe("/month/2026-11"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CAL-158: the zones capture found. SETTLED: every instant, clock time and
+// length below is Block 2's measured table or its arithmetic, written by hand;
+// the marks are Block 1's table and the sentences Block 4's. MECHANICAL: AC-3
+// and AC-5. The device is Chicago (UTC-6 on 3 November 2026) unless a test
+// says otherwise, set by inZone / inZoneAsync.
+
+const CHICAGO = "America/Chicago";
+const LA = "America/Los_Angeles";
+const NY = "America/New_York";
+const TOKYO = "Asia/Tokyo";
+const ASSUMED_TEXT = "Not found in the text — using your time zone";
+
+/** A flight kind by its booking type, whatever its name; and the reverse. */
+const AIR = kind(5, "Air travel", { template: "flight" });
+const NAMED_FLIGHTS = kind(6, "Flights");
+const ZONED_KINDS = [GYM, DINING, TRAVEL, AIR, NAMED_FLIGHTS];
+
+/** The reply's zones, `missing` computed as the capture function does. */
+function zonesOf(
+  startTz: string | null,
+  endTz: string | null,
+  confidence: Zones["confidence"] = {},
+): Zones {
+  const missing: Zones["missing"] = [];
+  if (startTz === null) missing.push("startTz");
+  if (endTz === null) missing.push("endTz");
+  return { startTz, endTz, confidence, missing };
+}
+
+/** AC-1's proposal: 3 November 2026, 10:05 to 18:40, no offsets, no seconds. */
+const TRIP: Proposal = {
+  ...PROPOSAL,
+  title: "Trip east",
+  startsAt: "2026-11-03T10:05",
+  endsAt: "2026-11-03T18:40",
+  kindName: "Travel",
+};
+
+/** A handoff whose reply carries `zones` (undefined: a reply without the key). */
+function zoned(
+  proposal: Partial<Proposal>,
+  zones: Zones | undefined,
+  extra: Parameters<typeof marked>[1] = {},
+): CaptureHandoff {
+  const base = marked({ ...TRIP, ...proposal }, extra);
+  return zones === undefined
+    ? base
+    : { ...base, response: { ...base.response, zones } };
+}
+
+/** A store whose kinds are ready before the page first renders. */
+async function readyStore(rows: Kind[] = ZONED_KINDS): Promise<KindsStore> {
+  const store = kindsStoreOf(rows);
+  await store.refresh();
+  expect(store.getSnapshot().status).toBe("ready");
+  return store;
+}
+
+/** A store that stays "loading" until `release`. */
+function heldStore(rows: Kind[] = ZONED_KINDS) {
+  let open: () => void = () => {};
+  const gate = new Promise<void>((done) => {
+    open = done;
+  });
+  const store = createKindsStore({
+    listAll: vi.fn<SeedRepo["listAll"]>(async () => {
+      await gate;
+      return { status: "ok", rows: [...rows] };
+    }),
+    insertMany: vi.fn<SeedRepo["insertMany"]>(),
+  });
+  const release = async () => {
+    open();
+    await waitFor(() => expect(store.getSnapshot().status).toBe("ready"));
+    await settle();
+  };
+  return { store, release };
+}
+
+const zoneInput = (side: "Start" | "End") =>
+  screen.queryByRole("combobox", { name: `${side} time zone` });
+
+/** One zone field as shown: its text, its mark, and what describes it. */
+function zoneField(side: "Start" | "End") {
+  const input = zoneInput(side);
+  if (input === null) return null;
+  const helpers = (input.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .filter((id) => id !== "")
+    .map((id) => document.getElementById(id)?.textContent ?? null);
+  return [(input as HTMLInputElement).value, stateOf(input), ...helpers];
+}
+
+/** What the review shows of the two times and their zones. */
+function shownZones() {
+  const text = (label: string) => (field(label) as HTMLInputElement).value;
+  const button = screen.getByRole("button", { name: /^Time zone/ });
+  const same = screen.queryByRole("checkbox", {
+    name: "Same time zone for start and end",
+  });
+  return {
+    starts: `${text("Start date")} ${text("Start time")}`,
+    ends: `${text("End date")} ${text("End time")}`,
+    group: button.textContent,
+    open: button.getAttribute("aria-expanded"),
+    start: zoneField("Start"),
+    same: same === null ? null : (same as HTMLInputElement).checked,
+    end: zoneField("End"),
+    summary: summary().textContent,
+  };
+}
+
+/** Press Save and return the input createEvent received. */
+async function savedEvent(
+  user: ReturnType<typeof userEvent.setup>,
+  actions: FakeActions,
+) {
+  expect(saveButton()).not.toHaveAttribute("aria-disabled", "true");
+  await user.click(saveButton());
+  await waitFor(() => expect(actions.createEvent).toHaveBeenCalledTimes(1));
+  // createEvent is called before the job is confirmed and the page leaves.
+  await settle();
+  return actions.createEvent.mock.calls[0]?.[0];
+}
+
+/** The four facts of a saved timed event this story is about. */
+async function savedZones(
+  user: ReturnType<typeof userEvent.setup>,
+  actions: FakeActions,
+) {
+  const saved = await savedEvent(user, actions);
+  return [
+    saved?.startsAt.toISOString(),
+    saved?.endsAt.toISOString(),
+    saved?.startTz,
+    saved?.endTz,
+  ];
+}
+
+const TWO_ZONES = zonesOf(LA, NY, { startTz: 0.9, endTz: 0.9 });
+
+/** AC-1's proposal as it must be shown, whatever its kind. */
+const TRIP_SHOWN = {
+  starts: "2026-11-03 10:05",
+  ends: "2026-11-03 18:40",
+  group: "Time zone",
+  open: "true",
+  start: ["Los Angeles · GMT-8", null],
+  same: false,
+  end: ["New York · GMT-5", null],
+  summary: "Found 5 of 5 details.",
+};
+
+describe("CAL-158 proposalToFormValue with a review: each side on its own clock (Block 2)", () => {
+  // 14:20:30 in Chicago on 26 October 2026 (still daylight time).
+  const NOW = new Date("2026-10-26T19:20:30.000Z");
+
+  /** A review with both zones from the reply, unless told otherwise. */
+  const reviewOf = (
+    startTz: string,
+    endTz: string,
+    extra: Partial<ReviewZones> = {},
+  ): ReviewZones => ({
+    startTz,
+    endTz,
+    startFromReply: true,
+    endFromReply: true,
+    startMark: null,
+    endMark: null,
+    found: true,
+    ...extra,
+  });
+
+  /** On a Chicago device: the form's start, end and zones, one line each. */
+  function form(
+    startsAt: string | null,
+    endsAt: string | null,
+    review: ReviewZones,
+    allDay = false,
+  ): string[] {
+    return inZone(CHICAGO, () => {
+      expect(deviceZone()).toBe(CHICAGO);
+      const v = proposalToFormValue(
+        { ...TRIP, startsAt, endsAt, allDay },
+        ZONED_KINDS,
+        NOW,
+        review,
+      );
+      return [
+        `${v.startDate} ${v.startTime} ${v.startTz}`,
+        `${v.endDate} ${v.endTime} ${v.endTz}`,
+      ];
+    });
+  }
+
+  it("10:05 Los Angeles to 18:40 New York is shown as the text writes it", () => {
+    expect(
+      form("2026-11-03T10:05", "2026-11-03T18:40", reviewOf(LA, NY)),
+    ).toStrictEqual([
+      "2026-11-03 10:05 America/Los_Angeles",
+      "2026-11-03 18:40 America/New_York",
+    ]);
+  });
+
+  it("17:00 Tokyo to 09:30 Los Angeles the same day is 9 h 30 min, not an end before its start: the end is kept", () => {
+    expect(
+      form("2026-11-03T17:00", "2026-11-03T09:30", reviewOf(TOKYO, LA)),
+    ).toStrictEqual([
+      "2026-11-03 17:00 Asia/Tokyo",
+      "2026-11-03 09:30 America/Los_Angeles",
+    ]);
+  });
+
+  it.each([
+    [
+      "half an hour before the start, though its clock reads later",
+      "2026-11-03T12:35",
+    ],
+    [
+      "at the start's own instant, though its clock reads later",
+      "2026-11-03T13:05",
+    ],
+    ["that is no time at all", "2026-11-03T25:00"],
+    ["missing", null],
+  ])(
+    "an end %s is replaced by the start + 1 h, on the end zone's clock: 14:05 New York",
+    (_label, end) => {
+      expect(form("2026-11-03T10:05", end, reviewOf(LA, NY))).toStrictEqual([
+        "2026-11-03 10:05 America/Los_Angeles",
+        "2026-11-03 14:05 America/New_York",
+      ]);
+    },
+  );
+
+  it("a missing end in the start's zone is 11:05 there; on the device's clock, in Chicago, 13:05", () => {
+    expect(form("2026-11-03T10:05", null, reviewOf(LA, LA))[1]).toBe(
+      "2026-11-03 11:05 America/Los_Angeles",
+    );
+    expect(
+      form(
+        "2026-11-03T10:05",
+        null,
+        reviewOf(LA, CHICAGO, { endFromReply: false, endMark: "assumed" }),
+      )[1],
+    ).toBe("2026-11-03 13:05 America/Chicago");
+  });
+
+  it("a filled end that passes midnight in the end zone takes the next date there", () => {
+    expect(form("2026-11-03T22:30", null, reviewOf(LA, NY))[1]).toBe(
+      "2026-11-04 02:30 America/New_York",
+    );
+  });
+
+  it.each([
+    ["Z", "2026-11-03T10:05:00Z", "2026-11-03T18:40Z"],
+    [
+      "milliseconds and Z",
+      "2026-11-03T10:05:00.000Z",
+      "2026-11-03T18:40:00.000Z",
+    ],
+    [
+      "the zones' own offsets",
+      "2026-11-03T10:05:00-08:00",
+      "2026-11-03T18:40:00-05:00",
+    ],
+    [
+      "another zone's offset",
+      "2026-11-03T10:05:00+09:00",
+      "2026-11-03T18:40:00+09:00",
+    ],
+    ["a space instead of T", "2026-11-03 10:05", "2026-11-03 18:40:00"],
+  ])(
+    "on a side with a captured zone the clock time is read and the rest ignored: %s",
+    (_label, start, end) => {
+      expect(form(start, end, reviewOf(LA, NY))).toStrictEqual([
+        "2026-11-03 10:05 America/Los_Angeles",
+        "2026-11-03 18:40 America/New_York",
+      ]);
+    },
+  );
+
+  it("on a side left on the device's zone an offset is honoured, beside a side where it is ignored", () => {
+    // 18:40-05:00 is 17:40 in Chicago; the start's Z is not read.
+    expect(
+      form(
+        "2026-11-03T10:05:00Z",
+        "2026-11-03T18:40:00-05:00",
+        reviewOf(LA, CHICAGO, { endFromReply: false, endMark: "assumed" }),
+      ),
+    ).toStrictEqual([
+      "2026-11-03 10:05 America/Los_Angeles",
+      "2026-11-03 17:40 America/Chicago",
+    ]);
+  });
+
+  it("a date alone is 00:00 on the captured zone's clock, on each side", () => {
+    expect(form("2026-11-03", "2026-11-04", reviewOf(TOKYO, LA))).toStrictEqual(
+      ["2026-11-03 00:00 Asia/Tokyo", "2026-11-04 00:00 America/Los_Angeles"],
+    );
+  });
+
+  it("dates and hours past the end roll over, as before: 30 February is 2 March, 24:00 is the next day", () => {
+    expect(form("2026-02-30T10:05", null, reviewOf(LA, LA))[0]).toBe(
+      "2026-03-02 10:05 America/Los_Angeles",
+    );
+    expect(form("2026-02-30", null, reviewOf(LA, LA))[0]).toBe(
+      "2026-03-02 00:00 America/Los_Angeles",
+    );
+    expect(form("2026-11-03T24:00", null, reviewOf(LA, LA))[0]).toBe(
+      "2026-11-04 00:00 America/Los_Angeles",
+    );
+  });
+
+  it("02:30 on 8 March in Phoenix stays 02:30, though that hour does not exist on the Chicago device's clock", () => {
+    expect(
+      form(
+        "2026-03-08T02:30",
+        null,
+        reviewOf("America/Phoenix", "America/Phoenix"),
+      ),
+    ).toStrictEqual([
+      "2026-03-08 02:30 America/Phoenix",
+      "2026-03-08 03:30 America/Phoenix",
+    ]);
+  });
+
+  it("a date written another way keeps its clock time too", () => {
+    expect(
+      form("Nov 3, 2026 10:05", "Nov 3, 2026 18:40", reviewOf(LA, NY)),
+    ).toStrictEqual([
+      "2026-11-03 10:05 America/Los_Angeles",
+      "2026-11-03 18:40 America/New_York",
+    ]);
+  });
+
+  it.each([
+    ["missing", null],
+    ["that is no time at all", "2026-11-03T25:00"],
+  ])(
+    "a start %s is the next whole hour now, on the start zone's clock, and the end an hour later on the end zone's",
+    (_label, start) => {
+      // 14:20:30 in Chicago -> 15:00, which is 13:00 in LA; 16:00 is 17:00 in NY.
+      expect(form(start, null, reviewOf(LA, NY))).toStrictEqual([
+        "2026-10-26 13:00 America/Los_Angeles",
+        "2026-10-26 17:00 America/New_York",
+      ]);
+    },
+  );
+
+  it("all day: the dates are the proposal's and the zones are the review's, which is the one place that decides them", () => {
+    // reviewZones never returns this for an all-day proposal; what is pinned
+    // is that the page has no second rule of its own (Block 2, amended).
+    const [start, end] = form(
+      "2026-11-03",
+      "2026-11-05",
+      reviewOf(TOKYO, TOKYO),
+      true,
+    );
+    expect([start?.slice(0, 10), end?.slice(0, 10)]).toStrictEqual([
+      "2026-11-03",
+      "2026-11-05",
+    ]);
+    expect([start?.slice(17), end?.slice(17)]).toStrictEqual([TOKYO, TOKYO]);
+  });
+});
+
+describe("CAL-158 AC-1, AC-2: two captured zones, on a device in Chicago", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  it("AC-1: Starts 10:05 and Ends 18:40 as written, each with its Chicago time, the group open on both zones, and the event lasts 5 h 35 min", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      renderConfirm({ state: zoned({}, TWO_ZONES), toast: false });
+      await formReady("Travel");
+      expect(shownZones()).toStrictEqual(TRIP_SHOWN);
+      expect(field("Start time")).toHaveAccessibleDescription(
+        "12:05 your time",
+      );
+      expect(field("End time")).toHaveAccessibleDescription(
+        "17:40 your time · Lasts 5 h 35 min",
+      );
+    });
+  });
+
+  it("AC-2: saved unchanged, the event is 18:05Z to 23:40Z, Los Angeles to New York", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { user, actions } = renderConfirm({ state: zoned({}, TWO_ZONES) });
+      await formReady("Travel");
+      expect(await savedZones(user, actions)).toStrictEqual([
+        "2026-11-03T18:05:00.000Z",
+        "2026-11-03T23:40:00.000Z",
+        LA,
+        NY,
+      ]);
+    });
+  });
+
+  it("AC-2: 17:00 Tokyo to 09:30 Los Angeles, an end whose clock reads earlier than the start's, is saved as 08:00Z to 17:30Z", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { user, actions } = renderConfirm({
+        state: zoned(
+          { startsAt: "2026-11-03T17:00", endsAt: "2026-11-03T09:30" },
+          zonesOf(TOKYO, LA),
+        ),
+      });
+      await formReady("Travel");
+      expect(field("End time")).toHaveValue("09:30");
+      expect(await savedZones(user, actions)).toStrictEqual([
+        "2026-11-03T08:00:00.000Z",
+        "2026-11-03T17:30:00.000Z",
+        TOKYO,
+        LA,
+      ]);
+    });
+  });
+
+  it("the start moved to 11:05 keeps the real length: the end is 19:40 New York", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { user, actions } = renderConfirm({ state: zoned({}, TWO_ZONES) });
+      await formReady("Travel");
+      fireEvent.change(field("Start time"), { target: { value: "11:05" } });
+      expect(field("End time")).toHaveValue("19:40");
+      expect(await savedZones(user, actions)).toStrictEqual([
+        "2026-11-03T19:05:00.000Z",
+        "2026-11-04T00:40:00.000Z",
+        LA,
+        NY,
+      ]);
+    });
+  });
+
+  it("All day on hides the group; off again, the times, the zones and the open group are as before", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { user } = renderConfirm({
+        state: zoned({}, TWO_ZONES),
+        toast: false,
+      });
+      await formReady("Travel");
+      const allDay = screen.getByRole("switch", { name: "All day" });
+      await user.click(allDay);
+      expect(screen.queryByRole("button", { name: /^Time zone/ })).toBeNull();
+      await user.click(allDay);
+      expect(shownZones()).toStrictEqual(TRIP_SHOWN);
+    });
+  });
+
+  it("an end left missing opens empty and is filled at Save an hour after the start, on New York's clock: 14:05, saved as 19:05Z", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      // The first save is refused, so the end Save filled in can be read.
+      const { user, actions, jobs } = renderConfirm({
+        actions: refusedOnce(),
+        state: zoned({ endsAt: null }, TWO_ZONES, { missing: ["endsAt"] }),
+      });
+      await formReady("Travel");
+      expect(field("End time")).toHaveValue("");
+      expect(await savedZones(user, actions)).toStrictEqual([
+        "2026-11-03T18:05:00.000Z",
+        "2026-11-03T19:05:00.000Z",
+        LA,
+        NY,
+      ]);
+      expect(field("End date")).toHaveValue("2026-11-03");
+      expect(field("End time")).toHaveValue("14:05");
+      await saveAndGo(user);
+      expect(jobs?.confirm.mock.calls).toStrictEqual([
+        [JOB_ID, [{ ...TRIP, endsAt: null }]],
+      ]);
+    });
+  });
+});
+
+describe("CAL-158 AC-3: no zones and not a flight kind is a typed event on the device's clock", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  it.each<[string, string, Zones | undefined]>([
+    ["a reply without zones", "Travel", undefined],
+    ["both zones null", "Travel", zonesOf(null, null)],
+    [
+      'both zones null and a kind only NAMED "Flights"',
+      "Flights",
+      zonesOf(null, null),
+    ],
+  ])(
+    "%s: collapsed on Chicago's zone, and saved as 16:05Z to 00:40Z in it",
+    async (_label, kindName, zones) => {
+      await inZoneAsync(CHICAGO, async () => {
+        const { user, actions } = renderConfirm({
+          state: zoned({ kindName }, zones),
+          kinds: ZONED_KINDS,
+          toast: false,
+        });
+        await formReady(kindName);
+        expect(shownZones()).toStrictEqual({
+          starts: "2026-11-03 10:05",
+          ends: "2026-11-03 18:40",
+          group: "Time zone: Chicago · GMT-6",
+          open: "false",
+          start: null,
+          same: null,
+          end: null,
+          summary: "Found 5 of 5 details.",
+        });
+        expect(await savedZones(user, actions)).toStrictEqual([
+          "2026-11-03T16:05:00.000Z",
+          "2026-11-04T00:40:00.000Z",
+          CHICAGO,
+          CHICAGO,
+        ]);
+      });
+    },
+  );
+});
+
+describe("CAL-158 AC-4: a zone the model was not sure of", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  it("0.79 is low and 0.8 is not: the start zone is marked with its helper, the end zone is plain, and focus still opens on Title", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      renderConfirm({
+        state: zoned({}, zonesOf(LA, NY, { startTz: 0.79, endTz: 0.8 })),
+        toast: false,
+      });
+      await formReady("Travel");
+      expect(shownZones()).toStrictEqual({
+        ...TRIP_SHOWN,
+        start: ["Los Angeles · GMT-8", "low", LOW_TEXT],
+        summary: "Found 5 of 5 details. Check the time zone.",
+      });
+      await waitFor(() => expect(titleBox()).toHaveFocus());
+    });
+  });
+
+  it("a low zone that is the device's own: nothing is foreign, and the group still opens with the mark", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      renderConfirm({
+        state: zoned({}, zonesOf(CHICAGO, CHICAGO, { startTz: 0.79 })),
+        toast: false,
+      });
+      await formReady("Travel");
+      expect(shownZones()).toStrictEqual({
+        ...TRIP_SHOWN,
+        start: ["Chicago · GMT-6", "low", LOW_TEXT],
+        same: true,
+        end: null,
+        summary: "Found 5 of 5 details. Check the time zone.",
+      });
+    });
+  });
+});
+
+describe("CAL-158 AC-5: an all-day proposal has its dates, whatever zones the reply carried", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  it.each(["Travel", "Air travel"])(
+    "%s, 3 to 5 November with Tokyo zones on a Los Angeles device: the dates and the device's zone are saved, and no zone is mentioned",
+    async (kindName) => {
+      await inZoneAsync(LA, async () => {
+        const { user, actions } = renderConfirm({
+          state: zoned(
+            {
+              kindName,
+              allDay: true,
+              startsAt: "2026-11-03",
+              endsAt: "2026-11-05",
+            },
+            zonesOf(TOKYO, TOKYO, { startTz: 0.5, endTz: 0.5 }),
+          ),
+          kinds: ZONED_KINDS,
+          toast: false,
+        });
+        await formReady(kindName);
+        expect(field("Start date")).toHaveValue("2026-11-03");
+        expect(field("End date")).toHaveValue("2026-11-05");
+        expect(screen.queryByRole("button", { name: /^Time zone/ })).toBeNull();
+        // Read now, compared last: DV-2 is to see the saved zones fail.
+        const line = summary().textContent;
+        const saved = await savedEvent(user, actions);
+        expect([
+          saved?.allDay,
+          saved?.startDate,
+          saved?.endDate,
+          saved?.startsAt.toISOString(),
+          saved?.endsAt.toISOString(),
+          saved?.startTz,
+          saved?.endTz,
+        ]).toStrictEqual([
+          true,
+          "2026-11-03",
+          "2026-11-05",
+          "2026-11-03T00:00:00.000Z",
+          "2026-11-06T00:00:00.000Z",
+          LA,
+          LA,
+        ]);
+        expect(line).toBe("Found 5 of 5 details.");
+      });
+    },
+  );
+
+  it("All day switched off on it: the group is there, collapsed on the device's zone", async () => {
+    await inZoneAsync(LA, async () => {
+      const { user } = renderConfirm({
+        state: zoned(
+          { allDay: true, startsAt: "2026-11-03", endsAt: null },
+          zonesOf(TOKYO, TOKYO),
+        ),
+        toast: false,
+      });
+      await formReady("Travel");
+      await user.click(screen.getByRole("switch", { name: "All day" }));
+      expect(
+        screen.getByRole("button", { name: /^Time zone/ }),
+      ).toHaveAccessibleName("Time zone: Los Angeles · GMT-8");
+    });
+  });
+});
+
+describe("CAL-158 AC-7, AC-6: a flight with a zone missing, whichever comes first, the page or the kinds", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  type Shown = ReturnType<typeof shownZones>;
+  const FLIGHT_SHOWN: Shown = {
+    ...TRIP_SHOWN,
+    summary: "Found 5 of 5 details. Check the arrival time zone.",
+  };
+  const BOTH_ASSUMED: Shown = {
+    ...TRIP_SHOWN,
+    start: ["Chicago · GMT-6", "assumed", ASSUMED_TEXT],
+    same: true,
+    end: null,
+    summary: "Found 5 of 5 details. Check the time zone.",
+  };
+  const ASSUMED_CHICAGO = ["Chicago · GMT-6", "assumed", ASSUMED_TEXT];
+
+  const CASES: {
+    name: string;
+    proposal?: Partial<Proposal>;
+    zones: Zones | undefined;
+    shown: Shown;
+    saved: string[];
+  }[] = [
+    {
+      name: "only the departure zone found",
+      zones: zonesOf(LA, null, { startTz: 0.9 }),
+      shown: { ...FLIGHT_SHOWN, end: ASSUMED_CHICAGO },
+      saved: [
+        "2026-11-03T18:05:00.000Z",
+        "2026-11-04T00:40:00.000Z",
+        LA,
+        CHICAGO,
+      ],
+    },
+    {
+      name: "only the arrival zone found",
+      zones: zonesOf(null, NY, { endTz: 0.9 }),
+      shown: {
+        ...FLIGHT_SHOWN,
+        start: ASSUMED_CHICAGO,
+        summary: "Found 5 of 5 details. Check the departure time zone.",
+      },
+      saved: [
+        "2026-11-03T16:05:00.000Z",
+        "2026-11-03T23:40:00.000Z",
+        CHICAGO,
+        NY,
+      ],
+    },
+    {
+      // Read on Chicago's clock the offset counts: 10:05-08:00 is 12:05.
+      name: "only the arrival zone found, and an offset on the start",
+      proposal: { startsAt: "2026-11-03T10:05:00-08:00" },
+      zones: zonesOf(null, NY, { endTz: 0.9 }),
+      shown: {
+        ...FLIGHT_SHOWN,
+        starts: "2026-11-03 12:05",
+        start: ASSUMED_CHICAGO,
+        summary: "Found 5 of 5 details. Check the departure time zone.",
+      },
+      saved: [
+        "2026-11-03T18:05:00.000Z",
+        "2026-11-03T23:40:00.000Z",
+        CHICAGO,
+        NY,
+      ],
+    },
+    {
+      name: "neither zone found",
+      zones: zonesOf(null, null),
+      shown: BOTH_ASSUMED,
+      saved: [
+        "2026-11-03T16:05:00.000Z",
+        "2026-11-04T00:40:00.000Z",
+        CHICAGO,
+        CHICAGO,
+      ],
+    },
+    {
+      name: "a reply without zones",
+      zones: undefined,
+      shown: BOTH_ASSUMED,
+      saved: [
+        "2026-11-03T16:05:00.000Z",
+        "2026-11-04T00:40:00.000Z",
+        CHICAGO,
+        CHICAGO,
+      ],
+    },
+    {
+      name: "the departure in the device's own zone and no arrival zone",
+      zones: zonesOf(CHICAGO, null, { startTz: 0.9 }),
+      shown: {
+        ...FLIGHT_SHOWN,
+        start: ["Chicago · GMT-6", null],
+        end: ASSUMED_CHICAGO,
+      },
+      saved: [
+        "2026-11-03T16:05:00.000Z",
+        "2026-11-04T00:40:00.000Z",
+        CHICAGO,
+        CHICAGO,
+      ],
+    },
+  ];
+
+  it.each(CASES)(
+    "kinds ready first: $name",
+    async ({ proposal, zones, shown, saved }) => {
+      await inZoneAsync(CHICAGO, async () => {
+        const { user, actions } = renderConfirm({
+          state: zoned({ ...proposal, kindName: "Air travel" }, zones),
+          store: await readyStore(),
+          toast: false,
+        });
+        await formReady("Air travel");
+        expect(shownZones()).toStrictEqual(shown);
+        expect(await savedZones(user, actions)).toStrictEqual(saved);
+      });
+    },
+  );
+
+  it.each(CASES)(
+    "kinds after the page: $name",
+    async ({ proposal, zones, shown, saved }) => {
+      await inZoneAsync(CHICAGO, async () => {
+        const { store, release } = heldStore();
+        const { user, actions } = renderConfirm({
+          state: zoned({ ...proposal, kindName: "Air travel" }, zones),
+          store,
+          toast: false,
+        });
+        expect(kindTrigger()).toHaveAccessibleName("Kind,");
+        await release();
+        await formReady("Air travel");
+        expect(shownZones()).toStrictEqual(shown);
+        expect(await savedZones(user, actions)).toStrictEqual(saved);
+      });
+    },
+  );
+
+  it("the end missing as well: 4 of 5, the arrival zone to check and the end time to add, and the end filled at Save on Chicago's clock", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { store, release } = heldStore();
+      const { user, actions } = renderConfirm({
+        state: zoned(
+          { kindName: "Air travel", endsAt: null },
+          zonesOf(LA, null),
+          { missing: ["endsAt"] },
+        ),
+        store,
+        toast: false,
+      });
+      await release();
+      await formReady("Air travel");
+      expect(shownZones()).toStrictEqual({
+        ...FLIGHT_SHOWN,
+        ends: " ",
+        end: ASSUMED_CHICAGO,
+        summary:
+          "Found 4 of 5 details. Check the arrival time zone and add the end time.",
+      });
+      expect(await savedZones(user, actions)).toStrictEqual([
+        "2026-11-03T18:05:00.000Z",
+        "2026-11-03T19:05:00.000Z",
+        LA,
+        CHICAGO,
+      ]);
+    });
+  });
+});
+
+describe("CAL-158 Block 3: kinds that load after the page has opened", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  const DEPARTURE_ONLY = zonesOf(LA, null, { startTz: 0.9 });
+
+  it("before they load the one zone is on both ends; a title typed meanwhile is kept when the end becomes the device's", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { store, release } = heldStore();
+      const { user } = renderConfirm({
+        state: zoned({ kindName: "Air travel" }, DEPARTURE_ONLY),
+        store,
+        toast: false,
+      });
+      expect(shownZones()).toStrictEqual({
+        ...TRIP_SHOWN,
+        same: true,
+        end: null,
+      });
+      await user.clear(titleBox());
+      await user.type(titleBox(), "BA 117");
+      await release();
+      await formReady("Air travel");
+      expect(titleBox()).toHaveValue("BA 117");
+      expect(shownZones()).toStrictEqual({
+        ...TRIP_SHOWN,
+        end: ["Chicago · GMT-6", "assumed", ASSUMED_TEXT],
+        summary: "Found 5 of 5 details. Check the arrival time zone.",
+      });
+    });
+  });
+
+  it("the start already moved by the owner: their times and zones stay, the summary still names the arrival zone, and the record has the times they left", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { store, release } = heldStore();
+      const { user, actions, jobs } = renderConfirm({
+        state: zoned({ kindName: "Air travel" }, DEPARTURE_ONLY),
+        store,
+        toast: false,
+      });
+      fireEvent.change(field("Start time"), { target: { value: "11:00" } });
+      expect(field("End time")).toHaveValue("19:35");
+      await release();
+      await formReady("Air travel");
+      // The arrival is not on the device's zone, so nothing says it is.
+      expect(shownZones()).toStrictEqual({
+        ...TRIP_SHOWN,
+        starts: "2026-11-03 11:00",
+        ends: "2026-11-03 19:35",
+        end: ["Los Angeles · GMT-8", null],
+        summary: "Found 5 of 5 details. Check the arrival time zone.",
+      });
+      expect(await savedZones(user, actions)).toStrictEqual([
+        "2026-11-03T19:00:00.000Z",
+        "2026-11-04T03:35:00.000Z",
+        LA,
+        LA,
+      ]);
+      expect(jobs?.confirm.mock.calls).toStrictEqual([
+        [
+          JOB_ID,
+          [
+            {
+              ...TRIP,
+              kindName: "Air travel",
+              startsAt: "2026-11-03T11:00:00",
+              endsAt: "2026-11-03T19:35:00",
+            },
+          ],
+        ],
+      ]);
+    });
+  });
+
+  it("a kind that becomes a flight kind later, while the review is open, changes nothing", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const rows = [GYM, { ...AIR, template: null }];
+      const { kinds } = renderConfirm({
+        state: zoned({ kindName: "Air travel" }, DEPARTURE_ONLY),
+        store: await readyStore(rows),
+        toast: false,
+      });
+      await formReady("Air travel");
+      const before = shownZones();
+      expect(before).toStrictEqual({ ...TRIP_SHOWN, same: true, end: null });
+      rows[1] = AIR;
+      await act(() => kinds.refresh());
+      // The form knows: a flight kind's place fields are From and To.
+      expect(screen.getByRole("textbox", { name: "From" })).toBeInTheDocument();
+      expect(shownZones()).toStrictEqual(before);
+    });
+  });
+
+  it("the marks are the proposal's kind's, not the picker's: a flight changed to Gym keeps them", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { user } = renderConfirm({
+        state: zoned({ kindName: "Air travel" }, DEPARTURE_ONLY),
+        store: await readyStore(),
+        toast: false,
+      });
+      await formReady("Air travel");
+      const before = shownZones();
+      expect(before.end).toStrictEqual([
+        "Chicago · GMT-6",
+        "assumed",
+        ASSUMED_TEXT,
+      ]);
+      await pickKind(user, "Gym");
+      await formReady("Gym");
+      expect(shownZones()).toStrictEqual(before);
+    });
+  });
+
+  it("a kind the reply lists as missing is not a flight, even when it names one and the owner then picks it", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { user } = renderConfirm({
+        state: zoned({ kindName: "Air travel" }, DEPARTURE_ONLY, {
+          missing: ["kind"],
+        }),
+        store: await readyStore(),
+        toast: false,
+      });
+      const shown = {
+        ...TRIP_SHOWN,
+        same: true,
+        end: null,
+        summary: "Found 4 of 5 details. Add the kind.",
+      };
+      expect(shownZones()).toStrictEqual(shown);
+      await pickKind(user, "Air travel");
+      await formReady("Air travel");
+      expect(shownZones()).toStrictEqual(shown);
+    });
+  });
+});
+
+describe("CAL-158 AC-8, AC-6: one zone found and not a flight kind is the zone of both ends", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  const EVENING = { startsAt: "2026-11-03T19:00", endsAt: "2026-11-03T21:00" };
+
+  it.each<[string, string, Zones, unknown[], string, string[]]>([
+    [
+      "the start's, Los Angeles",
+      "Dining",
+      zonesOf(LA, null, { startTz: 0.9 }),
+      ["Los Angeles · GMT-8", null],
+      "Found 5 of 5 details.",
+      ["2026-11-04T03:00:00.000Z", "2026-11-04T05:00:00.000Z", LA, LA],
+    ],
+    [
+      "the end's, New York, and it is low",
+      "Dining",
+      zonesOf(null, NY, { endTz: 0.5 }),
+      ["New York · GMT-5", "low", LOW_TEXT],
+      "Found 5 of 5 details. Check the time zone.",
+      ["2026-11-04T00:00:00.000Z", "2026-11-04T02:00:00.000Z", NY, NY],
+    ],
+    [
+      'the start\'s, for a kind only NAMED "Flights"',
+      "Flights",
+      zonesOf(LA, null, { startTz: 0.9 }),
+      ["Los Angeles · GMT-8", null],
+      "Found 5 of 5 details.",
+      ["2026-11-04T03:00:00.000Z", "2026-11-04T05:00:00.000Z", LA, LA],
+    ],
+    [
+      "the end's, where the start's id is one this browser does not know",
+      "Dining",
+      zonesOf("Mars/Olympus", NY, { startTz: 0.9, endTz: 0.9 }),
+      ["New York · GMT-5", null],
+      "Found 5 of 5 details.",
+      ["2026-11-04T00:00:00.000Z", "2026-11-04T02:00:00.000Z", NY, NY],
+    ],
+  ])(
+    "%s: 19:00 to 21:00 there, one field with the box ticked, two hours when saved",
+    async (_label, kindName, zones, start, line, saved) => {
+      await inZoneAsync(CHICAGO, async () => {
+        const { user, actions } = renderConfirm({
+          state: zoned({ ...EVENING, kindName }, zones),
+          kinds: ZONED_KINDS,
+          toast: false,
+        });
+        await formReady(kindName);
+        expect(shownZones()).toStrictEqual({
+          starts: "2026-11-03 19:00",
+          ends: "2026-11-03 21:00",
+          group: "Time zone",
+          open: "true",
+          start,
+          same: true,
+          end: null,
+          summary: line,
+        });
+        expect(await savedZones(user, actions)).toStrictEqual(saved);
+      });
+    },
+  );
+});
+
+// Block 6: savedRecord.ts is unchanged, and a zone plays no part in it. TRIP's
+// times have no seconds, so an entry that was rebuilt from the form instead of
+// copied from the proposal differs from it.
+describe("CAL-158 Block 6: the saved record still says what the owner changed, and a zone is not in it", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  it("two zones, saved untouched: the entry is the proposal exactly", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { user, jobs } = renderConfirm({ state: zoned({}, TWO_ZONES) });
+      await formReady("Travel");
+      await saveAndGo(user);
+      expect(jobs?.confirm.mock.calls).toStrictEqual([[JOB_ID, [TRIP]]]);
+    });
+  });
+
+  it("only the start zone changed: the event moves to 10:05 in Denver, and the entry is still the proposal", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { user, actions, jobs } = renderConfirm({
+        state: zoned({}, TWO_ZONES),
+      });
+      await formReady("Travel");
+      await user.click(
+        screen.getByRole("combobox", { name: "Start time zone" }),
+      );
+      await user.keyboard("denver{Enter}");
+      expect(field("Start time")).toHaveValue("10:05");
+      expect(await savedZones(user, actions)).toStrictEqual([
+        "2026-11-03T17:05:00.000Z",
+        "2026-11-03T23:40:00.000Z",
+        "America/Denver",
+        NY,
+      ]);
+      expect(jobs?.confirm.mock.calls).toStrictEqual([[JOB_ID, [TRIP]]]);
+    });
+  });
+
+  it("the end time changed to 19:00: the entry has that clock time with no zone, and the start as proposed", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { user, jobs } = renderConfirm({ state: zoned({}, TWO_ZONES) });
+      await formReady("Travel");
+      fireEvent.change(field("End time"), { target: { value: "19:00" } });
+      await saveAndGo(user);
+      expect(jobs?.confirm.mock.calls).toStrictEqual([
+        [JOB_ID, [{ ...TRIP, endsAt: "2026-11-03T19:00:00" }]],
+      ]);
+    });
+  });
+
+  it("a flight with no end and only its departure zone, kinds late: the guessed end moves from 11:05 Los Angeles to 13:05 Chicago, and the entry still says no end", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { store, release } = heldStore();
+      const proposal = { ...TRIP, kindName: "Air travel", endsAt: null };
+      const { user, jobs } = renderConfirm({
+        state: zoned(proposal, zonesOf(LA, null)),
+        store,
+      });
+      expect(field("End time")).toHaveValue("11:05");
+      await release();
+      await formReady("Air travel");
+      expect(field("End time")).toHaveValue("13:05");
+      await saveAndGo(user);
+      expect(jobs?.confirm.mock.calls).toStrictEqual([[JOB_ID, [proposal]]]);
+    });
   });
 });
