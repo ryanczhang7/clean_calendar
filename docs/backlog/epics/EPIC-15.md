@@ -17,10 +17,14 @@ The brief's oldest v2 item and the largest and riskiest: a restricted Google sco
 
 Not yet stated as behaviour: CAL-155's document ends with the done-when and the story list, and this epic is revised from it.
 
+**Parked by the owner, 2026-12-29:** none of the routes in
+`docs/wiki/gmail-capture.md` for now. Taking it up again starts from that
+document.
+
 ## Stories
 
 - CAL-155 - Spike: how the app can read booking e-mails from Gmail
-- (stories cut after CAL-155)
+- (none cut: parked, see above)
 
 ## Deliberately not in this epic
 

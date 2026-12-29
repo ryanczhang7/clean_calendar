@@ -6,6 +6,10 @@ to the Evidence section._
 
 ## Decided
 
+**Owner's decision, 2026-12-29: none for now.** No route is being built and no
+stories are cut. What follows is the spike's proposal, kept for when this is
+taken up again. Prices, quotas and Google's terms must then be read again.
+
 **Recommendation: a narrower alternative. Do not connect the app to Gmail; let
 a Gmail filter forward booking e-mails to a private address that feeds the
 app.** These are the spike's proposals until the owner accepts them.
