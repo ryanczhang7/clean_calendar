@@ -521,9 +521,9 @@ for the rule's shape, which matters because the calendar's expansion has no
     logged. A read that always failed would look like an app that never learns.
   - **Old titles are third-party text:** they are written as encoded JSON in a
     delimited block, and every proposal is still reviewed before it is saved.
-- **Gmail:** not designed. CAL-155 is a spike whose document decides scopes,
-  Google's verification requirement, where the refresh token lives, polling
-  against push, cost and what is sent to Gemini; stories are cut after it.
+- **Gmail:** parked by the owner on 2026-12-29. CAL-155's research and its
+  proposal (forwarding by a Gmail filter, not a direct connection) are in
+  `gmail-capture.md`; nothing is built.
 
 ### v2 decisions
 
