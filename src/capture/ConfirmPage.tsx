@@ -33,7 +33,7 @@ import { type EventActions, eventActions } from "../sync/eventActions";
 import { type KindsStore, useKinds } from "../sync/kindsStore";
 import { placed } from "../sync/useOccurrences";
 import { useMaybeToast } from "../ui/Toast";
-import type { CaptureHandoff } from "./captureClient";
+import { type CaptureHandoff, captureProposals } from "./captureClient";
 import {
   blankMissing,
   type FieldStates,
@@ -44,6 +44,7 @@ import {
   saveDescription,
   summaryText,
 } from "./confirmSummary";
+import { normalKindName, savedFields, savedRecord } from "./savedRecord";
 import styles from "./ConfirmPage.module.css";
 
 // CAL-020 Contract, Block 4 (components.md "Confirm screen"; voice.md
@@ -87,14 +88,12 @@ function startKeep(
   return keep(...args).catch(() => NOT_KEPT);
 }
 
-const normal = (name: string) => name.trim().toLowerCase();
-
 /** The live kind whose name matches, after trim and lower-case; else null. */
 function kindIdFor(name: string | null, kinds: Kind[]): string | null {
   if (name === null) return null;
-  const wanted = normal(name);
+  const wanted = normalKindName(name);
   const match = kinds.find(
-    (k) => k.deletedAt === null && normal(k.name) === wanted,
+    (k) => k.deletedAt === null && normalKindName(k.name) === wanted,
   );
   return match?.id ?? null;
 }
@@ -148,6 +147,21 @@ function withEnd(value: EventFormValue): EventFormValue {
   };
 }
 
+type FilledEnd = Pick<EventFormValue, "endDate" | "endTime">;
+
+/**
+ * The value as the owner left it (CAL-153 Block 6): an end that is still
+ * exactly the one Save filled in is blank again, for the record only.
+ */
+function withoutFilledEnd(
+  value: EventFormValue,
+  fill: FilledEnd | null,
+): EventFormValue {
+  const untouched =
+    value.endDate === fill?.endDate && value.endTime === fill.endTime;
+  return untouched ? { ...value, endDate: "", endTime: "" } : value;
+}
+
 /** The element focus lands on for a field (CAL-021 Block 4, AC-3). */
 function focusTarget(
   form: HTMLFormElement | null,
@@ -184,7 +198,7 @@ function focusTarget(
 
 type Props = {
   actions?: EventActions;
-  jobs?: Pick<CaptureJobsRepo, "setStatus">;
+  jobs?: Pick<CaptureJobsRepo, "setStatus" | "confirm">;
   kinds?: KindsStore;
   keep?: KeepScreenshot;
 };
@@ -239,18 +253,23 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
   // The proposal's states, once: the marking and the summary describe what
   // the model did, and do not change as the owner edits (PO decision 4).
   const [states] = useState<FieldStates>(() => fieldStates(handoff.response));
-  const [value, setValue] = useState(() =>
+  // The form as first shown: what the owner changed is judged against it.
+  const [shown] = useState(() =>
     blankMissing(
       proposalToFormValue(proposal, kinds.kinds, new Date()),
       states,
     ),
   );
+  const [value, setValue] = useState(shown);
   const [summary] = useState(() => summaryText(states, value.allDay));
   const [errors, setErrors] = useState<FormErrors>({});
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [showSource, setShowSource] = useState(false);
   const busyRef = useRef(false);
+  // The end Save last filled in. It stays in the form when that Save does not
+  // go through, so the next press must still know it is not the owner's.
+  const filledEnd = useRef<FilledEnd | null>(null);
   // The kinds usually arrive after the first render: the proposal's kind is
   // looked up once they are ready, unless one has been chosen by then. A
   // missing kind is never looked up: it stays empty (CAL-021 AC-2).
@@ -310,7 +329,10 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
     event.preventDefault();
     if (saveBlocked || busyRef.current) return;
     const filled = withEnd(value);
-    if (filled !== value) setValue(filled);
+    if (filled !== value) {
+      setValue(filled);
+      filledEnd.current = { endDate: filled.endDate, endTime: filled.endTime };
+    }
     const found = validate(filled);
     setErrors(found);
     setFailed(false);
@@ -343,9 +365,19 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
       source.kind === "image"
         ? startKeep(keep, jobId, { dataUrl: source.dataUrl, mime: source.mime })
         : null;
-    // The event is the record that matters; a failed status update is
-    // ignored (PO decision 5).
-    await jobs.setStatus(jobId, "confirmed");
+    // The review is of the first proposal; the others were not saved here.
+    const fields = savedFields({
+      proposal,
+      shown,
+      saved: withoutFilledEnd(filled, filledEnd.current),
+      // `byId`, so a kind deleted while the review was open keeps its name.
+      kindName: kinds.byId(kindId)?.name ?? "",
+    });
+    const count = captureProposals(handoff.response).length;
+    const record = savedRecord(count, new Map([[0, fields]]));
+    // The event is the record that matters; a failed job update is ignored
+    // (PO decision 5, CAL-153 AC-6).
+    await jobs.confirm(jobId, record);
     const row = result.row;
     const state = { focusEventId: row.id };
     // CAL-121 Block 8: the stored row placed on this device's days first.

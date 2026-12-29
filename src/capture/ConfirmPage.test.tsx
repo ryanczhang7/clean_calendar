@@ -36,7 +36,13 @@ import type { SeedRepo } from "../kinds/seedKinds";
 import type { EventActions } from "../sync/eventActions";
 import { createKindsStore, type KindsStore } from "../sync/kindsStore";
 import { installMatchMedia } from "../test/media";
-import { installServer, onTable, server, TEST_ORIGIN } from "../test/msw";
+import {
+  installServer,
+  onTable,
+  pgError,
+  server,
+  TEST_ORIGIN,
+} from "../test/msw";
 import { ToastHost, ToastProvider } from "../ui/Toast";
 import { CapturePage } from "./CapturePage";
 import { ConfirmPage, proposalToFormValue } from "./ConfirmPage";
@@ -51,8 +57,8 @@ vi.mock(
 // a memory router, its router state built per CaptureHandoff (Block 1), with:
 //   * `actions`: vi.fn stubs; createEvent records its input and resolves
 //     { status: "ok", row } (EventSheet.test.tsx's shape);
-//   * `jobs`: a vi.fn setStatus stub - except in the non-persistence test,
-//     which uses the default `captureJobs` over the mocked supabase client
+//   * `jobs`: vi.fn setStatus and confirm (CAL-153) stubs - except in the
+//     non-persistence test, which uses the default `captureJobs` over the mocked supabase client
 //     and MSW, so the PATCH body itself is observed;
 //   * `kinds`: the real createKindsStore over a vi.fn repo (as
 //     CalendarPage.test.tsx does). It starts "loading" and becomes ready a
@@ -145,13 +151,20 @@ function fakeActions(): FakeActions {
   };
 }
 
-type FakeJobs = { setStatus: Mock<CaptureJobsRepo["setStatus"]> };
+type FakeJobs = {
+  setStatus: Mock<CaptureJobsRepo["setStatus"]>;
+  confirm: Mock<CaptureJobsRepo["confirm"]>;
+};
 
 function fakeJobs(): FakeJobs {
   return {
     setStatus: vi.fn<CaptureJobsRepo["setStatus"]>(async (id, status) => ({
       status: "ok",
       row: { id, status },
+    })),
+    confirm: vi.fn<CaptureJobsRepo["confirm"]>(async (id) => ({
+      status: "ok",
+      row: { id, status: "confirmed" },
     })),
   };
 }
@@ -164,9 +177,13 @@ function fakeKeep(): Mock<KeepScreenshot> {
   }));
 }
 
+/** `rows` is read at each load: change it and `refresh()` to change the store. */
 function kindsStoreOf(rows: Kind[]): KindsStore {
   const repo: SeedRepo = {
-    listAll: vi.fn<SeedRepo["listAll"]>(async () => ({ status: "ok", rows })),
+    listAll: vi.fn<SeedRepo["listAll"]>(async () => ({
+      status: "ok",
+      rows: [...rows],
+    })),
     insertMany: vi.fn<SeedRepo["insertMany"]>(),
   };
   return createKindsStore(repo);
@@ -240,7 +257,7 @@ function renderConfirm(
       </ToastProvider>
     ),
   );
-  return { user, actions, jobs, keep, router, unmount: view.unmount };
+  return { user, actions, jobs, keep, kinds, router, unmount: view.unmount };
 }
 
 const titleBox = () => screen.getByRole("textbox", { name: "Title" });
@@ -536,6 +553,7 @@ describe("no handoff in router state (Block 4 as amended by the Lead PO; Block 8
     expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
     expect(actions.createEvent).not.toHaveBeenCalled();
     expect(jobs?.setStatus).not.toHaveBeenCalled();
+    expect(jobs?.confirm).not.toHaveBeenCalled();
   });
 });
 
@@ -707,9 +725,9 @@ describe('"Show what was captured" (AC-7, Block 4)', () => {
       [],
     );
     // The job is updated through the default captureJobs: one PATCH of
-    // {status} and nothing else.
+    // {status, saved} (CAL-153 Block 5) and nothing else.
     expect(patches.map((r) => [r.method, r.body])).toStrictEqual([
-      ["PATCH", { status: "confirmed" }],
+      ["PATCH", { status: "confirmed", saved: [PROPOSAL] }],
     ]);
     expect(JSON.stringify(actions.createEvent.mock.calls)).not.toContain(
       "Table for two",
@@ -770,14 +788,16 @@ describe('"Save event" (AC-5, Block 4)', () => {
     });
   });
 
-  it("then marks the job confirmed, after the event is created", async () => {
+  // Rewritten in CAL-153's RED (Block 6): confirm, not setStatus.
+  it("then confirms the job, once, after the event is created", async () => {
     const { user, actions, jobs } = renderConfirm();
     await formReady();
     await user.click(saveButton());
-    await waitFor(() => expect(jobs?.setStatus).toHaveBeenCalledTimes(1));
-    expect(jobs?.setStatus.mock.calls[0]).toStrictEqual([JOB_ID, "confirmed"]);
+    await waitFor(() => expect(where()).toBe("/month/2026-11"));
+    expect(jobs?.confirm.mock.calls).toStrictEqual([[JOB_ID, [PROPOSAL]]]);
+    expect(jobs?.setStatus).not.toHaveBeenCalled();
     const created = actions.createEvent.mock.invocationCallOrder[0] ?? 0;
-    const marked = jobs?.setStatus.mock.invocationCallOrder[0] ?? 0;
+    const marked = jobs?.confirm.mock.invocationCallOrder[0] ?? 0;
     expect(created).toBeLessThan(marked);
   });
 
@@ -847,13 +867,15 @@ describe('"Save event" (AC-5, Block 4)', () => {
     expect(actions.createEvent).toHaveBeenCalledTimes(1);
   });
 
-  it("a job status update that fails is ignored: the save still navigates and toasts (PO decision 5)", async () => {
+  // Rewritten in CAL-153's RED (Block 6, AC-6): confirm, not setStatus.
+  it("a job confirm that fails is ignored: the save still navigates and toasts (PO decision 5)", async () => {
     const jobs = fakeJobs();
-    jobs.setStatus.mockResolvedValue({ status: "offline" });
+    jobs.confirm.mockResolvedValue({ status: "offline" });
     const { user } = renderConfirm({ jobs });
     await formReady();
     await user.click(saveButton());
     await waitFor(() => expect(where()).toBe("/month/2026-11"));
+    expect(jobs.confirm).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("Added Dinner at Lupa")).toBeInTheDocument();
   });
 
@@ -872,6 +894,7 @@ describe('"Save event" (AC-5, Block 4)', () => {
       "Couldn't save. Try again.",
     );
     expect(jobs?.setStatus).not.toHaveBeenCalled();
+    expect(jobs?.confirm).not.toHaveBeenCalled();
     expect(router.state.location.pathname).toBe("/capture/confirm");
     expect(titleBox()).toHaveValue("Dinner at Lupa");
   });
@@ -888,6 +911,7 @@ describe('"Save event" (AC-5, Block 4)', () => {
     await settle();
     expect(actions.createEvent).not.toHaveBeenCalled();
     expect(jobs?.setStatus).not.toHaveBeenCalled();
+    expect(jobs?.confirm).not.toHaveBeenCalled();
     expect(kindTrigger()).toHaveFocus();
   });
 
@@ -945,6 +969,7 @@ describe('"Discard" (AC-6, Block 4)', () => {
     expect(router.state.historyAction).toBe("REPLACE");
     expect(actions.createEvent).not.toHaveBeenCalled();
     expect(jobs?.setStatus.mock.calls).toStrictEqual([[JOB_ID, "discarded"]]);
+    expect(jobs?.confirm).not.toHaveBeenCalled();
   });
 
   it("a job status update that fails is ignored: Discard still leaves for /capture", async () => {
@@ -969,6 +994,7 @@ describe('"Discard" (AC-6, Block 4)', () => {
     await settle();
     expect(actions.createEvent).not.toHaveBeenCalled();
     expect(jobs?.setStatus).not.toHaveBeenCalled();
+    expect(jobs?.confirm).not.toHaveBeenCalled();
   });
 });
 
@@ -2024,7 +2050,10 @@ describe("CAL-151 AC-1: a confirmed image capture keeps its screenshot", () => {
     expect(
       patches.map((r) => r.body).filter((b) => "image_path" in (b as object)),
     ).toStrictEqual([{ image_path: `${JOB_ID}.jpg` }]);
-    expect(patches.map((r) => r.body)).toContainEqual({ status: "confirmed" });
+    expect(patches.map((r) => r.body)).toContainEqual({
+      status: "confirmed",
+      saved: [PROPOSAL],
+    });
     expect(screen.queryByText(/Couldn't keep the screenshot/)).toBeNull();
   });
 });
@@ -2037,7 +2066,7 @@ describe("CAL-151 AC-2: a confirmed text capture uploads nothing", () => {
     expect(keep).not.toHaveBeenCalled();
   });
 
-  it("with the page's own keep: no request reaches /storage/v1/, and the only PATCH is {status: confirmed}", async () => {
+  it("with the page's own keep: no request reaches /storage/v1/, and the only PATCH is the confirm's {status, saved}", async () => {
     const uploads = onStorage();
     const patches = onJobPatches();
     const { user } = renderConfirm({ keep: null, jobs: null });
@@ -2046,7 +2075,7 @@ describe("CAL-151 AC-2: a confirmed text capture uploads nothing", () => {
     await settle();
     expect(uploads).toStrictEqual([]);
     expect(patches.map((r) => [r.method, r.body])).toStrictEqual([
-      ["PATCH", { status: "confirmed" }],
+      ["PATCH", { status: "confirmed", saved: [PROPOSAL] }],
     ]);
   });
 });
@@ -2060,6 +2089,7 @@ describe("CAL-151 AC-3: an image capture discarded or abandoned uploads nothing"
     await settle();
     expect(keep).not.toHaveBeenCalled();
     expect(jobs?.setStatus.mock.calls).toStrictEqual([[JOB_ID, "discarded"]]);
+    expect(jobs?.confirm).not.toHaveBeenCalled();
   });
 
   it("the screen unmounted without saving: keep is not called", async () => {
@@ -2130,7 +2160,8 @@ describe("CAL-151 AC-4: the save does not wait on, or fail with, the keep", () =
     });
     await saveAndLeave(user);
     expect(await screen.findByText("Added Dinner at Lupa")).toBeInTheDocument();
-    expect(jobs?.setStatus.mock.calls).toStrictEqual([[JOB_ID, "confirmed"]]);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([[JOB_ID, [PROPOSAL]]]);
+    expect(jobs?.setStatus).not.toHaveBeenCalled();
     expect(held.keep).toHaveBeenCalledTimes(1);
   });
 
@@ -2309,5 +2340,448 @@ describe("CAL-151 AC-4: the notice's words are the design's", () => {
     expect(
       (cells[2] ?? "").slice(1, -1).replace("{title}", "Dinner at Lupa"),
     ).toBe(NOTICE);
+  });
+});
+
+// CAL-153 Contract, Block 6 (AC-2 to AC-6). On a save the page records, beside
+// the proposal the job holds, the fields as the owner saved them:
+// `jobs.confirm(jobId, saved)`, one entry per proposal of the capture. What an
+// entry holds is Block 4's table (savedRecord.test.ts has it field by field);
+// here it is what the PAGE passes for what the owner did on screen. SETTLED
+// values, written by hand. Every wall time below is typed or read as the
+// device's own clock, so no case depends on the machine's zone.
+
+/** Save, and wait until the page has left. */
+async function saveAndGo(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(saveButton());
+  await waitFor(() => expect(where()).toBe("/month/2026-11"));
+}
+
+/** Pick a kind in the review's kind picker. */
+async function pickKind(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.click(kindTrigger());
+  await user.click(await screen.findByRole("option", { name }));
+}
+
+/** createEvent refusing the first save, then saving as usual. */
+function refusedOnce(): FakeActions {
+  const actions = fakeActions();
+  actions.createEvent.mockResolvedValueOnce({
+    status: "error",
+    code: "42501",
+    message: "denied",
+    http: 403,
+  });
+  return actions;
+}
+
+/** A proposal with no end, marked missing: the form opens with it empty. */
+const noEnd = (proposal: Partial<Proposal> = {}) =>
+  marked({ ...proposal, endsAt: null }, { missing: ["endsAt"] });
+
+/**
+ * AC-2's proposal, in text the form gives back exactly, so what AC-2 sees is
+ * the change alone (AC-3's proposals below are the ones it cannot give back).
+ */
+const PLAIN: Proposal = {
+  ...PROPOSAL,
+  startsAt: "2026-11-03T19:30:00",
+  endsAt: "2026-11-03T21:00:00",
+};
+
+describe("CAL-153 AC-2: the record holds the fields as the owner saved them", () => {
+  it("kind and title changed: the entry has the new title and the new kind by name, the rest as proposed, and the proposal is untouched", async () => {
+    const state = handoff(PLAIN);
+    const { user, jobs } = renderConfirm({ state });
+    await formReady();
+    await user.clear(titleBox());
+    await user.type(titleBox(), "Dinner with Sam");
+    await pickKind(user, "Gym");
+    await saveAndGo(user);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [
+        JOB_ID,
+        [
+          {
+            title: "Dinner with Sam",
+            startsAt: "2026-11-03T19:30:00",
+            endsAt: "2026-11-03T21:00:00",
+            allDay: false,
+            location: "Lupa, Via Roma 1",
+            kindName: "Gym",
+          },
+        ],
+      ],
+    ]);
+    expect(state).toStrictEqual(handoff(PLAIN));
+  });
+
+  it("over the page's own jobs: the one PATCH is {status, saved} with the changed fields, and names no proposal", async () => {
+    const patches = onJobPatches();
+    const { user } = renderConfirm({
+      state: handoff(PLAIN),
+      jobs: null,
+    });
+    await formReady();
+    await user.clear(titleBox());
+    await user.type(titleBox(), "Dinner with Sam");
+    await pickKind(user, "Gym");
+    await saveAndGo(user);
+    expect(patches.map((r) => [r.method, r.body])).toStrictEqual([
+      [
+        "PATCH",
+        {
+          status: "confirmed",
+          saved: [{ ...PLAIN, title: "Dinner with Sam", kindName: "Gym" }],
+        },
+      ],
+    ]);
+  });
+
+  it("start, end and location changed: the times are the clock times on the form, and a cleared location is null", async () => {
+    const { user, jobs } = renderConfirm({ state: handoff(PLAIN) });
+    await formReady();
+    fireEvent.change(field("Start date"), { target: { value: "2026-11-04" } });
+    fireEvent.change(field("Start time"), { target: { value: "18:15" } });
+    fireEvent.change(field("End time"), { target: { value: "22:00" } });
+    await user.clear(field("Location"));
+    await saveAndGo(user);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [
+        JOB_ID,
+        [
+          {
+            title: "Dinner at Lupa",
+            startsAt: "2026-11-04T18:15:00",
+            endsAt: "2026-11-04T22:00:00",
+            allDay: false,
+            location: null,
+            kindName: "Dining",
+          },
+        ],
+      ],
+    ]);
+  });
+
+  it("switched to all day: the entry is all day and its start and end are dates", async () => {
+    const { user, jobs } = renderConfirm({ state: handoff(PLAIN) });
+    await formReady();
+    await user.click(screen.getByRole("switch", { name: "All day" }));
+    await saveAndGo(user);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [
+        JOB_ID,
+        [
+          {
+            ...PLAIN,
+            allDay: true,
+            startsAt: "2026-11-03",
+            endsAt: "2026-11-03",
+          },
+        ],
+      ],
+    ]);
+  });
+
+  it("a proposal with no kind: the kind the owner picked is recorded, by its stored name", async () => {
+    const { user, jobs } = renderConfirm({
+      state: marked({ ...PLAIN, kindName: null }, { missing: ["kind"] }),
+    });
+    await pickKind(user, "Travel");
+    await saveAndGo(user);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [JOB_ID, [{ ...PLAIN, kindName: "Travel" }]],
+    ]);
+  });
+
+  // R-2. The owner's pick is not the proposal's kind, so its name can only
+  // come from the store: from a lookup that still knows a deleted kind.
+  it("the picked kind deleted while the review is open: the entry still has its stored name", async () => {
+    const rows = [GYM, DINING, TRAVEL];
+    const { user, actions, jobs, kinds } = renderConfirm({
+      state: handoff(PLAIN),
+      kinds: rows,
+    });
+    await formReady();
+    await pickKind(user, "Gym");
+    await formReady("Gym");
+    rows[0] = { ...GYM, deletedAt: STAMP };
+    await act(() => kinds.refresh());
+    // The page has seen the deletion: no live kind has the chosen id.
+    expect(kindTrigger()).toHaveAccessibleName("Kind,");
+    await saveAndGo(user);
+    expect(actions.createEvent.mock.calls[0]?.[0].kindId).toBe(GYM.id);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [JOB_ID, [{ ...PLAIN, kindName: "Gym" }]],
+    ]);
+  });
+});
+
+describe("CAL-153 AC-3: a proposal saved unchanged is recorded as the proposal", () => {
+  // Text the form cannot give back: a start without seconds or with an
+  // offset, a kind in another case, trailing spaces. 3 November in each zone.
+  it.each<[string, Partial<Proposal>]>([
+    [
+      "times without seconds",
+      { startsAt: "2026-11-03T19:30", endsAt: "2026-11-03T21:00" },
+    ],
+    [
+      "times with an offset",
+      {
+        startsAt: "2026-11-03T19:30:00+05:30",
+        endsAt: "2026-11-03T21:00:00+05:30",
+      },
+    ],
+    [
+      "all day over three days",
+      { allDay: true, startsAt: "2026-11-03", endsAt: "2026-11-05" },
+    ],
+  ])(
+    "%s, a trailing space in title and location, and the kind in another case: the entry equals the proposal",
+    async (_label, times) => {
+      const proposal: Proposal = {
+        ...PROPOSAL,
+        title: "Dinner at Lupa ",
+        location: "Lupa, Via Roma 1 ",
+        kindName: "dINING",
+        ...times,
+      };
+      const { user, jobs } = renderConfirm({ state: handoff(proposal) });
+      // The kinds arrive after the first render: no kind is shown yet, and
+      // that is not a change the owner made.
+      expect(kindTrigger()).toHaveAccessibleName("Kind,");
+      await formReady();
+      await saveAndGo(user);
+      expect(jobs?.confirm.mock.calls).toStrictEqual([[JOB_ID, [proposal]]]);
+    },
+  );
+
+  it("no end found and none added: the event ends an hour after its start, and the record still says no end", async () => {
+    const { user, actions, jobs } = renderConfirm({ state: noEnd() });
+    await formReady();
+    await saveAndGo(user);
+    expect(actions.createEvent.mock.calls[0]?.[0].endsAt).toStrictEqual(
+      nov(3, 20, 30),
+    );
+    expect(jobs?.confirm.mock.calls).toStrictEqual([[JOB_ID, [PROPOSAL]]]);
+  });
+});
+
+// Block 4 as amended 2026-12-29: the owner never saw the value.
+describe("CAL-153 R-3: a field shown blank and left blank is recorded as null", () => {
+  it("a location the reply lists as missing yet gives a value for, left blank: the event has none and neither has the record", async () => {
+    const { user, actions, jobs } = renderConfirm({
+      state: marked(PLAIN, { missing: ["location"] }),
+    });
+    await formReady();
+    expect(field("Location")).toHaveValue("");
+    await saveAndGo(user);
+    expect(actions.createEvent.mock.calls[0]?.[0].location).toBeNull();
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [JOB_ID, [{ ...PLAIN, location: null }]],
+    ]);
+  });
+});
+
+describe("CAL-153: an end filled by a Save that did not go through is not the owner's (Block 6)", () => {
+  /** The first Save refused by the server; the form now shows the filled end. */
+  async function refusedSave(state: CaptureHandoff, filledEnd: string) {
+    const actions = refusedOnce();
+    const view = renderConfirm({ state, actions });
+    await formReady();
+    expect(field("End date")).toHaveValue("");
+    await view.user.click(saveButton());
+    await screen.findByRole("alert");
+    expect(field("End date")).toHaveValue(filledEnd);
+    return { ...view, actions };
+  }
+
+  it.each<[string, Partial<Proposal>]>([
+    ["timed", {}],
+    ["all day", { allDay: true, startsAt: "2026-11-03" }],
+  ])(
+    "%s: saved again untouched, the record says no end",
+    async (_label, proposal) => {
+      const { user, actions, jobs } = await refusedSave(
+        noEnd(proposal),
+        "2026-11-03",
+      );
+      await saveAndGo(user);
+      expect(actions.createEvent).toHaveBeenCalledTimes(2);
+      expect(jobs?.confirm.mock.calls).toStrictEqual([
+        [JOB_ID, [{ ...PROPOSAL, ...proposal, endsAt: null }]],
+      ]);
+    },
+  );
+
+  it("the end edited between the two presses is recorded as edited", async () => {
+    const { user, jobs } = await refusedSave(noEnd(), "2026-11-03");
+    fireEvent.change(field("End time"), { target: { value: "22:00" } });
+    await saveAndGo(user);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [JOB_ID, [{ ...PROPOSAL, endsAt: "2026-11-03T22:00:00" }]],
+    ]);
+  });
+
+  // R-1. All day, both ends have a blank time: only the date tells them apart.
+  it("all day: the End date changed between the two presses is recorded as changed", async () => {
+    const allDay = { allDay: true, startsAt: "2026-11-03" };
+    const { user, jobs } = await refusedSave(noEnd(allDay), "2026-11-03");
+    fireEvent.change(field("End date"), { target: { value: "2026-11-05" } });
+    await saveAndGo(user);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [JOB_ID, [{ ...PROPOSAL, ...allDay, endsAt: "2026-11-05" }]],
+    ]);
+  });
+
+  it("the start moved between the two presses moves the end with it, and both are recorded", async () => {
+    const { user, jobs } = await refusedSave(noEnd(), "2026-11-03");
+    fireEvent.change(field("Start time"), { target: { value: "18:00" } });
+    expect(field("End time")).toHaveValue("19:00");
+    await saveAndGo(user);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [
+        JOB_ID,
+        [
+          {
+            ...PROPOSAL,
+            startsAt: "2026-11-03T18:00:00",
+            endsAt: "2026-11-03T19:00:00",
+          },
+        ],
+      ],
+    ]);
+  });
+
+  it("the first Save stopped for want of a kind, before any request: the end it filled is still not recorded", async () => {
+    const { user, actions, jobs } = renderConfirm({
+      state: marked(
+        { kindName: null, endsAt: null },
+        { missing: ["kind", "endsAt"] },
+      ),
+    });
+    await user.click(saveButton());
+    await settle();
+    expect(actions.createEvent).not.toHaveBeenCalled();
+    expect(field("End time")).toHaveValue("20:30");
+    await pickKind(user, "Dining");
+    await saveAndGo(user);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [JOB_ID, [{ ...PROPOSAL, kindName: "Dining", endsAt: null }]],
+    ]);
+  });
+});
+
+describe("CAL-153 AC-4: a discarded proposal records nothing", () => {
+  it('over the page\'s own jobs: the one PATCH is exactly {status: "discarded"}', async () => {
+    const patches = onJobPatches();
+    const { user } = renderConfirm({ jobs: null });
+    await formReady();
+    await user.click(discardButton());
+    await screen.findByRole("textbox", { name: "Booking email or text" });
+    expect(patches.map((r) => [r.method, r.body])).toStrictEqual([
+      ["PATCH", { status: "discarded" }],
+    ]);
+  });
+});
+
+describe("CAL-153 AC-5: a capture that returned several proposals", () => {
+  it("three returned, the first reviewed and saved: its fields, then null for each of the others", async () => {
+    const base = handoff();
+    const item = (title: string) => ({
+      proposal: { ...PROPOSAL, title },
+      confidence: {},
+      missing: [],
+    });
+    const { user, jobs } = renderConfirm({
+      state: {
+        ...base,
+        response: {
+          ...base.response,
+          proposals: [
+            item("Dinner at Lupa"),
+            item("Flight to Lisbon"),
+            item("Hotel in Lisbon"),
+          ],
+          more: false,
+        },
+      },
+    });
+    await formReady();
+    await user.clear(titleBox());
+    await user.type(titleBox(), "Dinner with Sam");
+    await saveAndGo(user);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [JOB_ID, [{ ...PROPOSAL, title: "Dinner with Sam" }, null, null]],
+    ]);
+  });
+});
+
+describe("CAL-153 AC-6: the event is saved whatever becomes of the record", () => {
+  it.each<[string, Awaited<ReturnType<CaptureJobsRepo["confirm"]>>]>([
+    ["offline", { status: "offline" }],
+    ["conflict", { status: "conflict" }],
+    [
+      "error",
+      { status: "error", code: "PGRST204", message: "no column", http: 400 },
+    ],
+  ])(
+    "confirm resolving %s: the event is created once, the page navigates, 'Added {title}' shows, and nothing is tried again",
+    async (_label, outcome) => {
+      const jobs = fakeJobs();
+      jobs.confirm.mockResolvedValue(outcome);
+      const { user, actions } = renderConfirm({ jobs });
+      await formReady();
+      await saveAndGo(user);
+      expect(
+        await screen.findByText("Added Dinner at Lupa"),
+      ).toBeInTheDocument();
+      await settle();
+      expect(actions.createEvent).toHaveBeenCalledTimes(1);
+      expect(jobs.confirm).toHaveBeenCalledTimes(1);
+      expect(jobs.setStatus).not.toHaveBeenCalled();
+    },
+  );
+
+  it("over the page's own jobs, the PATCH refused for a missing column: one PATCH, no second one for the status alone, and the event is saved", async () => {
+    const patches = onTable("capture_jobs", () =>
+      pgError(
+        400,
+        "PGRST204",
+        "Could not find the 'saved' column of 'capture_jobs' in the schema cache",
+      ),
+    );
+    const { user, actions } = renderConfirm({ jobs: null });
+    await formReady();
+    await saveAndGo(user);
+    expect(await screen.findByText("Added Dinner at Lupa")).toBeInTheDocument();
+    await settle();
+    expect(actions.createEvent).toHaveBeenCalledTimes(1);
+    expect(patches.map((r) => r.body)).toStrictEqual([
+      { status: "confirmed", saved: [PROPOSAL] },
+    ]);
+  });
+
+  it("the page waits for the confirm before it leaves, as it waited for the status", async () => {
+    const jobs = fakeJobs();
+    let release: () => void = () => {};
+    jobs.confirm.mockImplementation(
+      (id) =>
+        new Promise((done) => {
+          release = () =>
+            done({ status: "ok", row: { id, status: "confirmed" } });
+        }),
+    );
+    const { user, router } = renderConfirm({ jobs });
+    await formReady();
+    await user.click(saveButton());
+    await waitFor(() => expect(jobs.confirm).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(router.state.location.pathname).toBe("/capture/confirm");
+    await act(async () => release());
+    await waitFor(() => expect(where()).toBe("/month/2026-11"));
   });
 });
