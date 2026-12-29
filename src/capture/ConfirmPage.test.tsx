@@ -177,9 +177,13 @@ function fakeKeep(): Mock<KeepScreenshot> {
   }));
 }
 
+/** `rows` is read at each load: change it and `refresh()` to change the store. */
 function kindsStoreOf(rows: Kind[]): KindsStore {
   const repo: SeedRepo = {
-    listAll: vi.fn<SeedRepo["listAll"]>(async () => ({ status: "ok", rows })),
+    listAll: vi.fn<SeedRepo["listAll"]>(async () => ({
+      status: "ok",
+      rows: [...rows],
+    })),
     insertMany: vi.fn<SeedRepo["insertMany"]>(),
   };
   return createKindsStore(repo);
@@ -253,7 +257,7 @@ function renderConfirm(
       </ToastProvider>
     ),
   );
-  return { user, actions, jobs, keep, router, unmount: view.unmount };
+  return { user, actions, jobs, keep, kinds, router, unmount: view.unmount };
 }
 
 const titleBox = () => screen.getByRole("textbox", { name: "Title" });
@@ -2492,6 +2496,28 @@ describe("CAL-153 AC-2: the record holds the fields as the owner saved them", ()
       [JOB_ID, [{ ...PLAIN, kindName: "Travel" }]],
     ]);
   });
+
+  // R-2. The owner's pick is not the proposal's kind, so its name can only
+  // come from the store: from a lookup that still knows a deleted kind.
+  it("the picked kind deleted while the review is open: the entry still has its stored name", async () => {
+    const rows = [GYM, DINING, TRAVEL];
+    const { user, actions, jobs, kinds } = renderConfirm({
+      state: handoff(PLAIN),
+      kinds: rows,
+    });
+    await formReady();
+    await pickKind(user, "Gym");
+    await formReady("Gym");
+    rows[0] = { ...GYM, deletedAt: STAMP };
+    await act(() => kinds.refresh());
+    // The page has seen the deletion: no live kind has the chosen id.
+    expect(kindTrigger()).toHaveAccessibleName("Kind,");
+    await saveAndGo(user);
+    expect(actions.createEvent.mock.calls[0]?.[0].kindId).toBe(GYM.id);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [JOB_ID, [{ ...PLAIN, kindName: "Gym" }]],
+    ]);
+  });
 });
 
 describe("CAL-153 AC-3: a proposal saved unchanged is recorded as the proposal", () => {
@@ -2544,6 +2570,22 @@ describe("CAL-153 AC-3: a proposal saved unchanged is recorded as the proposal",
   });
 });
 
+// Block 4 as amended 2026-12-29: the owner never saw the value.
+describe("CAL-153 R-3: a field shown blank and left blank is recorded as null", () => {
+  it("a location the reply lists as missing yet gives a value for, left blank: the event has none and neither has the record", async () => {
+    const { user, actions, jobs } = renderConfirm({
+      state: marked(PLAIN, { missing: ["location"] }),
+    });
+    await formReady();
+    expect(field("Location")).toHaveValue("");
+    await saveAndGo(user);
+    expect(actions.createEvent.mock.calls[0]?.[0].location).toBeNull();
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [JOB_ID, [{ ...PLAIN, location: null }]],
+    ]);
+  });
+});
+
 describe("CAL-153: an end filled by a Save that did not go through is not the owner's (Block 6)", () => {
   /** The first Save refused by the server; the form now shows the filled end. */
   async function refusedSave(state: CaptureHandoff, filledEnd: string) {
@@ -2581,6 +2623,17 @@ describe("CAL-153: an end filled by a Save that did not go through is not the ow
     await saveAndGo(user);
     expect(jobs?.confirm.mock.calls).toStrictEqual([
       [JOB_ID, [{ ...PROPOSAL, endsAt: "2026-11-03T22:00:00" }]],
+    ]);
+  });
+
+  // R-1. All day, both ends have a blank time: only the date tells them apart.
+  it("all day: the End date changed between the two presses is recorded as changed", async () => {
+    const allDay = { allDay: true, startsAt: "2026-11-03" };
+    const { user, jobs } = await refusedSave(noEnd(allDay), "2026-11-03");
+    fireEvent.change(field("End date"), { target: { value: "2026-11-05" } });
+    await saveAndGo(user);
+    expect(jobs?.confirm.mock.calls).toStrictEqual([
+      [JOB_ID, [{ ...PROPOSAL, ...allDay, endsAt: "2026-11-05" }]],
     ]);
   });
 

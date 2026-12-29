@@ -415,6 +415,68 @@ describe("CAL-153 AC-2 with AC-3: a change to one field leaves the others in the
   });
 });
 
+// R-3: Block 4 as amended 2026-12-29. A reply can list a field in `missing`
+// and give it a value all the same; the review then shows it blank.
+describe("CAL-153 R-3: a field shown blank and left blank is recorded as null, not as a value the owner never saw", () => {
+  const BLANK_END: Partial<EventFormValue> = { endDate: "", endTime: "" };
+
+  it("a location the proposal has but the review showed blank", () => {
+    expect(recorded({}, { shown: { location: "" } })).toStrictEqual({
+      ...PLAIN,
+      location: null,
+    });
+  });
+
+  it.each<[string, Partial<Proposal>]>([
+    ["timed", {}],
+    ["all day", { allDay: true, startsAt: "2026-11-03", endsAt: "2026-11-05" }],
+  ])(
+    "an end the proposal has but the review showed blank, %s",
+    (_label, proposal) => {
+      const allDay = proposal.allDay ?? false;
+      expect(
+        recorded({}, { proposal, shown: { ...BLANK_END, allDay } }),
+      ).toStrictEqual({ ...PLAIN, ...proposal, endsAt: null });
+    },
+  );
+
+  // The boundary: a value that is itself blank makes no false difference.
+  it.each([null, "", "   "])(
+    "a proposal whose own location is %j is recorded verbatim",
+    (location) => {
+      expect(
+        recorded({}, { proposal: { location }, shown: { location: "" } }),
+      ).toStrictEqual({ ...PLAIN, location });
+    },
+  );
+
+  it.each([null, "", "   "])(
+    "a proposal whose own end is %j is recorded verbatim",
+    (endsAt) => {
+      expect(
+        recorded({}, { proposal: { endsAt }, shown: BLANK_END }),
+      ).toStrictEqual({ ...PLAIN, endsAt });
+    },
+  );
+
+  it("shown blank but filled in by the owner: what they typed is recorded", () => {
+    expect(
+      recorded(
+        {
+          location: "Lupa, Via Appia 9",
+          endDate: "2026-11-03",
+          endTime: "22:15",
+        },
+        { shown: { ...BLANK_END, location: "" } },
+      ),
+    ).toStrictEqual({
+      ...PLAIN,
+      location: "Lupa, Via Appia 9",
+      endsAt: "2026-11-03T22:15:00",
+    });
+  });
+});
+
 describe("CAL-153 AC-5: the record has one entry per proposal, in the proposals' order", () => {
   const A: SavedFields = PLAIN;
   const B: SavedFields = TRIP;
