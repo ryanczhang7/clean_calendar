@@ -128,7 +128,10 @@ In priority order; each is load-bearing for the summary above.
 - **Platform:** web app (desktop browser) + installable PWA on Android, one
   codebase.
 - **Data:** stored server-side and synced; single account. Captured images and
-  text are sent to a third-party LLM (Gemini) — accepted by the owner.
+  text are sent to a third-party LLM (Gemini) — accepted by the owner. So are
+  the titles, places and kind names of earlier events the owner corrected,
+  sent with later captures as examples (CAL-154) — accepted by the owner,
+  2026-12-29.
 - **Cost:** hosting near $0/month on free tiers; the owner pays only for LLM
   calls (fractions of a cent per capture). No deadline.
 - **Auth:** Sign in with Google, one allowed account.

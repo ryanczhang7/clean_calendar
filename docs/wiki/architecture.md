@@ -507,6 +507,20 @@ for the rule's shape, which matters because the calendar's expansion has no
   beside what was proposed (`capture_jobs.saved`); the function puts the most
   recent corrected pairs into the prompt as examples (CAL-153, CAL-154). No
   training, no second service; the examples go to Gemini like the message.
+  - **What counts:** a changed title, place, kind or all-day, never a date or
+    time. A title or place counts only when both sides hold text; a kind also
+    counts when none was proposed. Each example names its event by title,
+    changed or not.
+  - **How many:** at most 10 corrections, newest capture first, out of the 50
+    newest confirmed jobs that have a record. A text over 200 encoded
+    characters is not carried.
+  - **A deleted or renamed kind** on either side drops the whole correction,
+    so a rename loses the corrections made with the old name.
+  - **A failed read is silent.** The read runs beside the kinds read for at
+    most 2 seconds; without it the prompt is the ordinary one, and nothing is
+    logged. A read that always failed would look like an app that never learns.
+  - **Old titles are third-party text:** they are written as encoded JSON in a
+    delimited block, and every proposal is still reviewed before it is saved.
 - **Gmail:** not designed. CAL-155 is a spike whose document decides scopes,
   Google's verification requirement, where the refresh token lives, polling
   against push, cost and what is sent to Gemini; stories are cut after it.
