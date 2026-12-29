@@ -1,5 +1,6 @@
 import { HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
+import type { Proposal } from "../../shared/captureSchema";
 import {
   installServer,
   onTable,
@@ -322,5 +323,121 @@ describe("captureJobs.setImagePath(id, null) clears the path (CAL-152 AC-4, Bloc
     await expect(
       captureJobsRepo(testClient()).setImagePath(JOB_ID, null),
     ).resolves.toStrictEqual({ status: "conflict" });
+  });
+});
+
+// CAL-153 Contract, Block 5 (AC-2 to AC-6). `confirm` marks the job confirmed
+// and records what the owner saved, in ONE PATCH of exactly {status, saved}:
+// the two land together or not at all. `.select("id, status")` through
+// fromPostgrestOne, as setStatus is. MECHANICAL.
+
+const SAVED: (Proposal | null)[] = [
+  null,
+  {
+    title: "Dinner with Sam",
+    startsAt: "2026-11-03T19:30",
+    endsAt: null,
+    allDay: false,
+    location: null,
+    kindName: "Dining",
+  },
+  null,
+];
+
+describe("captureJobs.confirm (CAL-153 AC-2 to AC-6, Block 5)", () => {
+  it('is one PATCH of exactly {status: "confirmed", saved} on capture_jobs?id=eq.<id>: no proposal, no image_path, the nulls in place', async () => {
+    const seen = onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, status: "confirmed" }]),
+    );
+    await captureJobsRepo(testClient()).confirm(JOB_ID, SAVED);
+
+    expect(seen).toHaveLength(1);
+    const [req] = seen;
+    expect(req?.method).toBe("PATCH");
+    expect(req?.url.pathname).toBe("/rest/v1/capture_jobs");
+    expect(req?.url.searchParams.get("id")).toBe(`eq.${JOB_ID}`);
+    expect(req?.url.searchParams.getAll("id")).toHaveLength(1);
+    expect(req?.body).toStrictEqual({
+      status: "confirmed",
+      saved: [
+        null,
+        {
+          title: "Dinner with Sam",
+          startsAt: "2026-11-03T19:30",
+          endsAt: null,
+          allDay: false,
+          location: null,
+          kindName: "Dining",
+        },
+        null,
+      ],
+    });
+  });
+
+  it("asks for id and status back, as the representation, so zero rows can be told from one", async () => {
+    const seen = onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, status: "confirmed" }]),
+    );
+    await captureJobsRepo(testClient()).confirm(JOB_ID, SAVED);
+    expect(seen[0]?.url.searchParams.get("select")).toBe("id,status");
+    expect(preferTokens(seen[0]?.prefer ?? null)).toContain(
+      "return=representation",
+    );
+  });
+
+  it("one row back is ok with that row's id and status", async () => {
+    onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, status: "confirmed" }]),
+    );
+    await expect(
+      captureJobsRepo(testClient()).confirm(JOB_ID, SAVED),
+    ).resolves.toStrictEqual({
+      status: "ok",
+      row: { id: JOB_ID, status: "confirmed" },
+    });
+  });
+
+  it("zero rows back (no such job, or not the owner's) is conflict", async () => {
+    onTable("capture_jobs", () => HttpResponse.json([]));
+    await expect(
+      captureJobsRepo(testClient()).confirm(JOB_ID, SAVED),
+    ).resolves.toStrictEqual({ status: "conflict" });
+  });
+
+  it("a schema without the column is an error carrying PostgREST's code, message and the status, and is not retried", async () => {
+    const message =
+      "Could not find the 'saved' column of 'capture_jobs' in the schema cache";
+    const seen = onTable("capture_jobs", () =>
+      pgError(400, "PGRST204", message),
+    );
+    await expect(
+      captureJobsRepo(testClient()).confirm(JOB_ID, SAVED),
+    ).resolves.toStrictEqual({
+      status: "error",
+      code: "PGRST204",
+      message,
+      http: 400,
+    });
+    expect(seen).toHaveLength(1);
+  });
+
+  it("a rejected fetch is offline, and does not throw", async () => {
+    onTable("capture_jobs", () => HttpResponse.error());
+    await expect(
+      captureJobsRepo(testClient()).confirm(JOB_ID, SAVED),
+    ).resolves.toStrictEqual({ status: "offline" });
+  });
+
+  it("the app's instance has it too, bound to the app's client", async () => {
+    const seen = onTable("capture_jobs", () =>
+      HttpResponse.json([{ id: JOB_ID, status: "confirmed" }]),
+    );
+    await expect(captureJobs.confirm(JOB_ID, [null])).resolves.toStrictEqual({
+      status: "ok",
+      row: { id: JOB_ID, status: "confirmed" },
+    });
+    expect(seen.map((r) => [r.method, r.body])).toStrictEqual([
+      ["PATCH", { status: "confirmed", saved: [null] }],
+    ]);
   });
 });

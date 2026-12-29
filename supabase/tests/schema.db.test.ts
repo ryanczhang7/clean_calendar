@@ -140,6 +140,9 @@ const COLUMNS: Record<(typeof ALL_TABLES)[number], Col[]> = {
     // CAL-150 Block 1 (migration 0009): the stored screenshot's object name
     // in the bucket `captures`, by convention only; null is "no image".
     ["image_path", TEXT, "YES"],
+    // CAL-153 Block 1 (migration 0012): what the owner saved, one entry per
+    // proposal; null is "not recorded".
+    ["saved", JSONB, "YES"],
   ],
 };
 
