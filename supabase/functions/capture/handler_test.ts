@@ -25,6 +25,9 @@ const KINDS = `GET ${SUPABASE_URL}/rest/v1/kinds`;
 const GEMINI =
   `POST ${GEMINI_BASE}/v1beta/models/gemini-3.8-flash:generateContent`;
 const JOBS = `POST ${SUPABASE_URL}/rest/v1/capture_jobs`;
+// CAL-154 Contract Block 4: the corrections read, beside the kinds read. The same
+// path as JOBS, by GET.
+const CORRECTIONS = `GET ${SUPABASE_URL}/rest/v1/capture_jobs`;
 
 const TEXT =
   "Hi Sam, your dentist check-up is booked for Tuesday 3 November at 09:30, " +
@@ -94,6 +97,7 @@ type Call = {
   key: string;
   url: URL;
   headers: Headers;
+  signal: AbortSignal;
   body: string;
 };
 
@@ -131,6 +135,8 @@ function geminiEnvelope(text: string): Response {
 type WorldOptions = {
   owner?: Route;
   kinds?: Route;
+  /** CAL-154: the confirmed jobs' `{proposal, saved}`; none by default. */
+  corrections?: Route;
   gemini?: Route;
   jobs?: Route;
   env?: Record<string, string | undefined>;
@@ -156,6 +162,7 @@ function world(opts: WorldOptions = {}) {
   const routes: Record<string, Route> = {
     [OWNER]: opts.owner ?? (() => json(true)),
     [KINDS]: opts.kinds ?? (() => json(KIND_NAMES.map((name) => ({ name })))),
+    [CORRECTIONS]: opts.corrections ?? (() => json([])),
     [geminiKey]: async (call) => {
       t += 1234.6;
       return await (opts.gemini ??
@@ -172,6 +179,7 @@ function world(opts: WorldOptions = {}) {
       key,
       url,
       headers: req.headers,
+      signal: req.signal,
       body: await req.text(),
     };
     calls.push(call);
@@ -385,7 +393,7 @@ Deno.test("AC-6: a text of exactly 20,000 characters is accepted and reaches Gem
   const w = world();
   const { status } = await run(w, post({ text: "a".repeat(20_000) }));
   assertEquals(status, 200);
-  assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
 });
 
 Deno.test("AC-6: 10,000 emoji are 20,000 UTF-16 units and are accepted (String.length, the client's measure)", async () => {
@@ -456,7 +464,7 @@ Deno.test("a kinds read that fails is 502 upstream, before Gemini and without a 
   const { status, body } = await run(w, post({ text: TEXT }));
   assertEquals(status, 502);
   assertEquals(body, { error: "upstream" });
-  assertEquals(w.keys(), [OWNER, KINDS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS]);
 });
 
 // ---------------------------------------------------------------- AC-1
@@ -472,7 +480,7 @@ Deno.test("AC-1: the owner's capture returns 200 with the proposal, confidence, 
     body,
     v2Body([{ ...GOOD_REPLY, zones: NO_ZONES, ...NO_DETAILS }]),
   );
-  assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
 });
 
 Deno.test("AC-1: Gemini is called once, at {GEMINI_API_BASE}/v1beta/models/gemini-3.8-flash:generateContent, with the key in x-goog-api-key and not in the URL", async () => {
@@ -518,7 +526,7 @@ Deno.test("AC-1: without GEMINI_API_BASE the call goes to https://generativelang
   });
   const { status } = await run(w, post({ text: TEXT }));
   assertEquals(status, 200);
-  assertEquals(w.calls.length, 4);
+  assertEquals(w.calls.length, 5);
 });
 
 Deno.test("AC-1: the Gemini key appears in no response and in no job row", async () => {
@@ -593,7 +601,7 @@ Deno.test("a job row insert that fails is 502 upstream", async () => {
   const { status, body } = await run(w, post({ text: TEXT }));
   assertEquals(status, 502);
   assertEquals(body, { error: "upstream" });
-  assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
 });
 
 Deno.test("a job row insert that succeeds but returns no id is 502 upstream", async () => {
@@ -601,7 +609,7 @@ Deno.test("a job row insert that succeeds but returns no id is 502 upstream", as
   const { status, body } = await run(w, post({ text: TEXT }));
   assertEquals(status, 502);
   assertEquals(body, { error: "upstream" });
-  assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
 });
 
 // ---------------------------------------------------------------- AC-2
@@ -673,7 +681,7 @@ async function unreadable(replyText: string) {
   const res = await run(w, post({ text: TEXT }));
   assertEquals(res.status, 502);
   assertEquals(res.body, { error: "unreadable" });
-  assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
   const row = jobBody(w);
   assertEquals(row.input_kind, "text");
   assertEquals(row.input_hash, await sha256Hex(TEXT));
@@ -750,7 +758,7 @@ Deno.test("a Gemini 500 is 502 upstream, with a discarded job row recording 'ups
   const { status, body } = await run(w, post({ text: TEXT }));
   assertEquals(status, 502);
   assertEquals(body, { error: "upstream" });
-  assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
   const row = jobBody(w);
   assertEquals(row.status, "discarded");
   assertEquals(row.error, "upstream 500");
@@ -778,7 +786,7 @@ Deno.test("a Gemini network failure is 502 upstream, with a discarded job row re
   const { status, body } = await run(w, post({ text: TEXT }));
   assertEquals(status, 502);
   assertEquals(body, { error: "upstream" });
-  assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
   const row = jobBody(w);
   assertEquals(row.status, "discarded");
   assertEquals(row.error, "upstream fetch");
@@ -900,7 +908,7 @@ for (const mime of ["image/png", "image/jpeg", "image/webp"]) {
       body,
       v2Body([{ ...GOOD_REPLY, zones: NO_ZONES, ...NO_DETAILS }]),
     );
-    assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+    assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
   });
 
   Deno.test(`CAL-019 AC-1: a ${mime} capture sends Gemini [inline_data {mime_type ${mime}, the base64 as received}, the prompt text]`, async () => {
@@ -958,7 +966,7 @@ Deno.test("CAL-019 AC-2: an image of exactly 4,194,304 decoded bytes is accepted
   const w = world();
   const { status } = await run(w, post({ image: AT_LIMIT_B64, mime: PNG }));
   assertEquals(status, 200);
-  assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
   const part = geminiBody(w).contents[0]!.parts[0] as {
     inline_data?: { mime_type?: unknown; data?: unknown };
   };
@@ -998,7 +1006,7 @@ Deno.test("CAL-019 AC-1: an unreadable reply to an image is 502 unreadable with 
   const { status, body } = await run(w, post({ image: ABC_B64, mime: PNG }));
   assertEquals(status, 502);
   assertEquals(body, { error: "unreadable" });
-  assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
   const row = jobBody(w);
   assertEquals(row.input_kind, "image");
   assertEquals(row.input_hash, ABC_BYTES_SHA256);
@@ -1403,7 +1411,7 @@ Deno.test("CAL-050 AC-3: a Gemini 200 whose body is not JSON is 502 unreadable w
   const res = await run(w, post({ text: TEXT }));
   assertEquals(res.status, 502);
   assertEquals(res.body, { error: "unreadable" });
-  assertEquals(w.keys(), [OWNER, KINDS, GEMINI, JOBS]);
+  assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
   const row = jobBody(w);
   assertEquals(row.input_kind, "text");
   assertEquals(row.input_hash, await sha256Hex(TEXT));
@@ -2911,3 +2919,185 @@ Deno.test("CAL-148 AC-9: the row's list holds the same ten proposals the respons
   );
   assertEquals(stored.length, CAL148_CAP);
 });
+
+// ================================================================ CAL-154
+//
+// The owner's recent corrections, read beside the kinds and shown to the model
+// as examples (Contract Block 4). What is selected and how it is written is
+// corrections_test.ts; here it is only that the read is made, that what it
+// returns reaches both prompts, and that a capture never depends on it. Every
+// expected line is written out, not built by the code under test.
+
+/** A test that fails on a timer it leaves behind. Deno 2.9's default does not. */
+function strictTest(name: string, fn: () => Promise<void>) {
+  Deno.test({ name, sanitizeOps: true, sanitizeResources: true, fn });
+}
+
+const CAL154_FIELDS = {
+  title: "Spin class",
+  startsAt: "2026-10-05T18:00:00",
+  endsAt: null,
+  allDay: false,
+  location: "Studio 4",
+  kindName: "Work",
+};
+
+/** A confirmed job of one proposal, as the read returns it. */
+function cal154Job(
+  proposed: Record<string, unknown>,
+  saved: Record<string, unknown>,
+) {
+  const p = { ...CAL154_FIELDS, ...proposed };
+  const stored = { ...p, details: [], from: null };
+  return {
+    proposal: { ...stored, proposals: [{ ...stored, confidence: {} }] },
+    saved: [{ ...p, ...saved }],
+  };
+}
+
+/** Newest first: a kind and a title corrected, one untouched, one dead kind, a place. */
+const CAL154_JOBS = [
+  cal154Job({}, { title: "Spin with Ana", kindName: "Family" }),
+  cal154Job({ title: "Untouched lunch" }, {}),
+  cal154Job({ title: "Swimming" }, { kindName: "Gym" }),
+  cal154Job({ title: "Check-up" }, { location: "12 High Street" }),
+];
+const CAL154_LINES = [
+  '{"event":"Spin class","changes":{"title":{"proposed":"Spin class","saved":"Spin with Ana"},"kindName":{"proposed":"Work","saved":"Family"}}}',
+  '{"event":"Check-up","changes":{"location":{"proposed":"Studio 4","saved":"12 High Street"}}}',
+];
+
+const cal154Post = (image: boolean) =>
+  post(image ? { image: ABC_B64, mime: PNG } : { text: TEXT });
+
+/** The prompt part of the one Gemini request. */
+function cal154Prompt(w: ReturnType<typeof world>): string {
+  const parts = geminiBody(w).contents[0]!.parts;
+  return String(parts[parts.length - 1]!.text);
+}
+
+for (const image of [false, true]) {
+  const which = image ? "image" : "text";
+  Deno.test(`CAL-154 AC-2: the ${which} prompt the function sends shows the owner's corrections, one line each, newest first, before the message; an untouched job and a kind that is not live (AC-3) are not shown`, async () => {
+    const w = world({ corrections: () => json(CAL154_JOBS) });
+    const { status, body } = await run(w, cal154Post(image));
+    assertEquals(status, 200);
+    const prompt = cal154Prompt(w);
+    const lines = prompt.split("\n");
+    const open = lines.indexOf("<<<");
+    const close = lines.indexOf(">>>");
+    assert(
+      lines.some((l) => l.includes('{"event":')),
+      `the ${which} prompt carries no example at all`,
+    );
+    assertEquals(lines.slice(open + 1, close), CAL154_LINES);
+    assert(
+      close < lines.findIndex((l) => l.startsWith("Message:")),
+      "the examples are not before the message",
+    );
+    assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
+
+    // Block 4: neither the response nor the job row changes.
+    const plain = world();
+    assertEquals(body, (await run(plain, cal154Post(image))).body);
+    assertEquals(jobBody(w), jobBody(plain));
+  });
+}
+
+Deno.test("CAL-154 AC-1: the corrections are read with the anon key and the caller's JWT: confirmed jobs with a saved record, newest capture first, 50 of them, and nothing else is asked", async () => {
+  const w = world();
+  await run(w, post({ text: TEXT }));
+  const call = w.call(CORRECTIONS);
+  assertEquals([...call.url.searchParams].sort(), [
+    ["limit", "50"],
+    ["order", "created_at.desc"],
+    ["saved", "not.is.null"],
+    ["select", "proposal,saved"],
+    ["status", "eq.confirmed"],
+  ]);
+  assertEquals(call.headers.get("apikey"), ANON);
+  assertEquals(call.headers.get("authorization"), OWNER_JWT);
+  assertEquals(call.body, "");
+});
+
+Deno.test("CAL-154 Block 4: the corrections are asked for beside the kinds, before the kinds have answered", async () => {
+  let askedWhenKindsAnswered: string[] = [];
+  const w = world({
+    kinds: async () => {
+      await new Promise((r) => setTimeout(r, 25));
+      askedWhenKindsAnswered = w.keys();
+      return json(KIND_NAMES.map((name) => ({ name })));
+    },
+  });
+  assertEquals((await run(w, post({ text: TEXT }))).status, 200);
+  assertEquals(askedWhenKindsAnswered, [OWNER, KINDS, CORRECTIONS]);
+});
+
+const cal154Never = () => new Promise<Response>(() => {});
+
+for (
+  const [how, kinds] of [
+    ["answers 503", () => json({ message: "down" }, 503)],
+    ["throws", () => {
+      throw new TypeError("connection refused");
+    }],
+    ["answers something that is not a list", () => json({ name: "Work" })],
+  ] as [string, Route][]
+) {
+  strictTest(
+    `CAL-154 Block 4: a kinds read that ${how} is 502 at once, and the corrections read still waiting is stopped: its request aborted, no timer left`,
+    async () => {
+      const w = world({ kinds, corrections: cal154Never });
+      const started = performance.now();
+      const { status, body } = await run(w, post({ text: TEXT }));
+      const took = performance.now() - started;
+      assertEquals(status, 502);
+      assertEquals(body, { error: "upstream" });
+      assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS]);
+      assert(took < 1_000, `the 502 waited ${Math.round(took)} ms`);
+      assertEquals(
+        w.call(CORRECTIONS).signal.aborted,
+        true,
+        "the corrections request is still running after the answer",
+      );
+    },
+  );
+}
+
+for (
+  const [how, corrections] of [
+    ["answers 503", () => json({ message: "down" }, 503)],
+    ["throws", () => {
+      throw new TypeError("connection refused");
+    }],
+    [
+      "answers a body that is not JSON",
+      () => new Response("<html>", { status: 200 }),
+    ],
+    ["answers an object", () => json({ rows: CAL154_JOBS })],
+    ["never answers", cal154Never],
+  ] as [string, Route][]
+) {
+  strictTest(
+    `CAL-154 AC-5: when the corrections read ${how}, the capture is still a 200 with the ordinary prompt and job row`,
+    async () => {
+      const w = world({ corrections });
+      const started = performance.now();
+      const { status, body } = await run(w, post({ text: TEXT }));
+      const took = performance.now() - started;
+      assertEquals(status, 200);
+      assertEquals(w.keys(), [OWNER, KINDS, CORRECTIONS, GEMINI, JOBS]);
+
+      const plain = world();
+      assertEquals(body, (await run(plain, post({ text: TEXT }))).body);
+      assertEquals(cal154Prompt(w), cal154Prompt(plain));
+      assertEquals(jobBody(w), jobBody(plain));
+      // The limit is 2,000 ms (Block 1). The upper bound is slack for a slow
+      // runner: a read that is never given up does not end at all.
+      assert(took < 10_000, `the capture took ${Math.round(took)} ms`);
+      if (how === "never answers") {
+        assert(took > 1_900, `gave up after ${Math.round(took)} ms, not 2,000`);
+      }
+    },
+  );
+}
