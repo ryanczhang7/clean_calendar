@@ -21,6 +21,7 @@ import {
 import { isZone } from "../../../shared/zone.ts";
 import { preflight } from "../_shared/cors.ts";
 import { bearer, jsonResponse, requireOwner } from "../_shared/owner.ts";
+import { readCorrections, selectCorrections } from "./corrections.ts";
 import { callGemini, DEFAULT_GEMINI_API_BASE, GEMINI_MODEL } from "./gemini.ts";
 import { buildImagePrompt, buildPrompt, type PromptKind } from "./prompt.ts";
 
@@ -387,6 +388,46 @@ function nothingFound(): Item {
   };
 }
 
+/**
+ * The owner's live kinds, each with its booking type; row security scopes the
+ * read. null when they cannot be read. Never rejects.
+ */
+async function readKinds(
+  fetch: CaptureDeps["fetch"],
+  supabaseUrl: string,
+  headers: Record<string, string>,
+): Promise<PromptKind[] | null> {
+  try {
+    const query = new URLSearchParams({
+      select: "name,template",
+      deleted_at: "is.null",
+      order: "sort_order.asc",
+    });
+    const res = await fetch(`${supabaseUrl}/rest/v1/kinds?${query}`, {
+      method: "GET",
+      headers,
+    });
+    if (!res.ok) return null;
+    const rows: unknown = await res.json();
+    if (!Array.isArray(rows)) return null;
+    const kinds: PromptKind[] = [];
+    for (const r of rows) {
+      const { name, template } = (r ?? {}) as {
+        name?: unknown;
+        template?: unknown;
+      };
+      if (typeof name !== "string") continue;
+      kinds.push({
+        name,
+        template: typeof template === "string" ? template : null,
+      });
+    }
+    return kinds;
+  } catch {
+    return null;
+  }
+}
+
 export async function handleCapture(
   req: Request,
   deps: CaptureDeps,
@@ -411,52 +452,41 @@ export async function handleCapture(
   const refused = await requireOwner(req, deps);
   if (refused !== null) return refused;
 
-  const supabaseUrl = deps.env("SUPABASE_URL");
+  const supabaseUrl = deps.env("SUPABASE_URL") ?? "";
   const rest = {
     apikey: deps.env("SUPABASE_ANON_KEY") ?? "",
     authorization,
   };
   const upstream = () => jsonResponse({ error: "upstream" }, 502);
 
-  // 5. The owner's live kinds, each with its booking type; RLS scopes the read.
-  let kinds: PromptKind[];
-  try {
-    const query = new URLSearchParams({
-      select: "name,template",
-      deleted_at: "is.null",
-      order: "sort_order.asc",
-    });
-    const res = await deps.fetch(`${supabaseUrl}/rest/v1/kinds?${query}`, {
-      method: "GET",
-      headers: rest,
-    });
-    if (!res.ok) return upstream();
-    const rows: unknown = await res.json();
-    if (!Array.isArray(rows)) return upstream();
-    kinds = [];
-    for (const r of rows) {
-      const { name, template } = (r ?? {}) as {
-        name?: unknown;
-        template?: unknown;
-      };
-      if (typeof name !== "string") continue;
-      kinds.push({
-        name,
-        template: typeof template === "string" ? template : null,
-      });
-    }
-  } catch {
+  // 5. The owner's live kinds and, beside them, the recent corrections
+  // (CAL-154 Block 4). Without the kinds there is no capture, so the other
+  // read is stopped; without the corrections there are only no examples.
+  const abandon = new AbortController();
+  const kindsRead = readKinds(deps.fetch, supabaseUrl, rest);
+  const correctionsRead = readCorrections({
+    fetch: deps.fetch,
+    supabaseUrl,
+    headers: rest,
+    signal: abandon.signal,
+  });
+  const kinds = await kindsRead;
+  if (kinds === null) {
+    abandon.abort();
+    // Settles at once now, with its timer cleared.
+    await correctionsRead;
     return upstream();
   }
+  const corrections = selectCorrections(await correctionsRead, kinds);
 
   // 6. Gemini, timed around the one call.
   const outcome = await callGemini({
     ...(input.kind === "image"
       ? {
-        prompt: buildImagePrompt(kinds),
+        prompt: buildImagePrompt(kinds, corrections),
         image: { mimeType: input.mimeType, data: input.data },
       }
-      : { prompt: buildPrompt(input.text, kinds) }),
+      : { prompt: buildPrompt(input.text, kinds, corrections) }),
     apiKey: deps.env("GEMINI_API_KEY") ?? "",
     base: deps.env("GEMINI_API_BASE") ?? DEFAULT_GEMINI_API_BASE,
     fetch: deps.fetch,
