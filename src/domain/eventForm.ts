@@ -149,7 +149,7 @@ function wallAt(date: string, time: string, zone: string | null | undefined) {
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** The date and time `instant` reads in `zone`, or on the device's clock. */
-function shownAt(instant: Date, zone: string | null): [string, string] {
+export function shownAt(instant: Date, zone: string | null): [string, string] {
   if (zone === null) return [format(instant, DATE), format(instant, TIME)];
   const w = instantToWall(instant, zone);
   return [

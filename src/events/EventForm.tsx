@@ -5,6 +5,7 @@ import {
   LOW_HELPER,
   MISSING_HELPER,
 } from "../capture/confirmSummary";
+import type { ReviewZones } from "../capture/proposalZones";
 import type { Kind } from "../data/rows";
 import {
   type EventFormValue,
@@ -60,6 +61,8 @@ export function EventForm(props: {
   };
   /** CAL-123 Block 6: an occurrence of a series; its zones are locked. */
   zonesLocked?: boolean;
+  /** CAL-158 Block 5: the review screen's zones; absent, nothing is marked. */
+  zoneReview?: ReviewZones;
 }): JSX.Element {
   const {
     value,
@@ -71,6 +74,7 @@ export function EventForm(props: {
     fieldStates,
     reminder,
     zonesLocked,
+    zoneReview,
   } = props;
   const ids = useId();
   const titleErrorId = `${ids}-title-error`;
@@ -251,7 +255,15 @@ export function EventForm(props: {
         )}
       </fieldset>
 
-      <TimeZoneField value={value} onChange={onChange} locked={zonesLocked} />
+      {/* The group reads the marks once, as it opens. When the review screen
+          learns late that the kind is a flight, new marks start it again. */}
+      <TimeZoneField
+        key={`${zoneReview?.startMark} ${zoneReview?.endMark}`}
+        value={value}
+        onChange={onChange}
+        locked={zonesLocked}
+        review={zoneReview}
+      />
 
       <RepeatField
         value={value}

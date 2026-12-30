@@ -16,6 +16,7 @@ import {
 } from "react";
 import { listZones, searchZones, type ZoneEntry } from "../domain/zoneList";
 import { zoneShortLabel } from "../domain/zoneText";
+import { WarningGlyph } from "./PlaceFields";
 import styles from "./ZoneCombobox.module.css";
 
 /** At most this many options are rendered (time-zones.md, "The cap"). */
@@ -109,11 +110,22 @@ export function ZoneCombobox(props: {
   locked?: boolean;
   /** The ids of any element that describes the input. */
   describedBy?: string;
+  /** CAL-158: a warning glyph follows the label's text. */
+  marked?: boolean;
   /** For tests: the runtime's list by default (Intl.supportedValuesOf). */
   zoneIds?: readonly string[];
 }): JSX.Element {
-  const { label, value, at, device, onChange, locked, describedBy, zoneIds } =
-    props;
+  const {
+    label,
+    value,
+    at,
+    device,
+    onChange,
+    locked,
+    describedBy,
+    marked,
+    zoneIds,
+  } = props;
   const base = useId();
   const inputId = `${base}input`;
   const labelId = `${base}label`;
@@ -301,6 +313,7 @@ export function ZoneCombobox(props: {
     <div className={styles.field}>
       <label id={labelId} htmlFor={inputId} className={styles.label}>
         {label}
+        {marked ? <WarningGlyph /> : null}
       </label>
       <input
         ref={inputRef}
