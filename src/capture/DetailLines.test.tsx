@@ -37,7 +37,7 @@ function setup(
   const user = userEvent.setup();
   const onChange = vi.fn<(details: ReviewDetail[]) => void>();
   const submitted = vi.fn<() => void>();
-  function Host(): JSX.Element {
+  function Host({ template }: { template: string | null }): JSX.Element {
     const [details, setDetails] = useState(initial);
     return (
       <form
@@ -49,9 +49,7 @@ function setup(
         <DetailLines
           details={details}
           captured={options.captured ?? initial}
-          template={
-            options.template === undefined ? "flight" : options.template
-          }
+          template={template}
           onChange={(next: ReviewDetail[]) => {
             onChange(next);
             setDetails(next);
@@ -60,8 +58,15 @@ function setup(
       </form>
     );
   }
-  render(<Host />);
-  return { user, onChange, submitted };
+  const { rerender } = render(
+    <Host
+      template={options.template === undefined ? "flight" : options.template}
+    />,
+  );
+  /** The owner chooses a kind of another booking type; the lines stay. */
+  const changeTemplate = (template: string | null) =>
+    rerender(<Host template={template} />);
+  return { user, onChange, submitted, changeTemplate };
 }
 
 const group = () =>
@@ -383,6 +388,27 @@ describe("CAL-143 AC-5, AC-6: Add a detail (Block 5)", () => {
     expect(choices()).toBeNull();
     await user.click(remove("before you go"));
     expect(add()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("choices open when a kind change leaves nothing to offer stay closed when the kind is changed back, until the button is pressed", async () => {
+    const { user, onChange, changeTemplate } = setup(
+      [CONFIRMATION, FLIGHT, EARLY, WEAR, BRING, BEFORE],
+      { template: "hotel" },
+    );
+    const hotelOnly = ["Room type", "Room details", "Guests"];
+    await user.click(add());
+    expect(add()).toHaveAttribute("aria-expanded", "true");
+    expect(offered()).toStrictEqual(hotelOnly);
+    changeTemplate("flight");
+    expect(addButton()).toBeNull();
+    expect(choices()).toBeNull();
+    changeTemplate("hotel");
+    expect(add()).toHaveAttribute("aria-expanded", "false");
+    expect(offered()).toBeNull();
+    await user.click(add());
+    expect(add()).toHaveAttribute("aria-expanded", "true");
+    expect(offered()).toStrictEqual(hotelOnly);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
 

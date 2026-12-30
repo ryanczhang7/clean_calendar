@@ -210,7 +210,8 @@ detail offers changes.
 
 - One line per detail with a non-empty value, in on-screen order, exactly
   `Label`, a colon, one space, the value. The value is trimmed and any line
-  break in it becomes "; ".
+  break still in it becomes "; ". Capture itself sends a value on one line, its
+  line breaks already joined by a space.
 - No heading and no bullet characters: the block is plain text the owner can
   edit freely afterwards.
 - If Notes is empty the block starts at the first line (no leading blank

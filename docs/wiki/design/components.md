@@ -508,7 +508,7 @@ stands. Four topics have their own files and are only inventoried here:
 | Weekday toggle group | new | `repeat-rules.md` | unpressed, pressed, locked (start's weekday), hover, focus-visible, active |
 | From / To fields | new (Flight kinds) | `kind-templates.md` | as Input; low / missing (review screen); kind-change helpers |
 | Booking type select | new (kind editor) | `kind-templates.md` | as Input, with per-value helper |
-| Detail line, Add a detail | new (review screen) | `kind-templates.md` | confident, low, custom, label error; removed |
+| Detail line, Add a detail | new (review screen) | `kind-templates.md` | confident, low, empty value; choices closed, open; nothing left to offer; removed |
 | Kind icon | new | `kind-icons.md` | 16px / 20px; absent → initial; unknown key → initial |
 | Icon picker | new (kind editor) | `kind-icons.md` | unselected, hover, focus-visible, selected, duplicate warning |
 | Event chip | changed: icon slot, repeat wording, route and zone lines | below | as v1 |
