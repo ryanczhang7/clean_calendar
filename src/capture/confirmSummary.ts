@@ -81,24 +81,31 @@ const withState = (states: FieldStates, state: FieldState) =>
 /**
  * `zone` is `zoneCheckName`'s answer (CAL-158 Block 4): it joins the "Check"
  * list between the end and the location, and counts in neither number.
+ * `details` are the lines as captured (CAL-143 Block 3): they have a count of
+ * their own, and a low one stands last in the "Check" list.
  */
 export function summaryText(
   states: FieldStates,
   allDay: boolean,
   zone: string | null = null,
+  details: { count: number; low: boolean } | null = null,
 ): string {
   const missing = withState(states, "missing");
   const low = withState(states, "low");
   const found = FORM_FIELDS.length - missing.length;
   if (found === 0) return NOTHING_FOUND;
+  const forNotes = details === null || details.count === 0 ? null : details;
   const names = (fields: FormField[]) => fields.map((f) => nameOf(f, allDay));
   const check = joinNames([
     ...names(low.filter((f) => f !== "location")),
     ...(zone === null ? [] : [zone]),
     ...names(low.filter((f) => f === "location")),
+    ...(forNotes?.low ? ["the notes details"] : []),
   ]);
   const add = joinNames(names(missing));
-  const count = `Found ${found} of ${FORM_FIELDS.length} details.`;
+  const plus =
+    forNotes === null ? "" : ` Plus ${forNotes.count} for the notes.`;
+  const count = `Found ${found} of ${FORM_FIELDS.length} details.${plus}`;
   if (check !== "" && add !== "")
     return `${count} Check ${check} and add ${add}.`;
   if (check !== "") return `${count} Check ${check}.`;

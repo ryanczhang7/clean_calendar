@@ -1,0 +1,101 @@
+/* CAL-143 (kind-templates.md "On the review (confirm) screen"): the details
+   that join the notes, one layout at every width. The label stands above, the
+   value and Remove share a row. The focus ring is global.css's. */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend,
+.label {
+  padding: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+/* A legend is not a flex item, so the group's gap does not follow it. */
+.legend {
+  margin-bottom: var(--space-1);
+}
+
+.helper {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+}
+
+.line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* As EventForm.module.css's input; it shrinks so Remove always fits. */
+.input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--size-touch);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-md);
+}
+
+/* The same tint as a low core field; the glyph and the helper say it in text. */
+[data-state="low"] .input {
+  background: var(--color-warning-subtle);
+}
+
+.remove,
+.add,
+.option {
+  min-height: var(--size-touch);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-touch);
+  height: var(--size-touch);
+  padding: 0;
+}
+
+.add {
+  align-self: flex-start;
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Only while open: a plain `display` here would beat the `hidden` attribute. */
+.choices:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
