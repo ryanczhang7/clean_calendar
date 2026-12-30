@@ -300,6 +300,41 @@ describe("reviewZones: which ids are used and how they are spelled (Block 1, rul
     ]);
   });
 
+  // R-3. A runtime may call these places by either of two names, and which one
+  // depends on its version, so neither is pinned: the result is the runtime's
+  // own, and one of the two spellings the database can know.
+  it.each([
+    ["asia/kolkata", ["Asia/Kolkata", "Asia/Calcutta"]],
+    ["Asia/kolkata", ["Asia/Kolkata", "Asia/Calcutta"]],
+    ["ASIA/KOLKATA", ["Asia/Kolkata", "Asia/Calcutta"]],
+    ["us/pacific", ["US/Pacific", "America/Los_Angeles"]],
+    ["europe/kyiv", ["Europe/Kyiv", "Europe/Kiev"]],
+  ])(
+    "an id not written properly takes the runtime's name, even when that is another word: %s",
+    (given, spellings) => {
+      const own = new Intl.DateTimeFormat("en-US", {
+        timeZone: given,
+      }).resolvedOptions().timeZone;
+      const result = review(zones(given, given));
+      expect([result.startTz, result.endTz]).toStrictEqual([own, own]);
+      expect(spellings).toContain(result.startTz);
+    },
+  );
+
+  // Node 24 renames only the last of these; the others keep their own name.
+  it.each([
+    "America/Port-au-Prince",
+    "Africa/Dar_es_Salaam",
+    "Etc/GMT+5",
+    "America/Argentina/ComodRivadavia",
+  ])(
+    "a properly written id stays as given, whatever is inside its parts: %s",
+    (given) => {
+      const result = review(zones(given, given));
+      expect([result.startTz, result.endTz]).toStrictEqual([given, given]);
+    },
+  );
+
   it("a bare offset is not a zone", () => {
     expect(review(zones("+09:00", null))).toStrictEqual(DEVICE_BOTH);
   });

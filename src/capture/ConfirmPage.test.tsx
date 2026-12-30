@@ -3135,6 +3135,61 @@ describe("CAL-158 proposalToFormValue with a review: each side on its own clock 
     ]);
   });
 
+  // R-2. Every text here is one `new Date` parses in Node 24; it refuses
+  // "07:05PM" and "T07:05 PM", so those are unusable and not cases.
+  it.each<[string, string, string, [string, string], [string, string]]>([
+    [
+      "07:05 PM is 19:05",
+      "2026-11-03 07:05 PM",
+      "2026-11-03 11:40 PM",
+      [LA, NY],
+      ["19:05", "23:40"],
+    ],
+    [
+      "with seconds, 07:05:00 PM is 19:05",
+      "2026-11-03 07:05:00 PM",
+      "2026-11-03 11:40:00 PM",
+      [LA, NY],
+      ["19:05", "23:40"],
+    ],
+    [
+      "with a fraction of a second, 07:05:00.000 PM is 19:05",
+      "2026-11-03 07:05:00.000 PM",
+      "2026-11-03 11:40:00.000 PM",
+      [LA, NY],
+      ["19:05", "23:40"],
+    ],
+    [
+      "in lower case, 07:05 pm is 19:05",
+      "2026-11-03 07:05 pm",
+      "2026-11-03 11:40:00 pm",
+      [LA, NY],
+      ["19:05", "23:40"],
+    ],
+    [
+      "11:00 AM to 01:00 PM keeps its end, two hours on",
+      "2026-11-03 11:00 AM",
+      "2026-11-03 01:00 PM",
+      [LA, LA],
+      ["11:00", "13:00"],
+    ],
+    [
+      "12:05 AM is 00:05 and 12:05 PM is 12:05",
+      "2026-11-03 12:05 AM",
+      "2026-11-03 12:05 PM",
+      [LA, LA],
+      ["00:05", "12:05"],
+    ],
+  ])(
+    "AM and PM are read, on the captured zone's clock: %s",
+    (_label, startsAt, endsAt, [startTz, endTz], [starts, ends]) => {
+      expect(form(startsAt, endsAt, reviewOf(startTz, endTz))).toStrictEqual([
+        `2026-11-03 ${starts} ${startTz}`,
+        `2026-11-03 ${ends} ${endTz}`,
+      ]);
+    },
+  );
+
   it.each([
     ["missing", null],
     ["that is no time at all", "2026-11-03T25:00"],
@@ -3617,6 +3672,42 @@ describe("CAL-158 Block 3: kinds that load after the page has opened", {
         end: ["Chicago · GMT-6", "assumed", ASSUMED_TEXT],
         summary: "Found 5 of 5 details. Check the arrival time zone.",
       });
+    });
+  });
+
+  it("Save pressed before they load, with the end missing: the end it filled is not the owner's, so it is empty again, on the device's zone, and the next Save fills 13:05 Chicago", async () => {
+    await inZoneAsync(CHICAGO, async () => {
+      const { store, release } = heldStore();
+      // The first request is refused, so the end Save filled in can be read.
+      const { user, actions } = renderConfirm({
+        actions: refusedOnce(),
+        state: zoned({ kindName: "Air travel", endsAt: null }, DEPARTURE_ONLY, {
+          missing: ["endsAt"],
+        }),
+        store,
+        toast: false,
+      });
+      await user.click(saveButton());
+      await settle();
+      expect(actions.createEvent).not.toHaveBeenCalled();
+      expect(field("End time")).toHaveValue("11:05");
+      await release();
+      await formReady("Air travel");
+      expect(shownZones()).toStrictEqual({
+        ...TRIP_SHOWN,
+        ends: " ",
+        end: ["Chicago · GMT-6", "assumed", ASSUMED_TEXT],
+        summary:
+          "Found 4 of 5 details. Check the arrival time zone and add the end time.",
+      });
+      expect(await savedZones(user, actions)).toStrictEqual([
+        "2026-11-03T18:05:00.000Z",
+        "2026-11-03T19:05:00.000Z",
+        LA,
+        CHICAGO,
+      ]);
+      expect(field("End date")).toHaveValue("2026-11-03");
+      expect(field("End time")).toHaveValue("13:05");
     });
   });
 
