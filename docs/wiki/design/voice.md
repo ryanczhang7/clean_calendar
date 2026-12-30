@@ -290,13 +290,12 @@ A route is "{from} → {to}" with the arrow U+2192 and a space each side.
 **Details** (`kind-templates.md`)
 
 - Legend: "Details for the notes" · line: "These are added to the event's
-  notes when you save."
+  notes when you save." (only while there is a line)
 - Labels (also the text written into Notes): "Confirmation number", "Flight
   number", "Room type", "Room details", "Guests", "Screen", "Seats", "Arrive
   early", "What to wear", "What to bring", "Before you go"
-- Buttons: "Add a detail"; "Remove {label, lower-cased}"; custom line inputs
-  "Label", "Value"; "Remove detail"
-- Error: "Give this detail a label, or remove it."
+- Buttons: "Add a detail"; "Remove {label, lower-cased}". Add a detail opens
+  the group "Choose a detail"; its buttons are the labels above
 - Summary additions: " Plus {n} for the notes." ("Plus 1 for the notes.");
   check-list name "the notes details"
 - In Notes: "{Label}: {value}", one per line

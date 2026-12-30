@@ -146,27 +146,29 @@ booking type later; a new label is a new row here.
 ### On the review (confirm) screen
 
 A fieldset placed **directly above Notes** (so what will join the notes sits
-next to them), legend "Details for the notes", rendered when capture returned
-at least one detail or the user has added one. Under the legend, a 14px muted
-line: "These are added to the event's notes when you save."
+next to them), legend "Details for the notes", always rendered: with no detail
+it holds only the legend and **Add a detail**. While there is at least one line,
+a 14px muted line stands under the legend: "These are added to the event's notes
+when you save."
 
 Each detail is one **detail line**:
 
 - a visible `<label>` (the fixed label, e.g. "Confirmation number") above a
   single-line text input holding the value, 200 chars max; and
-- an icon-only **Remove** button at the right end of the input row, 40×40
-  (44×44 hit area on phone), `aria-label="Remove {label, lower-cased}"` →
+- an icon-only **Remove** button at the right end of the input row, a square of
+  `--size-touch` (44×44), `aria-label="Remove {label, lower-cased}"` →
   "Remove confirmation number". Removing a line moves focus to the next
   line's input, else the previous line's, else the **Add a detail** button.
   No undo toast and no confirmation: nothing has been saved yet, and Add a
-  detail restores it.
+  detail restores it, with its captured value, while the kind has that label.
 
-Below the lines, a `secondary` button **Add a detail**. It appends a **custom
-line**: a text input labelled "Label" (40 chars; a `<datalist>` suggests the
-booking type's fixed labels that are not already on screen), a text input
-labelled "Value", and Remove ("Remove detail" until the label has text, then
-"Remove {label}"). Focus moves to the new Label input. On a phone the Label
-and Value inputs stack; on desktop they share a row, 2:3.
+Below the lines, a `secondary` button **Add a detail** (`aria-expanded`). It
+opens a group, "Choose a detail", with one button per fixed label of the kind's
+booking type and per general label that is not already on screen. Choosing one
+adds its line in the table's order, closes the group and moves focus to the new
+input; `Escape` in the group closes it and returns focus to the button. With no
+label left to offer the button is not rendered. The owner cannot make a label of
+their own (owner, 2026-12-29): Notes, directly below, takes free text.
 
 Field states, consistent with the five core fields:
 
@@ -174,9 +176,8 @@ Field states, consistent with the five core fields:
 |---|---|---|---|
 | Confident | confidence ≥ 0.8 | plain | — |
 | Low | confidence < 0.8 | `--color-warning-subtle` input background, warning glyph in the label, helper "Not sure about this — check it" | `aria-describedby` the helper |
-| Not found | a fixed label for this booking type that the message did not contain | **no line is rendered.** Details are optional; an empty warning row for every movie without a seat number would bury the fields that matter. The label is offered in Add a detail's suggestions. | — |
+| Not found | a fixed label for this booking type that the message did not contain | **no line is rendered.** Details are optional; an empty warning row for every movie without a seat number would bury the fields that matter. The label is offered by Add a detail (owner, 2026-12-29). | — |
 | Empty value | the user cleared a line's value | plain; the line is simply left out of Notes on save | — |
-| Custom label empty, value present | — | field error on Label: "Give this detail a label, or remove it." | Save moves focus there |
 
 Summary line (`role="status"`), extending the v1 sentence:
 
@@ -185,15 +186,18 @@ Summary line (`role="status"`), extending the v1 sentence:
   start, end, From, To; To takes Location's place and is named "the arrival
   place", From "the departure place").
 - When detail lines exist, the sentence " Plus {n} for the notes." follows
-  the count: "Found 6 of 6 details. Plus 2 for the notes."
+  the count: "Found 6 of 6 details. Plus 2 for the notes." It counts the lines
+  as captured and does not follow the owner's edits. With no core field found
+  there is no count, and the sentence is the v1 "nothing found" one alone.
 - A low detail line adds "the notes details" to the "Check …" list: "Found 5
   of 6 details. Plus 2 for the notes. Check the notes details and add the
   departure place."
 - Focus on open is unchanged; a detail line is never the first focus.
 
 When the proposed **kind is changed** on the review screen to one with a
-different booking type, lines already captured stay (they came from the
-message and are still true); only the suggestions in Add a detail change.
+different booking type, every line stays and is saved until the owner removes it
+(it came from the message and is still true; owner, 2026-12-29); only what Add a
+detail offers changes.
 
 ### What is written into Notes on save
 
@@ -240,7 +244,9 @@ which is why v2 moves Notes to the end of the form (`components.md`).
   "10:05 · SFO → JFK".
 - Review screen: each detail line is `getByRole('textbox', {name:
   'Confirmation number'})` with a button "Remove confirmation number"; a low
-  line has the helper; removing a line moves focus as specified.
+  line has the helper; removing a line moves focus as specified. Add a detail
+  offers exactly the fixed labels not on screen, and with no detail the group
+  holds only that button.
 - The Notes string for: typed notes + two details; no notes + details; a
   detail with a multi-line value; a detail with an empty value (omitted).
 - The summary strings above, verbatim.

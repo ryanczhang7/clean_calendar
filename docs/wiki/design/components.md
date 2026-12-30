@@ -547,8 +547,8 @@ form; nothing sits side by side except a date and its time.
 8. **Reminder** — as v1, including the inline permission card.
 9. **Location** — as v1; **or**, for a kind whose booking type is Flight,
    **From** then **To**, each a full row (`kind-templates.md`).
-10. **Details for the notes** — review screen only, and only when there are
-    detail lines (`kind-templates.md`).
+10. **Details for the notes** — review screen only, with or without detail
+    lines (`kind-templates.md`).
 11. **Notes** — as v1, now last.
 
 Why this order: everything about *when* is together (rows 3–8), then *where*,
@@ -588,8 +588,8 @@ sheet, from the top (items in brackets exist only in the state named):
 15. Reminder
 16. [Allow notifications → Not now — permission card showing]
 17. Location — or From, then To
-18. [each detail line's input then its Remove, in order → Add a detail —
-    review screen]
+18. [each detail line's input then its Remove, in order → Add a detail → its
+    choices while open — review screen]
 19. Notes
 20. Cancel, then Save (v1's footer order, kept)
 

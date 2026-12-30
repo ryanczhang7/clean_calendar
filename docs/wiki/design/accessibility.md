@@ -205,6 +205,7 @@ Details live with each component (`time-zones.md`, `repeat-rules.md`,
 | **Toggle-button group** (weekdays) | `role="group"` + label; each day a `button` with `aria-pressed` and a full-name `aria-label` | 7 | `Enter`/`Space` toggle | use a visible single letter as the only name ("T" twice); remove the locked day from the tab order (`aria-disabled`, not `disabled`) |
 | **Icon radiogroup grid** | `role="radiogroup"` + label; cells `button[role=radio]` with `aria-checked`, roving `tabindex` | 1 | arrows in two dimensions, `Home`/`End`; focus selects | name a cell by its key or leave it unnamed — plain names only ("Plane") |
 | **Detail line** | `<label>` + text input + icon-only Remove with `aria-label="Remove {label}"` | 2 per line | — | drop focus to `<body>` on Remove (it moves to the next line, the previous, or Add a detail) |
+| **Add a detail** | a `button` with `aria-expanded` and `aria-controls`; the choices are `button`s in a `role="group"` "Choose a detail" | 1 + 1 per choice when open | `Enter`/`Space`; `Escape` in the group closes it | drop focus to `<body>` when a choice is made (it moves to the new line's input); be a `<select>`, which on Windows would add a line on an arrow key |
 | **Native radios with a revealed input** (Repeat ends; Each month) | a `fieldset`/`legend` with native radios; the revealed input follows its radio in DOM order | 1 for the radios + 1 for the input | native | reveal an input above the radio that reveals it |
 | **Stacked modal** (zone picker sheet — deferred 2026-12-08, `time-zones.md` "Layout"; Custom repeat; screenshot viewer) | `dialog`, `aria-modal="true"`, `aria-labelledby`, focus trapped | — | `Escape` closes the top one only | return focus anywhere but the control that opened it |
 | **Checkbox list with a row action** (proposal list) | `<ul>`; each row a native checkbox "Include {title}" and a button "Review {title}" | 2 per row | native | make the row itself the only target |
@@ -232,7 +233,7 @@ day switch; `Shift+Tab` lands on the Kind trigger.**
 | Flight places | `textbox` | "From", "To" |
 | Booking type | `combobox` (native select) | "Booking type" |
 | Icon picker | `radiogroup` / `radio` | "Icon" / "No icon", "Plane", … |
-| Details | `group` | "Details for the notes"; inputs named by their label; "Remove confirmation number"; "Add a detail" |
+| Details | `group` | "Details for the notes"; inputs named by their label; "Remove confirmation number"; "Add a detail"; inside it the `group` "Choose a detail" with a `button` per label |
 | Event chip | `button` | order of parts in `components.md`, "Event chip (v2)" |
 | Proposal list | `list`; `checkbox`, `button` per row | "Include Flight to New York", "Review Flight to New York" |
 | Screenshot | `button`; `dialog`; `img` | "View screenshot"; "Screenshot"; alt "Screenshot this event was captured from" |
