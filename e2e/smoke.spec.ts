@@ -172,7 +172,9 @@ test("a stubbed flight proposal with no end marks End missing on the confirm scr
   );
   await expect(
     page.getByRole("status").filter({ hasText: /^Found / }),
-  ).toHaveText("Found 4 of 5 details. Add the end time.");
+  ).toHaveText(
+    "Found 4 of 5 details. Check the time zone and add the end time.",
+  );
 
   const day = dayOfThisMonth(PROPOSED_DAY_OF_MONTH);
   await endDate.fill(dayKey(day));

@@ -8,7 +8,8 @@ import {
 } from "react";
 import { format } from "date-fns";
 import { Link, useLocation, useNavigate } from "react-router";
-import type { Proposal } from "../../shared/captureSchema";
+import type { CaptureResponse, Proposal } from "../../shared/captureSchema";
+import { wallToInstant } from "../../shared/zone";
 import { useBreakpoint } from "../calendar/media";
 import { periodOf, periodPath, readView } from "../calendar/period";
 import {
@@ -21,7 +22,10 @@ import type { Kind } from "../data/rows";
 import {
   type EventFormValue,
   type FormErrors,
+  deviceZone,
+  hasFromField,
   newEventValue,
+  shownAt,
   toInstants,
   toNewEvent,
   validate,
@@ -44,6 +48,7 @@ import {
   saveDescription,
   summaryText,
 } from "./confirmSummary";
+import { type ReviewZones, reviewZones, zoneCheckName } from "./proposalZones";
 import { normalKindName, savedFields, savedRecord } from "./savedRecord";
 import styles from "./ConfirmPage.module.css";
 
@@ -64,6 +69,45 @@ function parseInstant(text: string | null): Date | null {
   const dateOnly = DATE_ONLY.exec(text);
   const d = dateOnly === null ? new Date(text) : localMidnight(dateOnly);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** One side of a timed event: its instant, and the date and time shown for it. */
+type Side = { at: Date; shown: [string, string] };
+
+const sideAt = (at: Date, zone: string | null): Side => ({
+  at,
+  shown: shownAt(at, zone),
+});
+
+/**
+ * A date, then the end of the text or a clock time. What follows is not read,
+ * but no match when it is AM or PM (after any seconds): `HH:mm` is then not the
+ * whole clock time, and `new Date` reads the text instead.
+ */
+const WRITTEN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ](\d{2}):(\d{2})(?!(?::\d{2}(?:\.\d+)?)?\s*[ap]m))/i;
+
+/**
+ * A side's text (CAL-158 Block 2); null when it is missing or not a time. With
+ * a zone the reply gave, the clock time is the one the text writes, in that
+ * zone, and an offset after it is ignored (PO decision 2). It never passes
+ * through a Date on the device's clock, which has hours of its own missing.
+ * With `captured` null the side is the device's: an offset counts.
+ */
+function readSide(text: string | null, captured: string | null): Side | null {
+  const read = parseInstant(text);
+  if (text === null || read === null) return null;
+  if (captured === null) return sideAt(read, null);
+  const written =
+    WRITTEN.exec(text) ?? WRITTEN.exec(shownAt(read, null).join("T"));
+  if (written === null) return null;
+  const [year = 0, month = 0, day = 0, hour = 0, minute = 0] = written
+    .slice(1)
+    .map((part) => Number(part ?? 0));
+  const wall = { year, month, day, hour, minute, second: 0, ms: 0 };
+  // As UTC only to roll 30 February and 24:00 over; no zone is meant.
+  const clock = wallToInstant(wall, "UTC");
+  return { at: wallToInstant(wall, captured), shown: shownAt(clock, "UTC") };
 }
 
 /** `now` rounded up to the next whole hour. */
@@ -89,47 +133,79 @@ function startKeep(
 }
 
 /** The live kind whose name matches, after trim and lower-case; else null. */
-function kindIdFor(name: string | null, kinds: Kind[]): string | null {
+function kindFor(name: string | null, kinds: Kind[]): Kind | null {
   if (name === null) return null;
   const wanted = normalKindName(name);
-  const match = kinds.find(
-    (k) => k.deletedAt === null && normalKindName(k.name) === wanted,
+  return (
+    kinds.find(
+      (k) => k.deletedAt === null && normalKindName(k.name) === wanted,
+    ) ?? null
   );
-  return match?.id ?? null;
 }
 
 /**
  * Pure: the form's initial value from a proposal. Exported for its tests.
  * An all-day proposal's end date is its `endsAt` read as the last day
  * included (CAL-049 Block 4); a missing, unparseable or earlier end leaves
- * it the start's day.
+ * it the start's day. A timed proposal's sides are each on the clock of its
+ * zone in `review` (CAL-158 Block 2); absent, both are the device's.
  */
 export function proposalToFormValue(
   proposal: Proposal,
   kinds: Kind[],
   now: Date,
+  review: ReviewZones = reviewZones({
+    zones: undefined,
+    allDay: proposal.allDay,
+    flight: false,
+    device: deviceZone(),
+  }),
 ): EventFormValue {
-  const kindId = kindIdFor(proposal.kindName, kinds);
-  const start = parseInstant(proposal.startsAt) ?? nextWholeHour(now);
-  const proposedEnd = parseInstant(proposal.endsAt);
-  const end =
-    proposedEnd !== null && proposedEnd.getTime() > start.getTime()
-      ? proposedEnd
-      : new Date(start.getTime() + HOUR_MS);
-  const value = newEventValue(start, end, proposal.allDay, kindId);
-  if (proposal.allDay && proposedEnd !== null) {
-    const lastDay = format(proposedEnd, "yyyy-MM-dd");
-    if (lastDay > value.startDate) value.endDate = lastDay;
-  }
-  return {
-    ...value,
+  const kindId = kindFor(proposal.kindName, kinds)?.id ?? null;
+  const { startTz, endTz } = review;
+  const rest = {
     title: proposal.title ?? "",
     location: proposal.location ?? "",
+    startTz,
+    endTz,
+  };
+  if (proposal.allDay) {
+    const day = parseInstant(proposal.startsAt) ?? nextWholeHour(now);
+    const value = newEventValue(day, day, true, kindId);
+    const proposedEnd = parseInstant(proposal.endsAt);
+    if (proposedEnd !== null) {
+      const lastDay = format(proposedEnd, "yyyy-MM-dd");
+      if (lastDay > value.startDate) value.endDate = lastDay;
+    }
+    return { ...value, ...rest };
+  }
+  const start =
+    readSide(proposal.startsAt, review.startFromReply ? startTz : null) ??
+    sideAt(nextWholeHour(now), startTz);
+  const proposedEnd = readSide(
+    proposal.endsAt,
+    review.endFromReply ? endTz : null,
+  );
+  // Compared as instants: a flight west can land on an earlier clock time.
+  const end =
+    proposedEnd !== null && proposedEnd.at.getTime() > start.at.getTime()
+      ? proposedEnd
+      : sideAt(new Date(start.at.getTime() + HOUR_MS), endTz);
+  const [startDate, startTime] = start.shown;
+  const [endDate, endTime] = end.shown;
+  return {
+    ...newEventValue(start.at, end.at, false, kindId),
+    ...rest,
+    startDate,
+    startTime,
+    endDate,
+    endTime,
   };
 }
 
 /**
- * An empty end, filled at Save (CAL-021 PO decision 3): timed → start + 1 h;
+ * An empty end, filled at Save (CAL-021 PO decision 3): timed → start + 1 h,
+ * on the end zone's clock (CAL-158 Block 3);
  * all day → the start's day. A partly filled end is the owner's, left to
  * `validate`.
  */
@@ -140,11 +216,8 @@ function withEnd(value: EventFormValue): EventFormValue {
       : value;
   if (value.endDate !== "" || value.endTime !== "") return value;
   const end = new Date(toInstants(value).startsAt.getTime() + HOUR_MS);
-  return {
-    ...value,
-    endDate: format(end, "yyyy-MM-dd"),
-    endTime: format(end, "HH:mm"),
-  };
+  const [endDate, endTime] = shownAt(end, value.endTz ?? null);
+  return { ...value, endDate, endTime };
 }
 
 type FilledEnd = Pick<EventFormValue, "endDate" | "endTime">;
@@ -160,6 +233,86 @@ function withoutFilledEnd(
   const untouched =
     value.endDate === fill?.endDate && value.endTime === fill.endTime;
   return untouched ? { ...value, endDate: "", endTime: "" } : value;
+}
+
+/** What the review opens with: all of it follows from the proposal's kind. */
+type Opening = {
+  /** The PROPOSAL's kind is a flight kind; the picker's does not matter. */
+  flight: boolean;
+  review: ReviewZones;
+  /** The form as first shown: what the owner changed is judged against it. */
+  shown: EventFormValue;
+};
+
+function openingOf(
+  response: CaptureResponse,
+  states: FieldStates,
+  kinds: Kind[],
+  now: Date,
+): Opening {
+  const { proposal, zones } = response;
+  const kind =
+    states.kind === "missing" ? null : kindFor(proposal.kindName, kinds);
+  const flight = hasFromField(kind ?? undefined);
+  const review = reviewZones({
+    zones,
+    allDay: proposal.allDay,
+    flight,
+    device: deviceZone(),
+  });
+  const shown = blankMissing(
+    proposalToFormValue(proposal, kinds, now, review),
+    states,
+  );
+  return { flight, review, shown };
+}
+
+type Form = Opening & {
+  value: EventFormValue;
+  /** The end Save last filled in. It stays in the form when that Save does not
+   *  go through, so the next press must still know it is not the owner's. */
+  filledEnd: FilledEnd | null;
+};
+
+/** The parts of the value that depend on the zones. */
+const whenOf = (v: EventFormValue) => ({
+  allDay: v.allDay,
+  startDate: v.startDate,
+  startTime: v.startTime,
+  startTz: v.startTz,
+  endDate: v.endDate,
+  endTime: v.endTime,
+  endTz: v.endTz,
+});
+
+function sameWhen(a: EventFormValue, b: EventFormValue): boolean {
+  const left = whenOf(a);
+  const right = whenOf(b);
+  return (Object.keys(left) as (keyof typeof left)[]).every(
+    (key) => left[key] === right[key],
+  );
+}
+
+/**
+ * The form once the kinds are known (CAL-158 Block 3); `opening` is what the
+ * review would have opened with, had they been there. A chosen kind is kept.
+ * For a flight the marks are the opening's; so are the times and zones, and
+ * the `shown` they are judged against, unless the owner has changed one of
+ * them. An end only Save filled in is not a change of the owner's.
+ */
+function withKinds(form: Form, opening: Opening): Form {
+  const value = {
+    ...form.value,
+    kindId: form.value.kindId ?? opening.shown.kindId,
+  };
+  if (!opening.flight) return { ...form, value };
+  if (!sameWhen(withoutFilledEnd(value, form.filledEnd), form.shown))
+    return { ...form, value, flight: true, review: opening.review };
+  return {
+    ...opening,
+    value: { ...value, ...whenOf(opening.shown) },
+    filledEnd: null,
+  };
 }
 
 /** The element focus lands on for a field (CAL-021 Block 4, AC-3). */
@@ -253,26 +406,27 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
   // The proposal's states, once: the marking and the summary describe what
   // the model did, and do not change as the owner edits (PO decision 4).
   const [states] = useState<FieldStates>(() => fieldStates(handoff.response));
-  // The form as first shown: what the owner changed is judged against it.
-  const [shown] = useState(() =>
-    blankMissing(
-      proposalToFormValue(proposal, kinds.kinds, new Date()),
-      states,
-    ),
+  const [now] = useState(() => new Date());
+  const [form, setForm] = useState<Form>(() => {
+    const opening = openingOf(handoff.response, states, kinds.kinds, now);
+    return { ...opening, value: opening.shown, filledEnd: null };
+  });
+  const { value, shown, review, flight } = form;
+  const setValue = (next: EventFormValue) =>
+    setForm((f) => ({ ...f, value: next }));
+  const summary = summaryText(
+    states,
+    proposal.allDay,
+    zoneCheckName(review, flight),
   );
-  const [value, setValue] = useState(shown);
-  const [summary] = useState(() => summaryText(states, value.allDay));
   const [errors, setErrors] = useState<FormErrors>({});
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [showSource, setShowSource] = useState(false);
   const busyRef = useRef(false);
-  // The end Save last filled in. It stays in the form when that Save does not
-  // go through, so the next press must still know it is not the owner's.
-  const filledEnd = useRef<FilledEnd | null>(null);
   // The kinds usually arrive after the first render: the proposal's kind is
-  // looked up once they are ready, unless one has been chosen by then. A
-  // missing kind is never looked up: it stays empty (CAL-021 AC-2).
+  // looked up once, when they are first ready (`withKinds`). A missing kind is
+  // never looked up: it stays empty (CAL-021 AC-2).
   const kindApplied = useRef(
     kinds.status === "ready" || states.kind === "missing",
   );
@@ -280,9 +434,9 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
   useEffect(() => {
     if (kindApplied.current || kinds.status !== "ready") return;
     kindApplied.current = true;
-    const kindId = kindIdFor(proposal.kindName, kinds.kinds);
-    setValue((v) => (v.kindId === null ? { ...v, kindId } : v));
-  }, [kinds, proposal.kindName]);
+    const opening = openingOf(handoff.response, states, kinds.kinds, now);
+    setForm((f) => withKinds(f, opening));
+  }, [kinds, handoff.response, states, now]);
 
   // Focus on open (AC-3), once. Deferred past RouteFocus, whose effect runs
   // later in this same commit and focuses the <h1>; the kind trigger exists
@@ -329,10 +483,11 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
     event.preventDefault();
     if (saveBlocked || busyRef.current) return;
     const filled = withEnd(value);
-    if (filled !== value) {
-      setValue(filled);
-      filledEnd.current = { endDate: filled.endDate, endTime: filled.endTime };
-    }
+    const filledEnd: FilledEnd | null =
+      filled === value
+        ? form.filledEnd
+        : { endDate: filled.endDate, endTime: filled.endTime };
+    if (filled !== value) setForm((f) => ({ ...f, value: filled, filledEnd }));
     const found = validate(filled);
     setErrors(found);
     setFailed(false);
@@ -369,7 +524,7 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
     const fields = savedFields({
       proposal,
       shown,
-      saved: withoutFilledEnd(filled, filledEnd.current),
+      saved: withoutFilledEnd(filled, filledEnd),
       // `byId`, so a kind deleted while the review was open keeps its name.
       kindName: kinds.byId(kindId)?.name ?? "",
     });
@@ -381,11 +536,11 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
     const row = result.row;
     const state = { focusEventId: row.id };
     // CAL-121 Block 8: the stored row placed on this device's days first.
-    const shownAt = placed(row).startsAt;
-    navigate(periodPath(periodOf(readView(), shownAt, phone)), { state });
+    const day = placed(row).startsAt;
+    navigate(periodPath(periodOf(readView(), day, phone)), { state });
     const view = {
       label: "View",
-      onClick: () => navigate(`/day/${dayKey(shownAt)}`, { state }),
+      onClick: () => navigate(`/day/${dayKey(day)}`, { state }),
     };
     toast?.showToast({ text: `Added ${row.title}`, action: view });
     // Only after "Added": the region shows one toast, and a newer replaces
@@ -429,6 +584,7 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
           kindRemoved={false}
           titleId={titleId}
           fieldStates={states}
+          zoneReview={review}
         />
 
         <div className={styles.source}>

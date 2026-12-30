@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventFormValue } from "../domain/eventForm";
 import {
+  ASSUMED_ZONE_HELPER,
   blankMissing,
   FORM_FIELDS,
   type FieldStates,
@@ -225,6 +226,85 @@ describe("summaryText: the role=status line (AC-4, AC-5)", () => {
       "Couldn't find event details. Fill them in, or try a clearer screenshot.",
     );
     expect(summaryText(all, true)).toBe(
+      "Couldn't find event details. Fill them in, or try a clearer screenshot.",
+    );
+  });
+});
+
+// CAL-158 Contract, Block 4 (AC-6). SETTLED: the sentences are Block 4's,
+// written out whole. The zone is named in "Check ...", after the start and end
+// and before the location, and is in neither number.
+describe("CAL-158 AC-6: summaryText names a zone to check, and counts five details as before", () => {
+  it("the helper for a zone that was not found is voice.md's copy, exactly", () => {
+    expect(ASSUMED_ZONE_HELPER).toBe(
+      "Not found in the text — using your time zone",
+    );
+  });
+
+  it.each([
+    "the time zone",
+    "the departure time zone",
+    "the arrival time zone",
+  ])("only %s to check: 5 of 5, and it is named", (zone) => {
+    expect(summaryText(states(), false, zone)).toBe(
+      `Found 5 of 5 details. Check ${zone}.`,
+    );
+  });
+
+  it("the arrival zone to check and the end missing: 4 of 5, one Check and one add", () => {
+    expect(
+      summaryText(states({ end: "missing" }), false, "the arrival time zone"),
+    ).toBe(
+      "Found 4 of 5 details. Check the arrival time zone and add the end time.",
+    );
+  });
+
+  it("the end, the zone and the location low: the zone stands between them", () => {
+    expect(
+      summaryText(
+        states({ end: "low", location: "low" }),
+        false,
+        "the time zone",
+      ),
+    ).toBe(
+      "Found 5 of 5 details. Check the end time, the time zone and the location.",
+    );
+  });
+
+  it("every field low: the zone comes fifth, before the location", () => {
+    expect(
+      summaryText(
+        {
+          title: "low",
+          kind: "low",
+          start: "low",
+          end: "low",
+          location: "low",
+        },
+        false,
+        "the departure time zone",
+      ),
+    ).toBe(
+      "Found 5 of 5 details. Check the title, the kind, the start time, the end time, the departure time zone and the location.",
+    );
+  });
+
+  it("a null zone reads as no zone at all", () => {
+    expect(summaryText(states({ kind: "low" }), false, null)).toBe(
+      "Found 5 of 5 details. Check the kind.",
+    );
+    expect(summaryText(states(), false, null)).toBe("Found 5 of 5 details.");
+  });
+
+  it("nothing found: the nothing-found sentence, zone or not", () => {
+    const all: FieldStates = {
+      title: "missing",
+      kind: "missing",
+      start: "missing",
+      end: "missing",
+      location: "missing",
+    };
+    expect(summaryText(all, false, "the time zone")).toBe(
       "Couldn't find event details. Fill them in, or try a clearer screenshot.",
     );
   });

@@ -48,6 +48,19 @@
   border: 0;
 }
 
+/* The review screen's sides (CAL-158): the field and, when marked, its helper.
+   Off data-state, as in EventForm.module.css; the glyph and the helper say the
+   same thing in text. */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.side[data-state] input {
+  background: var(--color-warning-subtle);
+}
+
 .same {
   display: flex;
   align-items: center;

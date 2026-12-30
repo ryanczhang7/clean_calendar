@@ -24,6 +24,9 @@ export type FieldStates = Record<FormField, FieldState>;
 
 export const LOW_HELPER = "Not sure about this — check it";
 export const MISSING_HELPER = "Not found in the text — add it";
+/** CAL-158: a flight's zone the reply did not give, while the device's stands in. */
+export const ASSUMED_ZONE_HELPER =
+  "Not found in the text — using your time zone";
 export const NOTHING_FOUND =
   "Couldn't find event details. Fill them in, or try a clearer screenshot.";
 
@@ -75,18 +78,31 @@ function joinNames(names: string[]): string {
 const withState = (states: FieldStates, state: FieldState) =>
   FORM_FIELDS.filter((f) => states[f] === state);
 
-export function summaryText(states: FieldStates, allDay: boolean): string {
+/**
+ * `zone` is `zoneCheckName`'s answer (CAL-158 Block 4): it joins the "Check"
+ * list between the end and the location, and counts in neither number.
+ */
+export function summaryText(
+  states: FieldStates,
+  allDay: boolean,
+  zone: string | null = null,
+): string {
   const missing = withState(states, "missing");
   const low = withState(states, "low");
   const found = FORM_FIELDS.length - missing.length;
   if (found === 0) return NOTHING_FOUND;
-  const names = (fields: FormField[]) =>
-    joinNames(fields.map((f) => nameOf(f, allDay)));
+  const names = (fields: FormField[]) => fields.map((f) => nameOf(f, allDay));
+  const check = joinNames([
+    ...names(low.filter((f) => f !== "location")),
+    ...(zone === null ? [] : [zone]),
+    ...names(low.filter((f) => f === "location")),
+  ]);
+  const add = joinNames(names(missing));
   const count = `Found ${found} of ${FORM_FIELDS.length} details.`;
-  if (low.length > 0 && missing.length > 0)
-    return `${count} Check ${names(low)} and add ${names(missing)}.`;
-  if (low.length > 0) return `${count} Check ${names(low)}.`;
-  if (missing.length > 0) return `${count} Add ${names(missing)}.`;
+  if (check !== "" && add !== "")
+    return `${count} Check ${check} and add ${add}.`;
+  if (check !== "") return `${count} Check ${check}.`;
+  if (add !== "") return `${count} Add ${add}.`;
   return count;
 }
 
