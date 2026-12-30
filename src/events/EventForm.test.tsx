@@ -1581,3 +1581,45 @@ describe("CAL-139 AC-5: a non-flight event that never had a From has no notice (
     },
   );
 });
+
+// CAL-143 Contract, Block 4. MECHANICAL: the review screen's slot, and that a
+// form without it (the event sheet) is the form it was. React's own ids differ
+// from one render to the next, so they are taken out before comparing.
+describe("CAL-143 the slot between the place fields and Notes (Block 4)", () => {
+  function markup(value: EventFormValue, slot: boolean) {
+    const { container } = render(
+      <MemoryRouter>
+        <EventForm
+          value={value}
+          onChange={() => {}}
+          errors={{}}
+          kinds={PLACE_KINDS}
+          kindRemoved={false}
+          titleId="the-title"
+          {...(slot ? { beforeNotes: <p data-testid="slot">Slot</p> } : {})}
+        />
+      </MemoryRouter>,
+    );
+    return container.firstElementChild as HTMLElement;
+  }
+  const html = (root: HTMLElement) =>
+    root.outerHTML.replace(/_r_[0-9a-z]+_/g, "ID");
+
+  it.each([
+    ["Location", { ...FLIGHT, kindId: GYM.id, from: "" }],
+    ["To", FLIGHT],
+  ])(
+    "after %s and before Notes, a child of the form's root; without it the markup is the same but for the slot",
+    (place, value) => {
+      const root = markup(value, true);
+      const slot = screen.queryByTestId("slot");
+      expect(slot?.parentElement).toBe(root);
+      expect(slot?.previousElementSibling).toContainElement(textbox(place));
+      expect(slot?.nextElementSibling).toContainElement(textbox("Notes"));
+      slot?.remove();
+      const withSlot = html(root);
+      cleanup();
+      expect(html(markup(value, false))).toBe(withSlot);
+    },
+  );
+});

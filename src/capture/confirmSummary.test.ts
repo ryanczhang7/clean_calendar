@@ -443,3 +443,75 @@ describe("saveBlockers and saveDescription: Save waits for Title and Start (AC-6
     );
   });
 });
+
+// CAL-143 Contract, Block 3 (AC-7). SETTLED: the design's sentences, whole.
+// `count` and `low` are of the lines as captured; neither number counts them.
+describe("CAL-143 AC-7: summaryText says how many details are for the notes, and names them last when one is low", () => {
+  const ALL_MISSING: FieldStates = {
+    title: "missing",
+    kind: "missing",
+    start: "missing",
+    end: "missing",
+    location: "missing",
+  };
+
+  it("two details, all found: the count of five, then Plus 2", () => {
+    expect(summaryText(states(), false, null, { count: 2, low: false })).toBe(
+      "Found 5 of 5 details. Plus 2 for the notes.",
+    );
+  });
+
+  it("one, and it is low: Check the notes details", () => {
+    expect(summaryText(states(), false, null, { count: 1, low: true })).toBe(
+      "Found 5 of 5 details. Plus 1 for the notes. Check the notes details.",
+    );
+  });
+
+  it("the kind, a zone, the location and a detail low, the end missing: Plus before Check, the notes details last", () => {
+    expect(
+      summaryText(
+        states({ kind: "low", location: "low", end: "missing" }),
+        false,
+        "the time zone",
+        { count: 2, low: true },
+      ),
+    ).toBe(
+      "Found 4 of 5 details. Plus 2 for the notes. Check the kind, the time zone, the location and the notes details and add the end time.",
+    );
+  });
+
+  it("nothing to check and one to add: Plus stands before Add", () => {
+    expect(
+      summaryText(states({ end: "missing" }), true, null, {
+        count: 3,
+        low: false,
+      }),
+    ).toBe("Found 4 of 5 details. Plus 3 for the notes. Add the end date.");
+  });
+
+  it("a count of 0, null or nothing at all reads as before, where 1 does not", () => {
+    const kindLow = states({ kind: "low" });
+    expect(
+      [{ count: 1, low: false }, { count: 0, low: false }, null, undefined].map(
+        (details) => summaryText(kindLow, false, null, details),
+      ),
+    ).toStrictEqual([
+      "Found 5 of 5 details. Plus 1 for the notes. Check the kind.",
+      "Found 5 of 5 details. Check the kind.",
+      "Found 5 of 5 details. Check the kind.",
+      "Found 5 of 5 details. Check the kind.",
+    ]);
+  });
+
+  it("one core field found has its Plus; none found is the nothing-found sentence alone, details or not", () => {
+    const details = { count: 2, low: true };
+    expect(
+      summaryText({ ...ALL_MISSING, title: "confident" }, false, null, details),
+    ).toBe(
+      "Found 1 of 5 details. Plus 2 for the notes. Check the notes details and add the kind, the start time, the end time and the location.",
+    );
+    expect(summaryText(ALL_MISSING, false, "the time zone", details)).toBe(
+      "Couldn't find event details. Fill them in, or try a clearer screenshot.",
+    );
+  });
+});
