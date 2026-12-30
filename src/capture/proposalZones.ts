@@ -25,10 +25,15 @@ export type ReviewZones = {
 /** A zone the reply gave for one side, usable in this browser. */
 type Captured = { zone: string; low: boolean };
 
+/** Every part starts with a capital and the id has a lower-case letter. The
+ *  database compares ids exactly, so one that fails this is likely refused. */
+const isWrittenProperly = (id: string) =>
+  id !== id.toUpperCase() && id.split("/").every((part) => /^[A-Z]/.test(part));
+
 /** Null when the reply has no zone for the side, or one this browser does not
- *  know. Only letter case is corrected: the database compares ids exactly,
- *  and a runtime's other renames (Asia/Kolkata to Asia/Calcutta) are not
- *  taken. */
+ *  know. The runtime's name is taken when it corrects only letter case, or
+ *  when the id is not written properly (asia/kolkata to Asia/Calcutta); its
+ *  other renames (Asia/Kolkata to Asia/Calcutta) are not. */
 function captured(
   zone: string | null | undefined,
   confidence: number | undefined,
@@ -37,8 +42,9 @@ function captured(
   const { timeZone } = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
   }).resolvedOptions();
+  const sameWord = timeZone.toLowerCase() === zone.toLowerCase();
   return {
-    zone: timeZone.toLowerCase() === zone.toLowerCase() ? timeZone : zone,
+    zone: sameWord || !isWrittenProperly(zone) ? timeZone : zone,
     low: confidence !== undefined && confidence < LOW_CONFIDENCE,
   };
 }

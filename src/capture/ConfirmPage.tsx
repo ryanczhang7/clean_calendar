@@ -79,8 +79,13 @@ const sideAt = (at: Date, zone: string | null): Side => ({
   shown: shownAt(at, zone),
 });
 
-/** A date, then the end of the text or a clock time; what follows is not read. */
-const WRITTEN = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ](\d{2}):(\d{2}))/;
+/**
+ * A date, then the end of the text or a clock time. What follows is not read,
+ * but no match when it is AM or PM (after any seconds): `HH:mm` is then not the
+ * whole clock time, and `new Date` reads the text instead.
+ */
+const WRITTEN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ](\d{2}):(\d{2})(?!(?::\d{2}(?:\.\d+)?)?\s*[ap]m))/i;
 
 /**
  * A side's text (CAL-158 Block 2); null when it is missing or not a time. With
