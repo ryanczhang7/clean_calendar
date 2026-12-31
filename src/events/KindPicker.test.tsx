@@ -853,6 +853,19 @@ describe("CAL-159 AC-3: an active kind stays active wherever it moves", () => {
     expect(onChange).toHaveBeenCalledWith(MOVIES.id);
     expect(screen.queryByRole("listbox")).toBeNull();
   });
+
+  // A sync delivers fresh objects for every kind, so the copies matter: the
+  // active kind is followed by its id, not by being the same object, and not
+  // by its name.
+  it("Movies, re-read as a fresh object named Films, is still active when Xray is added before it, and Enter chooses its id", () => {
+    const { onChange, setKinds } = openOnKind(LIVE, 1);
+    setKinds([XRAY, { ...GYM }, { ...MOVIES, name: "Films" }, { ...TRAVEL }]);
+    expectKindActive("Films");
+    fireEvent.keyDown(listbox(), { key: "Enter" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(MOVIES.id);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
 });
 
 describe("CAL-159 AC-4: a removed active kind hands over to the kind in its position", () => {
