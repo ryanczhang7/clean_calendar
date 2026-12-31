@@ -107,7 +107,7 @@ everything above are unchanged unless a row here says otherwise._
 | Custom repeat | bottom sheet stacked on the event sheet, content height up to `92dvh`, actions stacked, Done on top | dialog 400px | dialog 400px, above the docked panel |
 | Weekday toggles | 44×44, 2px gap, one row from 360px; wraps below 360px | 40×40, 4px gap | 40×40, 4px gap |
 | From / To | two rows | two rows | two rows |
-| Detail lines (review) | label above value, Remove at the row's end; a custom line's Label and Value stack | Label and Value share a row 2:3 | as tablet |
+| Detail lines (review) | label above value, Remove at the row's end; the choices of Add a detail wrap | the same | the same |
 | Icon picker | 6 columns × 44px, 4px gap (284px) | the same | the same |
 | Proposal list | full page, rows ≥ 72px | page, max-width 560px centred | side panel |
 | Screenshot viewer | full-screen dialog | dialog ≤ 90vw × 90vh | dialog ≤ 90vw × 90vh |

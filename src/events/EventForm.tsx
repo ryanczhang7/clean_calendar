@@ -1,4 +1,4 @@
-import { type JSX, useId } from "react";
+import { type JSX, type ReactNode, useId } from "react";
 import {
   type FieldState,
   type FormField,
@@ -63,6 +63,8 @@ export function EventForm(props: {
   zonesLocked?: boolean;
   /** CAL-158 Block 5: the review screen's zones; absent, nothing is marked. */
   zoneReview?: ReviewZones;
+  /** CAL-143 Block 4: the review screen's details; absent, nothing is there. */
+  beforeNotes?: ReactNode;
 }): JSX.Element {
   const {
     value,
@@ -75,6 +77,7 @@ export function EventForm(props: {
     reminder,
     zonesLocked,
     zoneReview,
+    beforeNotes,
   } = props;
   const ids = useId();
   const titleErrorId = `${ids}-title-error`;
@@ -286,6 +289,8 @@ export function EventForm(props: {
         onChange={set}
         state={stateOf("location")}
       />
+
+      {beforeNotes}
 
       <div className={styles.field}>
         <label htmlFor={notesId} className={styles.label}>

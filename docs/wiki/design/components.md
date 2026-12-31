@@ -508,7 +508,7 @@ stands. Four topics have their own files and are only inventoried here:
 | Weekday toggle group | new | `repeat-rules.md` | unpressed, pressed, locked (start's weekday), hover, focus-visible, active |
 | From / To fields | new (Flight kinds) | `kind-templates.md` | as Input; low / missing (review screen); kind-change helpers |
 | Booking type select | new (kind editor) | `kind-templates.md` | as Input, with per-value helper |
-| Detail line, Add a detail | new (review screen) | `kind-templates.md` | confident, low, custom, label error; removed |
+| Detail line, Add a detail | new (review screen) | `kind-templates.md` | confident, low, empty value; choices closed, open; nothing left to offer; removed |
 | Kind icon | new | `kind-icons.md` | 16px / 20px; absent → initial; unknown key → initial |
 | Icon picker | new (kind editor) | `kind-icons.md` | unselected, hover, focus-visible, selected, duplicate warning |
 | Event chip | changed: icon slot, repeat wording, route and zone lines | below | as v1 |
@@ -547,8 +547,8 @@ form; nothing sits side by side except a date and its time.
 8. **Reminder** — as v1, including the inline permission card.
 9. **Location** — as v1; **or**, for a kind whose booking type is Flight,
    **From** then **To**, each a full row (`kind-templates.md`).
-10. **Details for the notes** — review screen only, and only when there are
-    detail lines (`kind-templates.md`).
+10. **Details for the notes** — review screen only, with or without detail
+    lines (`kind-templates.md`).
 11. **Notes** — as v1, now last.
 
 Why this order: everything about *when* is together (rows 3–8), then *where*,
@@ -588,8 +588,8 @@ sheet, from the top (items in brackets exist only in the state named):
 15. Reminder
 16. [Allow notifications → Not now — permission card showing]
 17. Location — or From, then To
-18. [each detail line's input then its Remove, in order → Add a detail —
-    review screen]
+18. [each detail line's input then its Remove, in order → Add a detail → its
+    choices while open — review screen]
 19. Notes
 20. Cancel, then Save (v1's footer order, kept)
 

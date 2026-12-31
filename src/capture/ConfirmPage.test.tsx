@@ -3944,3 +3944,509 @@ describe("CAL-158 Block 6: the saved record still says what the owner changed, a
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// CAL-143: the details capture found, on the page (Contract, Blocks 5 and 6).
+// SETTLED: the notes createEvent receives (Block 1's format), the summary's
+// sentences (Block 3) and the 0.8 threshold, all written by hand. MECHANICAL:
+// the rest. A reply's details are fed out of the registry's order. The kinds
+// are told apart by booking type: "Air travel" is the flight kind, and the
+// kind NAMED "Flights" has no type. DV-1 breaks what these tests save, DV-3
+// what the no-detail saves keep.
+
+const LODGING = kind(7, "Places to stay", { template: "hotel" });
+const DETAIL_KINDS = [...ZONED_KINDS, LODGING];
+const DETAILS_HINT = "These are added to the event's notes when you save.";
+
+type Details = CaptureResponse["details"];
+
+/** A handoff whose reply carries `details` (undefined: a reply without the key). */
+function detailed(
+  details: Details,
+  proposal: Partial<Proposal> = {},
+  extra: Parameters<typeof marked>[1] = {},
+): CaptureHandoff {
+  const base = marked({ kindName: "Air travel", ...proposal }, extra);
+  return details === undefined
+    ? base
+    : { ...base, response: { ...base.response, details } };
+}
+
+const K7 = { label: "Confirmation number", value: "K7PLQ2", confidence: 0.95 };
+const UA = { label: "Flight number", value: "UA 328", confidence: 0.95 };
+const EARLY = { label: "Arrive early", value: "2 hours before" };
+
+const detailsGroup = () =>
+  screen.queryByRole("group", { name: "Details for the notes" });
+
+/** The detail lines on screen, in order: label, value and mark. Null: no group. */
+function shownDetails() {
+  const found = detailsGroup();
+  if (found === null) return null;
+  return within(found)
+    .queryAllByRole("textbox")
+    .map((box) => [
+      (box as HTMLInputElement).labels?.[0]?.textContent,
+      (box as HTMLInputElement).value,
+      stateOf(box),
+    ]);
+}
+
+const detailBox = (label: string) =>
+  screen.getByRole("textbox", { name: label });
+const removeDetail = (label: string) =>
+  screen.getByRole("button", { name: `Remove ${label}` });
+const addDetailButton = () =>
+  screen.getByRole("button", { name: "Add a detail" });
+
+/** The labels in the open choices, in order. */
+const offeredDetails = () =>
+  within(screen.getByRole("group", { name: "Choose a detail" }))
+    .getAllByRole("button")
+    .map((b) => b.textContent);
+
+async function chooseDetail(
+  user: ReturnType<typeof userEvent.setup>,
+  label: string,
+) {
+  await user.click(addDetailButton());
+  await user.click(
+    within(screen.getByRole("group", { name: "Choose a detail" })).getByRole(
+      "button",
+      { name: label },
+    ),
+  );
+}
+
+/** The page on `state`, its kinds ready first and its first kind shown. */
+async function openDetails(
+  state: CaptureHandoff,
+  opts: { actions?: FakeActions; kindName?: string; toast?: boolean } = {},
+) {
+  const view = renderConfirm({
+    state,
+    actions: opts.actions,
+    toast: opts.toast,
+    store: await readyStore(DETAIL_KINDS),
+  });
+  await formReady(opts.kindName ?? "Air travel");
+  return view;
+}
+
+describe("CAL-143 AC-1, AC-2: the captured details on the review screen", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  it("AC-1: a flight's confirmation and flight number, sent the other way round, are two lines in the registry's order, each editable and with its own Remove, between To and Notes", async () => {
+    const { user } = await openDetails(detailed([UA, K7]));
+    expect(shownDetails()).toStrictEqual([
+      ["Confirmation number", "K7PLQ2", null],
+      ["Flight number", "UA 328", null],
+    ]);
+    const found = detailsGroup() as HTMLElement;
+    expect(found).toHaveAccessibleDescription(DETAILS_HINT);
+    expect(
+      within(found)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent),
+    ).toStrictEqual([
+      "Remove confirmation number",
+      "Remove flight number",
+      "Add a detail",
+    ]);
+    await user.type(detailBox("Flight number"), "9");
+    expect(detailBox("Flight number")).toHaveValue("UA 3289");
+    expect(
+      detailBox("To").compareDocumentPosition(found) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      found.compareDocumentPosition(field("Notes")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("AC-2: 0.79 is marked with the glyph and the helper a core field has; 0.8 and no confidence are plain", async () => {
+    await openDetails(
+      detailed([
+        { ...K7, confidence: 0.79 },
+        { ...UA, confidence: 0.8 },
+        EARLY,
+      ]),
+    );
+    expect(shownDetails()).toStrictEqual([
+      ["Confirmation number", "K7PLQ2", "low"],
+      ["Flight number", "UA 328", null],
+      ["Arrive early", "2 hours before", null],
+    ]);
+    expect(detailBox("Confirmation number")).toHaveAccessibleDescription(
+      LOW_TEXT,
+    );
+    expect(detailBox("Flight number")).not.toHaveAccessibleDescription();
+    expect(detailBox("Arrive early")).not.toHaveAccessibleDescription();
+    expect(
+      detailsGroup()?.querySelectorAll('[data-glyph="warning"]'),
+    ).toHaveLength(1);
+  });
+
+  it("focus on open is unchanged: a low detail is shown, and Title has the focus", async () => {
+    renderFocused(
+      detailed([{ ...EARLY, confidence: 0.2 }], { kindName: "Dining" }),
+    );
+    await formReady();
+    await settle();
+    expect(shownDetails()).toStrictEqual([
+      ["Arrive early", "2 hours before", "low"],
+    ]);
+    expect(titleBox()).toHaveFocus();
+  });
+});
+
+describe("CAL-143 AC-3, AC-4, AC-5: what Save writes into the notes", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  it("AC-3: the typed text, a blank line, then one line per detail in the design's order", async () => {
+    const { user, actions } = await openDetails(detailed([EARLY, UA, K7]));
+    await user.type(field("Notes"), "Window seat requested");
+    expect((await savedEvent(user, actions))?.notes).toBe(
+      "Window seat requested\n\nConfirmation number: K7PLQ2\nFlight number: UA 328\nArrive early: 2 hours before",
+    );
+  });
+
+  it("AC-3: with nothing typed the notes are the lines alone", async () => {
+    const { user, actions } = await openDetails(detailed([UA, K7]));
+    expect((await savedEvent(user, actions))?.notes).toBe(
+      "Confirmation number: K7PLQ2\nFlight number: UA 328",
+    );
+  });
+
+  it("AC-4: a removed line and a cleared one are not in the notes and an edited one is there as edited; the saved record is still the proposal", async () => {
+    const proposal = { ...PLAIN, kindName: "Air travel" };
+    const { user, actions, jobs } = await openDetails(
+      detailed([EARLY, UA, K7], proposal),
+    );
+    expect(shownDetails()).toHaveLength(3);
+    await user.type(field("Notes"), "Window seat requested");
+    await user.click(removeDetail("confirmation number"));
+    await user.clear(detailBox("Flight number"));
+    await user.clear(detailBox("Arrive early"));
+    await user.type(detailBox("Arrive early"), "3 hours before");
+    expect(shownDetails()).toStrictEqual([
+      ["Flight number", "", null],
+      ["Arrive early", "3 hours before", null],
+    ]);
+    expect((await savedEvent(user, actions))?.notes).toBe(
+      "Window seat requested\n\nArrive early: 3 hours before",
+    );
+    expect(jobs?.confirm.mock.calls).toStrictEqual([[JOB_ID, [proposal]]]);
+  });
+
+  it("AC-5: a detail capture did not find is added between the two it did, and saved there", async () => {
+    const { user, actions } = await openDetails(detailed([EARLY, K7]));
+    expect(shownDetails()).toHaveLength(2);
+    await chooseDetail(user, "Flight number");
+    expect(shownDetails()).toStrictEqual([
+      ["Confirmation number", "K7PLQ2", null],
+      ["Flight number", "", null],
+      ["Arrive early", "2 hours before", null],
+    ]);
+    expect(detailBox("Flight number")).toHaveFocus();
+    await user.keyboard("UA 328");
+    expect((await savedEvent(user, actions))?.notes).toBe(
+      "Confirmation number: K7PLQ2\nFlight number: UA 328\nArrive early: 2 hours before",
+    );
+  });
+
+  it("a removed captured detail added back has its captured value and mark, and is saved", async () => {
+    const { user, actions } = await openDetails(
+      detailed([{ ...UA, confidence: 0.5 }, K7]),
+    );
+    expect(shownDetails()).toHaveLength(2);
+    await user.click(removeDetail("flight number"));
+    expect(shownDetails()).toStrictEqual([
+      ["Confirmation number", "K7PLQ2", null],
+    ]);
+    await chooseDetail(user, "Flight number");
+    expect(shownDetails()).toStrictEqual([
+      ["Confirmation number", "K7PLQ2", null],
+      ["Flight number", "UA 328", "low"],
+    ]);
+    expect((await savedEvent(user, actions))?.notes).toBe(
+      "Confirmation number: K7PLQ2\nFlight number: UA 328",
+    );
+  });
+
+  it("a detail that says what the location and the typed notes already say is kept: nothing is compared", async () => {
+    const { user, actions } = await openDetails(
+      detailed([{ label: "What to bring", value: "Lupa, Via Roma 1" }, EARLY]),
+    );
+    await user.type(field("Notes"), "Arrive early: 2 hours before");
+    expect((await savedEvent(user, actions))?.notes).toBe(
+      "Arrive early: 2 hours before\n\nArrive early: 2 hours before\nWhat to bring: Lupa, Via Roma 1",
+    );
+  });
+});
+
+describe("CAL-143 AC-6: the kind changed to one with another booking type", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  const STAY = detailed(
+    [
+      { label: "What to bring", value: "Swimwear" },
+      { label: "Guests", value: "2", confidence: 0.5 },
+      { label: "Room type", value: "Double" },
+    ],
+    { kindName: "Places to stay" },
+  );
+  const STAY_LINES = [
+    ["Room type", "Double", null],
+    ["Guests", "2", "low"],
+    ["What to bring", "Swimwear", null],
+  ];
+
+  it.each<[string, string[]]>([
+    ["Gym", ["Arrive early", "What to wear", "Before you go"]],
+    ["Flights", ["Arrive early", "What to wear", "Before you go"]],
+    [
+      "Air travel",
+      [
+        "Confirmation number",
+        "Flight number",
+        "Arrive early",
+        "What to wear",
+        "Before you go",
+      ],
+    ],
+  ])(
+    "a hotel changed to %s: every line stays in its place and is saved, and only what Add a detail offers changes",
+    async (name, offered) => {
+      const { user, actions } = await openDetails(STAY, {
+        kindName: "Places to stay",
+      });
+      expect(shownDetails()).toStrictEqual(STAY_LINES);
+      await user.click(addDetailButton());
+      expect(offeredDetails()).toStrictEqual([
+        "Room details",
+        "Arrive early",
+        "What to wear",
+        "Before you go",
+      ]);
+      await user.click(addDetailButton());
+      await pickKind(user, name);
+      await formReady(name);
+      expect(shownDetails()).toStrictEqual(STAY_LINES);
+      await user.click(addDetailButton());
+      expect(offeredDetails()).toStrictEqual(offered);
+      expect((await savedEvent(user, actions))?.notes).toBe(
+        "Room type: Double\nGuests: 2\nWhat to bring: Swimwear",
+      );
+    },
+  );
+
+  it("a hotel line removed under another kind is offered again once the kind is a hotel again; the other lines are as they were left", async () => {
+    const { user } = await openDetails(STAY, { kindName: "Places to stay" });
+    expect(shownDetails()).toStrictEqual(STAY_LINES);
+    await pickKind(user, "Gym");
+    await formReady("Gym");
+    await user.type(detailBox("What to bring"), ", towel");
+    await user.click(removeDetail("room type"));
+    await user.click(addDetailButton());
+    expect(offeredDetails()).toStrictEqual([
+      "Arrive early",
+      "What to wear",
+      "Before you go",
+    ]);
+    await user.click(addDetailButton());
+    await pickKind(user, "Places to stay");
+    await formReady("Places to stay");
+    expect(shownDetails()).toStrictEqual([
+      ["Guests", "2", "low"],
+      ["What to bring", "Swimwear, towel", null],
+    ]);
+    await chooseDetail(user, "Room type");
+    expect(shownDetails()).toStrictEqual([
+      ["Room type", "Double", null],
+      ["Guests", "2", "low"],
+      ["What to bring", "Swimwear, towel", null],
+    ]);
+  });
+});
+
+describe("CAL-143 AC-7: the summary counts the details for the notes", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  it("it counts the lines as captured, names a low one, stays as the owner edits, and is the page's only status", async () => {
+    const { user } = await openDetails(
+      detailed(
+        [
+          { ...EARLY, confidence: 0.79 },
+          { label: "What to wear", value: "Layers" },
+          { label: "What to wear", value: "A coat" },
+          { label: "Gate", value: "B12" },
+          { label: "What to bring", value: " " },
+        ],
+        { kindName: "Dining" },
+      ),
+      { kindName: "Dining", toast: false },
+    );
+    const sentence =
+      "Found 5 of 5 details. Plus 2 for the notes. Check the notes details.";
+    expect(summary().textContent).toBe(sentence);
+    expect(shownDetails()).toStrictEqual([
+      ["Arrive early", "2 hours before", "low"],
+      ["What to wear", "Layers", null],
+    ]);
+    await user.type(detailBox("What to wear"), " and boots");
+    await user.click(removeDetail("arrive early"));
+    await chooseDetail(user, "What to bring");
+    await chooseDetail(user, "Before you go");
+    expect(shownDetails()).toHaveLength(3);
+    expect(summary().textContent).toBe(sentence);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+
+  it("none of them low: Plus and nothing to check", async () => {
+    await openDetails(detailed([EARLY], { kindName: "Dining" }), {
+      kindName: "Dining",
+      toast: false,
+    });
+    expect(summary().textContent).toBe(
+      "Found 5 of 5 details. Plus 1 for the notes.",
+    );
+  });
+
+  it("nothing found in the core fields: that sentence alone, with the lines below it", async () => {
+    renderConfirm({
+      state: detailed(
+        [EARLY],
+        { title: null, startsAt: null, location: null, kindName: null },
+        { missing: ["title", "startsAt", "endsAt", "location", "kind"] },
+      ),
+      store: await readyStore(DETAIL_KINDS),
+      toast: false,
+    });
+    expect(shownDetails()).toStrictEqual([
+      ["Arrive early", "2 hours before", null],
+    ]);
+    expect(summary().textContent).toBe(
+      "Couldn't find event details. Fill them in, or try a clearer screenshot.",
+    );
+  });
+});
+
+describe("CAL-143 AC-8: a proposal with no details", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  it.each<[string, Details]>([
+    ["a reply without the key", undefined],
+    ["an empty list", []],
+  ])("%s: the group shows only Add a detail", async (_name, details) => {
+    await openDetails(detailed(details), { toast: false });
+    expect(shownDetails()).toStrictEqual([]);
+    const found = detailsGroup() as HTMLElement;
+    expect(found.textContent).toMatch(/^Details for the notesAdd a detail/);
+    expect(
+      within(found)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toStrictEqual(["Add a detail"]);
+    expect(screen.queryByText(DETAILS_HINT)).toBeNull();
+    expect(summary().textContent).not.toContain("for the notes");
+  });
+
+  // Green on arrival: today's page saves the notes as typed. DV-3 earns it.
+  it.each([
+    ["one line", "Window table"],
+    ["with blank space around it", "  Window table \n"],
+  ])(
+    "typed notes with no detail are saved as typed: %s",
+    async (_name, typed) => {
+      const { user, actions } = await openDetails(detailed([]));
+      fireEvent.change(field("Notes"), { target: { value: typed } });
+      expect((await savedEvent(user, actions))?.notes).toBe(typed);
+    },
+  );
+});
+
+describe("CAL-143 Block 6: the lines through what else happens on the page", {
+  timeout: ZONES_TIMEOUT_MS,
+}, () => {
+  it("kinds that load late: the lines are there from the first render, and an edit, a removal and an addition made before survive; only the choices change", async () => {
+    const { store, release } = heldStore(DETAIL_KINDS);
+    const { user, actions } = renderConfirm({
+      state: detailed([EARLY, UA, K7]),
+      store,
+    });
+    expect(shownDetails()).toStrictEqual([
+      ["Confirmation number", "K7PLQ2", null],
+      ["Flight number", "UA 328", null],
+      ["Arrive early", "2 hours before", null],
+    ]);
+    await user.type(detailBox("Confirmation number"), "X");
+    await user.click(removeDetail("flight number"));
+    await user.click(addDetailButton());
+    expect(offeredDetails()).toStrictEqual([
+      "What to wear",
+      "What to bring",
+      "Before you go",
+    ]);
+    await user.click(addDetailButton());
+    await chooseDetail(user, "What to bring");
+    await user.keyboard("Passport");
+    const left = [
+      ["Confirmation number", "K7PLQ2X", null],
+      ["Arrive early", "2 hours before", null],
+      ["What to bring", "Passport", null],
+    ];
+    expect(shownDetails()).toStrictEqual(left);
+    await release();
+    await formReady("Air travel");
+    // CAL-158's rebuild ran: the form is a flight's.
+    expect(detailBox("To")).toHaveValue("Lupa, Via Roma 1");
+    expect(shownDetails()).toStrictEqual(left);
+    await user.click(addDetailButton());
+    expect(offeredDetails()).toStrictEqual([
+      "Flight number",
+      "What to wear",
+      "Before you go",
+    ]);
+    expect((await savedEvent(user, actions))?.notes).toBe(
+      "Confirmation number: K7PLQ2X\nArrive early: 2 hours before\nWhat to bring: Passport",
+    );
+  });
+
+  it("a Save that fails, then a second press: both carry the details once, and the Notes box still shows only what was typed", async () => {
+    const { user, actions } = await openDetails(detailed([UA, K7]), {
+      actions: refusedOnce(),
+    });
+    await user.type(field("Notes"), "Window seat requested");
+    const notes =
+      "Window seat requested\n\nConfirmation number: K7PLQ2\nFlight number: UA 328";
+    expect((await savedEvent(user, actions))?.notes).toBe(notes);
+    expect(saveFailedAlerts()).toHaveLength(1);
+    expect(field("Notes")).toHaveValue("Window seat requested");
+    expect(shownDetails()).toHaveLength(2);
+    await saveAndGo(user);
+    expect(
+      actions.createEvent.mock.calls.map(([input]) => input.notes),
+    ).toStrictEqual([notes, notes]);
+  });
+
+  it("All day switched on and off: the lines do not change, and an all-day event is saved with them", async () => {
+    const { user, actions } = await openDetails(detailed([UA, K7]));
+    expect(shownDetails()).toHaveLength(2);
+    await user.type(detailBox("Flight number"), "9");
+    await user.click(removeDetail("confirmation number"));
+    const left = [["Flight number", "UA 3289", null]];
+    const allDay = screen.getByRole("switch", { name: "All day" });
+    for (const checked of ["true", "false", "true"]) {
+      await user.click(allDay);
+      expect(allDay).toHaveAttribute("aria-checked", checked);
+      expect(shownDetails()).toStrictEqual(left);
+    }
+    const saved = await savedEvent(user, actions);
+    expect([saved?.allDay, saved?.notes]).toStrictEqual([
+      true,
+      "Flight number: UA 3289",
+    ]);
+  });
+});

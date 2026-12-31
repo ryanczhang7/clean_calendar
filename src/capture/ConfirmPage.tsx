@@ -31,6 +31,7 @@ import {
   validate,
 } from "../domain/eventForm";
 import { dayKey } from "../domain/monthGrid";
+import { notesWithDetails } from "../domain/notesFormat";
 import { EventForm } from "../events/EventForm";
 import { SAVE_FAILED } from "../events/EventSheet";
 import { type EventActions, eventActions } from "../sync/eventActions";
@@ -48,7 +49,9 @@ import {
   saveDescription,
   summaryText,
 } from "./confirmSummary";
+import { DetailLines } from "./DetailLines";
 import { type ReviewZones, reviewZones, zoneCheckName } from "./proposalZones";
+import { reviewDetails } from "./reviewDetails";
 import { normalKindName, savedFields, savedRecord } from "./savedRecord";
 import styles from "./ConfirmPage.module.css";
 
@@ -414,10 +417,15 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
   const { value, shown, review, flight } = form;
   const setValue = (next: EventFormValue) =>
     setForm((f) => ({ ...f, value: next }));
+  // CAL-143 Block 6: the lines are not part of `form`, so neither the late
+  // kinds nor the form's own Notes ever touch them.
+  const [captured] = useState(() => reviewDetails(handoff.response.details));
+  const [details, setDetails] = useState(captured);
   const summary = summaryText(
     states,
     proposal.allDay,
     zoneCheckName(review, flight),
+    { count: captured.length, low: captured.some((d) => d.low) },
   );
   const [errors, setErrors] = useState<FormErrors>({});
   const [failed, setFailed] = useState(false);
@@ -504,8 +512,14 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
       return;
     }
     if (!begin()) return;
+    // The details reach the stored notes only, never the form's: a Save that
+    // fails and is pressed again writes them once.
+    const saved = {
+      ...filled,
+      notes: notesWithDetails(filled.notes, details),
+    };
     const result = await actions.createEvent({
-      ...toNewEvent(filled, kindId),
+      ...toNewEvent(saved, kindId),
       origin: "capture",
       captureJobId: jobId,
     });
@@ -585,6 +599,16 @@ function ConfirmForm(props: Props & { handoff: CaptureHandoff }): JSX.Element {
           titleId={titleId}
           fieldStates={states}
           zoneReview={review}
+          beforeNotes={
+            <DetailLines
+              details={details}
+              captured={captured}
+              template={
+                kinds.kinds.find((k) => k.id === value.kindId)?.template
+              }
+              onChange={setDetails}
+            />
+          }
         />
 
         <div className={styles.source}>
