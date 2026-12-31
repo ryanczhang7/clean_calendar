@@ -96,6 +96,16 @@ export function KindPicker(props: {
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [open]);
 
+  // CAL-160: the listbox keeps focus, so nothing scrolls the active row for us.
+  // Not keyed on `kinds`: a sync that leaves the row at its index must not pull
+  // back a sheet the user has scrolled. jsdom has no scrollIntoView.
+  useEffect(() => {
+    if (!open) return;
+    const row = list.current?.children[active];
+    if (row !== undefined && typeof row.scrollIntoView === "function")
+      row.scrollIntoView({ block: "nearest" });
+  }, [open, active]);
+
   const onTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
