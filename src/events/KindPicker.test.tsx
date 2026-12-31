@@ -4,7 +4,15 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type JSX, useState } from "react";
 import { MemoryRouter, useLocation } from "react-router";
-import { describe, expect, it, type Mock, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type Mock,
+  vi,
+} from "vitest";
 import type { Kind } from "../data/rows";
 import { blocksAt, parseCss, propertyValue } from "../test/css";
 import { KindPicker } from "./KindPicker";
@@ -920,5 +928,182 @@ describe("CAL-159 AC-4: a removed active kind hands over to the kind in its posi
     expectKindActive("Travel");
     setKinds(LIVE);
     expectKindActive("Travel");
+  });
+});
+
+// CAL-160 Contract, Blocks 2 and 4. A row is an <li>: a kind's option, or the
+// one around "Manage kinds…" (not the link inside it). "Scrolled into view" is
+// one scrollIntoView({ block: "nearest" }) on the row that is active after the
+// action, and nothing on any other element. jsdom has no scrollIntoView, so
+// the spy is put on the prototype for this describe only and taken off again:
+// every other test in this file runs without one, which is what tests that
+// the picker does not throw when it is missing.
+describe("CAL-160: a row made active by the keyboard is scrolled into view", () => {
+  const spy = vi.fn();
+  let original: PropertyDescriptor | undefined;
+
+  beforeEach(() => {
+    original = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "scrollIntoView",
+    );
+    spy.mockClear();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: spy,
+    });
+  });
+
+  afterEach(() => {
+    if (original === undefined) {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    } else {
+      Object.defineProperty(Element.prototype, "scrollIntoView", original);
+    }
+  });
+
+  /** Exactly one call since the spy was cleared, on `row`, asking for "nearest" only. */
+  function expectScrolledOnce(row: Element | null): void {
+    expect(spy, "one row is scrolled, once").toHaveBeenCalledTimes(1);
+    expect(spy.mock.contexts[0], "the scrolled element is the row").toBe(row);
+    expect(spy.mock.calls[0]).toStrictEqual([{ block: "nearest" }]);
+  }
+
+  /** Mount with the kind named `chosen` as the value and open the list on it. */
+  function openOnChosen(chosen: string): void {
+    renderPicker(LIVE.find((k) => k.name === chosen)?.id);
+    fireEvent.keyDown(trigger(chosen), { key: "ArrowDown" });
+    expectKindActive(chosen);
+  }
+
+  describe("AC-1: a key that makes a different kind active scrolls that kind's row", () => {
+    it.each([
+      ["ArrowDown", "Gym", "Movies"],
+      ["ArrowUp", "Movies", "Gym"],
+      ["Home", "Travel", "Gym"],
+    ])("%s from %s scrolls %s", (key, from, to) => {
+      openOnChosen(from);
+      spy.mockClear();
+      fireEvent.keyDown(listbox(), { key });
+      expectKindActive(to);
+      expectScrolledOnce(option(to));
+    });
+  });
+
+  describe("AC-2: a key that makes Manage kinds… active scrolls its row", () => {
+    it.each([
+      ["End", "Gym"],
+      ["ArrowDown", "Travel"],
+    ])("%s from %s scrolls the Manage kinds… row", (key, from) => {
+      openOnChosen(from);
+      spy.mockClear();
+      fireEvent.keyDown(listbox(), { key });
+      expectManageActive();
+      expectScrolledOnce(manageRow());
+    });
+  });
+
+  describe("AC-3: opening the list scrolls the row it opens on", () => {
+    // Gym is at index 0, where `active` already is at mount.
+    it.each([
+      ["Gym", GYM],
+      ["Travel", TRAVEL],
+    ])("a click with %s chosen scrolls its row", async (name, chosen) => {
+      const { user } = renderPicker(chosen.id);
+      await user.click(trigger(name));
+      expectKindActive(name);
+      expectScrolledOnce(option(name));
+    });
+
+    it.each(["ArrowDown", "ArrowUp"])(
+      "%s on the trigger with Movies chosen scrolls the Movies row",
+      (key) => {
+        renderPicker(MOVIES.id);
+        fireEvent.keyDown(trigger("Movies"), { key });
+        expectKindActive("Movies");
+        expectScrolledOnce(option("Movies"));
+      },
+    );
+
+    it("a click with no chosen kind scrolls the first row, Gym", async () => {
+      const { user } = renderPicker(null);
+      await user.click(screen.getByRole("button", { name: "Kind," }));
+      expectKindActive("Gym");
+      expectScrolledOnce(option("Gym"));
+    });
+
+    it("a click with no kinds at all scrolls the Manage kinds… row", async () => {
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter>
+          <KindPicker
+            kinds={[]}
+            value={null}
+            removed={false}
+            onChange={vi.fn<(id: string) => void>()}
+          />
+        </MemoryRouter>,
+      );
+      await user.click(screen.getByRole("button", { name: "Kind," }));
+      // expectManageActive() reads the first option, and there is none.
+      const { marked } = activeRow();
+      expect(marked).toHaveLength(1);
+      expect(marked[0]).toBe(manageRow());
+      expectScrolledOnce(manageRow());
+    });
+
+    it("opening it again on the row it was closed on scrolls that row again", async () => {
+      const { user } = renderPicker(GYM.id);
+      await user.click(trigger("Gym"));
+      fireEvent.keyDown(listbox(), { key: "Escape" });
+      expect(screen.queryByRole("listbox")).toBeNull();
+      spy.mockClear();
+      await user.click(trigger("Gym"));
+      expectKindActive("Gym");
+      expectScrolledOnce(option("Gym"));
+    });
+  });
+
+  describe("AC-4: a key that leaves the active row where it was scrolls nothing", () => {
+    it("ArrowUp on the first row, Gym", () => {
+      openOnChosen("Gym");
+      spy.mockClear();
+      fireEvent.keyDown(listbox(), { key: "ArrowUp" });
+      expectKindActive("Gym");
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it.each(["ArrowDown", "End"])("%s on Manage kinds…", (key) => {
+      renderPicker(GYM.id);
+      openOnManage();
+      spy.mockClear();
+      fireEvent.keyDown(listbox(), { key });
+      expectManageActive();
+      expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
+  // The criteria are silent on a change of `kinds` under the open list; these
+  // two are the Contract's (Block 2, rules 6 and 7), confirmed by the owner.
+  describe("the kinds change under the open list", () => {
+    it("rule 7: the active row keeps its index, so the same kinds, or fresh copies of them, scroll nothing", () => {
+      const { setKinds } = openOnKind(LIVE, 1);
+      spy.mockClear();
+      setKinds(LIVE);
+      expectKindActive("Movies");
+      expect(spy, "after the same array").not.toHaveBeenCalled();
+      setKinds(LIVE.map((k) => ({ ...k })));
+      expectKindActive("Movies");
+      expect(spy, "after fresh copies").not.toHaveBeenCalled();
+    });
+
+    it("rule 6: Xray added before the active row, Movies, moves it down, so Movies is scrolled", () => {
+      const { setKinds } = openOnKind(LIVE, 1);
+      spy.mockClear();
+      setKinds([XRAY, GYM, MOVIES, TRAVEL]);
+      expectKindActive("Movies");
+      expectScrolledOnce(option("Movies"));
+    });
   });
 });
