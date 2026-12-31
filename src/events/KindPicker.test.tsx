@@ -724,3 +724,201 @@ describe("CAL-116 AC-4: Tab closes the list from any row", () => {
     expect(notPrevented).toBe(true);
   });
 });
+
+// CAL-159 Contract, Blocks 2 to 4. The kinds change under the open list, with
+// no key pressed in between: the active row follows its row, not its index.
+// Option ids may change with a kind's position, so no id is held across a
+// re-render - expectKindActive and expectManageActive read everything again.
+// For a kind as the active row the value is null, so nothing here can pass by
+// landing on the chosen kind.
+
+const DANCE = kind(4, "Dance");
+const XRAY = kind(5, "Xray");
+
+/** The picker over `kinds`; setKinds re-renders the same mounted picker. */
+function renderKinds(
+  kinds: Kind[],
+  value: string | null,
+): { onChange: Mock; setKinds: (next: Kind[]) => void } {
+  const onChange = vi.fn<(id: string) => void>();
+  const tree = (now: Kind[]) => (
+    <MemoryRouter>
+      <KindPicker
+        kinds={now}
+        value={value}
+        removed={false}
+        onChange={onChange}
+      />
+      <LocationProbe />
+    </MemoryRouter>
+  );
+  const { rerender } = render(tree(kinds));
+  const setKinds = (next: Kind[]) => {
+    const before = listbox();
+    rerender(tree(next));
+    // Block 2 rule 8: a change closes nothing, moves no focus, chooses
+    // nothing and goes nowhere.
+    expect(listbox(), "the listbox is the same element").toBe(before);
+    expect(document.activeElement, "focus is still on the listbox").toBe(
+      before,
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    expect(pathname()).toBe("/");
+  };
+  return { onChange, setKinds };
+}
+
+/** Open the list with no chosen kind and Arrow Down to `kinds[index]`. */
+function openOnKind(
+  kinds: Kind[],
+  index: number,
+): ReturnType<typeof renderKinds> {
+  const picker = renderKinds(kinds, null);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Kind," }), {
+    key: "ArrowDown",
+  });
+  for (let i = 0; i < index; i += 1) {
+    fireEvent.keyDown(listbox(), { key: "ArrowDown" });
+  }
+  expectKindActive(kinds[index]?.name ?? "no such kind");
+  return picker;
+}
+
+function expectEnterGoesToKinds(onChange: Mock): void {
+  fireEvent.keyDown(listbox(), { key: "Enter" });
+  expect(pathname()).toBe("/kinds");
+  expect(onChange).not.toHaveBeenCalled();
+}
+
+describe("CAL-159 AC-1: Manage kinds… stays active when a kind is added", () => {
+  it("Gym, Movies, Travel gains Dance: Manage kinds… is still active, and Enter goes to /kinds with no onChange", () => {
+    const { onChange, setKinds } = renderKinds(LIVE, GYM.id);
+    openOnManage();
+    setKinds([...LIVE, DANCE]);
+    expectManageActive();
+    expectEnterGoesToKinds(onChange);
+  });
+
+  it("Gym, Movies, Travel gains Dance: Arrow Up from Manage kinds… lands on Dance", () => {
+    const { setKinds } = renderKinds(LIVE, GYM.id);
+    openOnManage();
+    setKinds([...LIVE, DANCE]);
+    fireEvent.keyDown(listbox(), { key: "ArrowUp" });
+    expectKindActive("Dance");
+  });
+});
+
+describe("CAL-159 AC-2: Manage kinds… stays active when a kind is removed", () => {
+  it("Gym, Movies, Travel loses Travel: Manage kinds… is still active, and Enter goes to /kinds with no onChange", () => {
+    const { onChange, setKinds } = renderKinds(LIVE, GYM.id);
+    openOnManage();
+    setKinds([GYM, MOVIES]);
+    expectManageActive();
+    expectEnterGoesToKinds(onChange);
+  });
+});
+
+describe("CAL-159 AC-5: the active row is a real row of the open list", () => {
+  it("after a kind is removed under Manage kinds…, aria-activedescendant names an element inside the listbox and one row is marked", () => {
+    const { setKinds } = renderKinds(LIVE, GYM.id);
+    openOnManage();
+    setKinds([GYM, MOVIES]);
+    const { activedescendant, marked } = activeRow();
+    const named = document.getElementById(activedescendant ?? "");
+    expect(
+      named,
+      "aria-activedescendant names an element that exists",
+    ).not.toBeNull();
+    expect(listbox().contains(named), "and it is inside the listbox").toBe(
+      true,
+    );
+    expect(marked, 'exactly one row carries data-active="true"').toHaveLength(
+      1,
+    );
+  });
+});
+
+describe("CAL-159 AC-3: an active kind stays active wherever it moves", () => {
+  it.each<[string, Kind[]]>([
+    ["Xray is added before it", [XRAY, GYM, MOVIES, TRAVEL]],
+    ["Gym is removed before it", [MOVIES, TRAVEL]],
+    ["the order becomes Travel, Movies, Gym", [TRAVEL, MOVIES, GYM]],
+    ["the order becomes Travel, Gym, Movies", [TRAVEL, GYM, MOVIES]],
+  ])("Movies is still active when %s, and Enter chooses Movies", (_, after) => {
+    const { onChange, setKinds } = openOnKind(LIVE, 1);
+    setKinds(after);
+    expectKindActive("Movies");
+    fireEvent.keyDown(listbox(), { key: "Enter" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(MOVIES.id);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  // A sync delivers fresh objects for every kind, so the copies matter: the
+  // active kind is followed by its id, not by being the same object, and not
+  // by its name.
+  it("Movies, re-read as a fresh object named Films, is still active when Xray is added before it, and Enter chooses its id", () => {
+    const { onChange, setKinds } = openOnKind(LIVE, 1);
+    setKinds([XRAY, { ...GYM }, { ...MOVIES, name: "Films" }, { ...TRAVEL }]);
+    expectKindActive("Films");
+    fireEvent.keyDown(listbox(), { key: "Enter" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(MOVIES.id);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+});
+
+describe("CAL-159 AC-4: a removed active kind hands over to the kind in its position", () => {
+  it("Movies removed from Gym, Movies, Travel: Travel is active", () => {
+    const { setKinds } = openOnKind(LIVE, 1);
+    setKinds([GYM, TRAVEL]);
+    expectKindActive("Travel");
+  });
+
+  it("Travel, the last kind, removed: Movies, now the last, is active", () => {
+    const { setKinds } = openOnKind(LIVE, 2);
+    setKinds([GYM, MOVIES]);
+    expectKindActive("Movies");
+  });
+
+  it("Gym, the only kind, removed: Manage kinds… is active", () => {
+    const { setKinds } = openOnKind([GYM], 0);
+    setKinds([]);
+    // expectManageActive() reads the first option, and there is none.
+    const { activedescendant, marked } = activeRow();
+    expect(manageLink().id).toMatch(/.-manage$/);
+    expect(activedescendant).toBe(manageLink().id);
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toBe(manageRow());
+  });
+
+  it("Movies removed as Xray is added first: Gym, now at Movies' index, is active", () => {
+    const { setKinds } = openOnKind(LIVE, 1);
+    setKinds([XRAY, GYM, TRAVEL]);
+    expectKindActive("Gym");
+  });
+
+  it("Movies moved down by Xray, then removed: its latest position counts, so Travel is active", () => {
+    const { setKinds } = openOnKind(LIVE, 1);
+    setKinds([XRAY, GYM, MOVIES, TRAVEL]);
+    expectKindActive("Movies");
+    setKinds([XRAY, GYM, TRAVEL]);
+    expectKindActive("Travel");
+  });
+
+  it("Movies removed, then Xray added first: Travel, which took over, is still active", () => {
+    const { setKinds } = openOnKind(LIVE, 1);
+    setKinds([GYM, TRAVEL]);
+    expectKindActive("Travel");
+    setKinds([XRAY, GYM, TRAVEL]);
+    expectKindActive("Travel");
+  });
+
+  it("Movies removed, then back: Travel, which took over, is still active", () => {
+    const { setKinds } = openOnKind(LIVE, 1);
+    setKinds([GYM, TRAVEL]);
+    expectKindActive("Travel");
+    setKinds(LIVE);
+    expectKindActive("Travel");
+  });
+});

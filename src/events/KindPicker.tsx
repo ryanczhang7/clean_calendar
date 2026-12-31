@@ -19,6 +19,17 @@ import styles from "./KindPicker.module.css";
 
 export const KIND_REMOVED = "Kind removed";
 
+// CAL-159: the active row follows its row, not its position. A removed kind
+// hands over to the kind now at its index, else the last kind; "Manage kinds…"
+// (the index after the last kind) stays itself, and is the row when none is left.
+function rowAfter(before: Kind[], after: Kind[], active: number): number {
+  const kind = before[active];
+  if (kind === undefined) return after.length;
+  const index = after.findIndex((k) => k.id === kind.id);
+  if (index >= 0) return index;
+  return Math.max(0, Math.min(active, after.length - 1));
+}
+
 export function KindPicker(props: {
   /** Live kinds, store order. */
   kinds: Kind[];
@@ -33,6 +44,13 @@ export function KindPicker(props: {
   const { kinds, value, removed, onChange, describedBy } = props;
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  // The list `active` points into; adjusted during render, so no frame shows
+  // a stale row.
+  const [seen, setSeen] = useState(kinds);
+  if (seen !== kinds) {
+    setSeen(kinds);
+    setActive(rowAfter(seen, kinds, active));
+  }
   const baseId = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
