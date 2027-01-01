@@ -415,6 +415,21 @@ const writesVault = (sql: string) =>
 const createsReminderUrl = (sql: string) =>
   writesVault(sql) && sql.includes("send_reminders_url");
 
+/** Block 2, step 2: the key command. Two spaces after `public`: never `flat` it. */
+const KEY_COMMAND = `node -e "const c=require('node:crypto');const k=c.generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'jwk'});const b=(s)=>Buffer.from(s,'base64url');console.log('public  '+Buffer.concat([Buffer.from([4]),b(k.x),b(k.y)]).toString('base64url'));console.log('private '+k.d)"`;
+
+/** R-1: a statement names the view that holds secrets in the clear, or its column. */
+const readsSecret = (sql: string) => /\bdecrypted_secrets?\b/i.test(sql);
+
+/**
+ * R-1: a statement may read a decrypted secret only to answer whether it
+ * matches a pattern. The whole statement is compared, string literals blanked,
+ * so `*`, a second column and a table alias are refused too.
+ */
+const onlyMatchesSecret = (sql: string) =>
+  flat(sql.replace(/'[^']*'/g, "''")) ===
+  "select decrypted_secret ~ '' as ok from vault.decrypted_secrets where name = '';";
+
 /** A sentence says the secret VAPID_PUBLIC_KEY holds the same key. */
 const saysSameKey = (prose: string) =>
   sentences(prose).some(
@@ -559,6 +574,43 @@ describe("the item and statement readers (instrument controls, CAL-179)", () => 
         createUrl("purge-screenshots", "purge_screenshots_url"),
       ),
     ).toBe(false);
+  });
+});
+
+describe("docs/wiki/deployment.md: no secret on screen, and the key command as pinned (CAL-179 R-1)", () => {
+  const FROM = "from vault.decrypted_secrets";
+  const WHERE = "where name = 'k';";
+
+  test("every statement that reads a decrypted secret only matches it against a pattern, in both sections", () => {
+    const shape = `select decrypted_secret ~ '^a+$' as ok\n${FROM}\n${WHERE}`;
+    expect(onlyMatchesSecret(shape)).toBe(true);
+    for (const shows of [
+      `select decrypted_secret ${FROM} ${WHERE}`,
+      `select decrypted_secret as ok ${FROM} ${WHERE}`,
+      `select * ${FROM} ${WHERE}`,
+      `select s ${FROM} s ${WHERE}`,
+      `select decrypted_secret ~ '^a+$' as ok, decrypted_secret ${FROM} ${WHERE}`,
+    ]) {
+      expect(readsSecret(shows), shows).toBe(true);
+      expect(onlyMatchesSecret(shows), shows).toBe(false);
+    }
+
+    for (const heading of [LATER, PURGE]) {
+      const reading = sqlBlocks(section(heading)).filter(readsSecret);
+      expect(
+        reading.length,
+        `"${heading}" has no such statement`,
+      ).toBeGreaterThan(0);
+      expect(
+        reading.filter((s) => !onlyMatchesSecret(s)).map(flat),
+        `"${heading}" has a statement that can show a secret`,
+      ).toEqual([]);
+    }
+  });
+
+  test("step 2's one command is the contract's key command, character for character", () => {
+    const commands = fences(itemOf(LATER, 2)).filter((f) => f.tag !== "sql");
+    expect(commands.map((f) => f.code.trim())).toEqual([KEY_COMMAND]);
   });
 });
 
