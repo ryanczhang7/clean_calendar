@@ -319,9 +319,10 @@ true/false column may be shown as `t`/`f` or as `true`/`false`.
    ```
 
    Expected: `devices` at least 1, and `last_seen` a moment ago. If `devices`
-   is 0, stop here. Either the variable was missing or mistyped when the site
-   was built (do steps 4 and 5 again), or the phone still runs the old version
-   of the app (close it, open it again and take the update).
+   is 0, or `last_seen` is not from the last few minutes, stop here. Either the
+   variable was missing or mistyped when the site was built (do steps 4 and 5
+   again), or the phone still runs the old version of the app (close it, open
+   it again and take the update).
 8. **Last: add the Vault entry `send_reminders_url`.** This switches the job
    on: within a minute it sends the key of step 6 to this URL. Put your
    project ref in place of `<project-ref>`. Copy the ref rather than typing
@@ -360,8 +361,11 @@ true/false column may be shown as `t`/`f` or as `true`/`false`.
    had fell due. A body with `candidates` is the screenshot purge's answer,
    not this one. No new row yet: wait a minute and run it again.
 
-   If `timed_out = t`, do not delete anything: the database waits 5 seconds,
-   and the first call can be slower. Read again a minute later.
+   If `timed_out = t`, do not delete anything yet: the database waits 5
+   seconds, and the first call can be slower. Read again, a minute later
+   each time, so that you see a new answer. If the third reading in a row is
+   still timed out, delete the URL entry with the `delete` statement below, and
+   look at **Edge Functions → send-reminders → Logs**.
 
    If the newest answer is otherwise anything but 200, **stop the job first**,
    by deleting the URL entry:
@@ -377,20 +381,23 @@ true/false column may be shown as `t`/`f` or as `true`/`false`.
      is wrong.
    - `503` with the body `{"error":"vapid not configured"}`: one of the three
      secrets is missing or empty (step 3). No reminder was marked as sent.
+   - `502` with the body `{"error":"upstream"}`: the function ran and could
+     not read the database.
    - Any other `5xx`, including a `503` with another body: the function did
      not start, for example because a VAPID value is malformed or the
      `mailto:` is missing (step 3). See **Edge Functions → send-reminders →
      Logs**.
-   - `502` with the body `{"error":"upstream"}`: the function ran and could
-     not read the database.
+   - No status code, `timed_out = f` and an `error_msg`: the request reached no
+     function. Check the project ref in step 8 first.
 
    Once the cause is fixed, do step 8 again and read the new answer here.
 10. **Make a real reminder arrive.** In the app, create an event that starts
-    10 minutes from now, with the reminder "5 minutes before". Wait until the
-    app shows "Synced", then **close the app**.
+    10 to 25 minutes from now (the start time goes in quarter hours), with the
+    reminder "5 minutes before". Wait until the app shows "Synced", then **close
+    the app**.
 
-    Expected: about five minutes later, within a minute or two, a notification
-    with the event's title. Tapping it opens the event.
+    Expected: five minutes before the event's start, within a minute or two, a
+    notification with the event's title. Tapping it opens the event.
 
     Then run the first statement of step 9 again. Expected: a body with `due`
     1 and `sent` at least 1. The job answers once a minute and the statement
@@ -400,9 +407,12 @@ true/false column may be shown as `t`/`f` or as `true`/`false`.
     If the notification does not arrive, that body says where to look:
 
     - `due` stayed 0: the event or its reminder did not reach the server.
+    - `due` 1 with `sent`, `failed` and `pruned` all 0: no device is subscribed.
+      See step 7.
     - `due` 1 and `failed` above 0: the push was refused. In **Edge Functions →
       send-reminders → Logs**, the line "push to ... failed" holds the push
-      service's code. `403` points at two different keys (step 4).
+      service's code. `403` points at two different keys (steps 4, 5
+      and 7 again).
     - `due` 1, `sent` 0 and `pruned` above 0: the push service no longer knows
       the device, and its row was removed. Open the app on the phone again
       (step 7), so that it subscribes again.
@@ -433,8 +443,10 @@ Nothing reports a purge that does nothing or fails; its screenshots simply
 stay. Steps 6 and 7 below, on any later day, are how to find out whether it
 works.
 
-Nothing in these steps asks for, shows or stores a key or a token. **Never
-paste a Vault value, a key or the project's URL into a chat, an issue or this
+Nothing in these steps asks for, shows or stores a key or a token, unless
+step 3 finds `send_reminders_key` missing. Then you make that entry first, in
+step 6 of "Later (CAL-028)", which has you copy a key by hand. **Never paste a
+Vault value, a key or the project's URL into a chat, an issue or this
 repository.**
 
 1. In the Supabase dashboard open the project, then **SQL Editor**, then a
