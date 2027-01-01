@@ -164,6 +164,9 @@ named `production`.
    the `service_role` key here**: it bypasses row-level security and would
    ship to every browser.
 
+   Reminders add a seventh variable, which you set when you follow
+   "Later (CAL-028)" below.
+
 Put nothing at repository level: the workflow reads only from the
 `production` environment.
 
@@ -202,35 +205,249 @@ the current deadline, so check it there and restore before it passes.
 
 ## Later (CAL-028)
 
-Reminders (CAL-028) add their own one-time steps, not part of this story:
+This sets up reminders: notifications that reach your phone when the app is
+closed. The deploy already brings the edge function `send-reminders` and a job
+that calls it every minute. By hand, once, you add a VAPID key pair (the keys
+that let the function send to your devices) and two Supabase Vault entries.
+Until step 8 is done the job runs every minute and does nothing.
 
-- a VAPID key pair, set as three function secrets: `VAPID_PUBLIC_KEY`,
-  `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT`;
-- the Supabase Vault entries the reminder cron reads to call
-  `send-reminders`.
+Do the steps in order. Step 8 switches the job on, so it comes after
+everything the job needs.
 
-CAL-028's story says how to create each. `send-reminders` itself needs no
-change to the workflow: `supabase functions deploy` deploys every function.
+**Never paste a Vault value, a key or the project's URL into a chat, an issue
+or this repository.**
+
+Every `sql` statement below is run in the Supabase dashboard: open the
+project, then **SQL Editor**, then a new query, one statement at a time. A
+true/false column may be shown as `t`/`f` or as `true`/`false`.
+
+1. **See what is already there.** This shows names only, never a value:
+
+   ```sql
+   select name from vault.secrets
+   where name in ('send_reminders_url', 'send_reminders_key')
+   order by name;
+   ```
+
+   - No rows: normal for a new project. Go on.
+   - `send_reminders_key` is there: step 6 then only checks it.
+   - `send_reminders_url` is there: the job may already be running. Delete the
+     entry now, with the `delete` statement shown in step 9, so that the job
+     waits. You make it again in step 8.
+2. **Make one VAPID key pair.** Run this one line in a terminal, in any
+   folder. It needs Node, which this project already uses, and downloads
+   nothing:
+
+   ```sh
+   node -e "const c=require('node:crypto');const k=c.generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'jwk'});const b=(s)=>Buffer.from(s,'base64url');console.log('public  '+Buffer.concat([Buffer.from([4]),b(k.x),b(k.y)]).toString('base64url'));console.log('private '+k.d)"
+   ```
+
+   **Run it yourself, in your own terminal: never through an assistant, a chat
+   or a shared screen**, because the output is the private key.
+
+   Expected: two lines, `public` followed by 87 characters and `private`
+   followed by 43. Keep both in your password manager, then close that
+   terminal window.
+
+   Make a new pair even if the secrets of step 3 already exist: you cannot
+   tell from a stored secret which public key it belongs to.
+3. **Set the three function secrets.** In the Supabase dashboard: **Edge
+   Functions → Secrets**. Overwrite any that already exist.
+
+   - `VAPID_PUBLIC_KEY`: the public key from step 2.
+   - `VAPID_PRIVATE_KEY`: the private key from step 2.
+   - `VAPID_SUBJECT`: `mailto:<owner-email>`, with the `mailto:` included.
+
+   Use the dashboard only: a command line would keep the private key in the
+   shell's history. Apart from your password manager, the private key goes
+   nowhere else, and never to GitHub.
+4. **Set the public key as a GitHub environment variable.** In the repository
+   on GitHub: **Settings → Environments → production → Environment
+   variables**. Add `VITE_VAPID_PUBLIC_KEY`, in the environment `production`
+   and not at repository level.
+
+   Its value is the same public key as the secret `VAPID_PUBLIC_KEY`, both
+   from the pair you made in step 2. If the two differ, a device still
+   subscribes, but every notification sent to it is refused.
+5. **Deploy again.** The variable is compiled into the site, so nothing
+   changes until the site is built again. On GitHub: **Actions → deploy → Run
+   workflow**, branch `main`, and wait for green.
+
+   Green does not prove that the variable is set: a missing one does not fail
+   the deploy. Step 7 is the check.
+6. **Add the Vault entry `send_reminders_key`.** If step 1 showed it, go
+   straight to the check below. If not, open the **Vault** page in the
+   Supabase dashboard and add a new secret:
+
+   - Name: `send_reminders_key`.
+   - Value: the project's **legacy `service_role` JWT**, from **Project
+     Settings → API Keys**. Not a key that starts with `sb_secret_`: that is
+     no JWT and is refused.
+
+   This is the one place where you use that key by hand. The screenshot purge
+   reads the same entry.
+
+   Check it, whether you just made it or it was already there:
+
+   ```sql
+   select decrypted_secret ~ '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' as ok
+   from vault.decrypted_secrets
+   where name = 'send_reminders_key';
+   ```
+
+   Expected: one row, `ok = t`. If it is `f`, the value is not a JWT: correct
+   the entry on the Vault page and check again. No row means there is no entry
+   of that name.
+
+   `t` shows that the value has the shape of a JWT, not that it is the right
+   one. The public `anon` JWT passes here too, and is answered with `401` in
+   step 9.
+7. **Subscribe a device.** Do this before step 8: a reminder that falls due
+   while no device is subscribed is still marked as sent, and is lost.
+
+   On the phone, open the installed app. If "A new version is ready." appears,
+   take the update. Then open **Notifications** in the avatar menu and press
+   **Allow notifications**. If notifications were already allowed, opening the
+   app is enough.
+
+   The page then says "Notifications are on for this device.", but that is
+   only the browser's permission. Check that the device itself was saved:
+
+   ```sql
+   select count(*) as devices, max(last_seen_at) as last_seen
+   from public.push_subscriptions;
+   ```
+
+   Expected: `devices` at least 1, and `last_seen` a moment ago. If `devices`
+   is 0, or `last_seen` is not from the last few minutes, stop here. Either the
+   variable was missing or mistyped when the site was built (do steps 4 and 5
+   again), or the phone still runs the old version of the app (close it, open
+   it again and take the update).
+8. **Last: add the Vault entry `send_reminders_url`.** This switches the job
+   on: within a minute it sends the key of step 6 to this URL. Put your
+   project ref in place of `<project-ref>`. Copy the ref rather than typing
+   it: a wrong ref of the right shape is saved, and the key is then sent to
+   another project's address.
+
+   ```sql
+   with typed(url) as (
+     values ('https://<project-ref>.supabase.co/functions/v1/send-reminders')
+   )
+   select vault.create_secret(url, 'send_reminders_url') is not null as created
+   from typed
+   where url ~ '^https://[a-z0-9]+\.supabase\.co/functions/v1/send-reminders$'
+     and not exists (
+       select 1 from vault.secrets where name = 'send_reminders_url'
+     );
+   ```
+
+   Expected: one row, `created = t`. **No row means nothing was saved**: the
+   placeholder is still there, the URL has another shape, or the entry already
+   exists.
+
+   Go straight on to step 9.
+9. **Read the function's answer.** Within two minutes of step 8, run:
+
+   ```sql
+   select created, status_code, timed_out, error_msg, content as body
+   from net._http_response
+   order by created desc limit 3;
+   ```
+
+   Expected: a row less than two minutes old with `status_code = 200` and a
+   body of the form
+   `{"due":0,"sent":0,"pruned":0,"failed":0,"materialised":N}`, where `N` is
+   any number. `due` and `sent` above 0 only mean that a reminder you already
+   had fell due. A body with `candidates` is the screenshot purge's answer,
+   not this one. No new row yet: wait a minute and run it again.
+
+   If `timed_out = t`, do not delete anything yet: the database waits 5
+   seconds, and the first call can be slower. Read again, a minute later
+   each time, so that you see a new answer. If the third reading in a row is
+   still timed out, delete the URL entry with the `delete` statement below, and
+   look at **Edge Functions → send-reminders → Logs**.
+
+   If the newest answer is otherwise anything but 200, **stop the job first**,
+   by deleting the URL entry:
+
+   ```sql
+   delete from vault.secrets where name = 'send_reminders_url';
+   ```
+
+   Then look for the cause:
+
+   - `401`: the key entry is not the `service_role` JWT. Correct it (step 6).
+   - `404`: the function is not deployed under that name, or the project ref
+     is wrong.
+   - `503` with the body `{"error":"vapid not configured"}`: one of the three
+     secrets is missing or empty (step 3). No reminder was marked as sent.
+   - `502` with the body `{"error":"upstream"}`: the function ran and could
+     not read the database.
+   - Any other `5xx`, including a `503` with another body: the function did
+     not start, for example because a VAPID value is malformed or the
+     `mailto:` is missing (step 3). See **Edge Functions → send-reminders →
+     Logs**.
+   - No status code, `timed_out = f` and an `error_msg`: the request reached no
+     function. Check the project ref in step 8 first.
+
+   Once the cause is fixed, do step 8 again and read the new answer here.
+10. **Make a real reminder arrive.** In the app, create an event that starts
+    10 to 25 minutes from now (the start time goes in quarter hours), with the
+    reminder "5 minutes before". Wait until the app shows "Synced", then **close
+    the app**.
+
+    Expected: five minutes before the event's start, within a minute or two, a
+    notification with the event's title. Tapping it opens the event.
+
+    Then run the first statement of step 9 again. Expected: a body with `due`
+    1 and `sent` at least 1. The job answers once a minute and the statement
+    shows only the last three answers, so run it within three minutes of the
+    time the reminder was due, or with a larger `limit`.
+
+    If the notification does not arrive, that body says where to look:
+
+    - `due` stayed 0: the event or its reminder did not reach the server.
+    - `due` 1 with `sent`, `failed` and `pruned` all 0: no device is subscribed.
+      See step 7.
+    - `due` 1 and `failed` above 0: the push was refused. In **Edge Functions →
+      send-reminders → Logs**, the line "push to ... failed" holds the push
+      service's code. `403` points at two different keys (steps 4, 5
+      and 7 again).
+    - `due` 1, `sent` 0 and `pruned` above 0: the push service no longer knows
+      the device, and its row was removed. Open the app on the phone again
+      (step 7), so that it subscribes again.
+    - `sent` at least 1 and nothing shown: look at the phone's own notification
+      settings for the browser.
+
+    To try again, create a new event. Waiting does not help: a reminder is
+    marked as sent once the job has tried it, whether or not the notification
+    got through.
+
+To replace the key pair later, do steps 2 to 5 again. Each device subscribes
+again when it next opens the app; until then its reminders fail.
 
 ## Later (CAL-178): the screenshot purge
 
 A daily job, `purge-screenshots`, calls the edge function of the same name at
 09:17 UTC. The function deletes a stored screenshot once its capture has had
-no live event for 7 days. The deploy brings the job and the function; one
-Supabase Vault entry is made by hand, once, after the reminder entries of
-"Later (CAL-028)" exist. Until then the job runs every day and does nothing.
+no live event for 7 days. The deploy brings the job and the function; the
+Supabase Vault entries it reads are made by hand, once. Until both exist the
+job runs every day and does nothing.
 
 It reads two entries: `purge_screenshots_url`, made below, and
 `send_reminders_key`, which **both jobs read**, the reminders and the purge.
-Change or remove that key and both are affected.
+Change or remove that key and both are affected. The purge does not need
+`send_reminders_url`, and it works with reminders not set up at all.
 
 Nothing reports a purge that does nothing or fails; its screenshots simply
 stay. Steps 6 and 7 below, on any later day, are how to find out whether it
 works.
 
-Nothing in these steps asks for, shows or stores a key or a token, and you
-type no project-specific value. **Never paste a Vault value, a key or the
-project's URL into a chat, an issue or this repository.**
+Nothing in these steps asks for, shows or stores a key or a token, unless
+step 3 finds `send_reminders_key` missing. Then you make that entry first, in
+step 6 of "Later (CAL-028)", which has you copy a key by hand. **Never paste a
+Vault value, a key or the project's URL into a chat, an issue or this
+repository.**
 
 1. In the Supabase dashboard open the project, then **SQL Editor**, then a
    new query. Every statement below is run there, one at a time. A true/false
@@ -249,25 +466,32 @@ project's URL into a chat, an issue or this repository.**
 
    ```sql
    select name from vault.secrets
-   where name in ('send_reminders_url', 'send_reminders_key', 'purge_screenshots_url')
+   where name in ('send_reminders_key', 'purge_screenshots_url')
    order by name;
    ```
 
-   Expected: `send_reminders_key` and `send_reminders_url`. If either is
-   missing, stop and make it first ("Later (CAL-028)"). If
+   Expected: `send_reminders_key`. If it is missing, do step 6 of
+   "Later (CAL-028)" and nothing else of that section, then come back here. If
    `purge_screenshots_url` is already there, skip step 4.
-4. Make the one new entry, from the reminder URL that is already there:
+4. Make the URL entry, with your project ref in place of `<project-ref>`.
+   Copy the ref rather than typing it: a wrong ref of the right shape is
+   saved, and the key is then sent to another project's address.
 
    ```sql
-   select vault.create_secret(
-     regexp_replace(decrypted_secret, '/send-reminders/?$', '/purge-screenshots'),
-     'purge_screenshots_url'
-   ) is not null as created
-   from vault.decrypted_secrets
-   where name = 'send_reminders_url';
+   with typed(url) as (
+     values ('https://<project-ref>.supabase.co/functions/v1/purge-screenshots')
+   )
+   select vault.create_secret(url, 'purge_screenshots_url') is not null as created
+   from typed
+   where url ~ '^https://[a-z0-9]+\.supabase\.co/functions/v1/purge-screenshots$'
+     and not exists (
+       select 1 from vault.secrets where name = 'purge_screenshots_url'
+     );
    ```
 
-   Expected: one row, `created = t`.
+   Expected: one row, `created = t`. **No row means nothing was saved**: the
+   placeholder is still there, the URL has another shape, or the entry already
+   exists.
 5. Check its shape without displaying it:
 
    ```sql
@@ -276,18 +500,16 @@ project's URL into a chat, an issue or this repository.**
    where name = 'purge_screenshots_url';
    ```
 
-   Expected: `ok = t`. If it is `f`, **do not go on to step 6**: step 4 has
-   saved some other URL, and both step 6 and the daily job would send the key
+   Expected: `ok = t`. If it is `f`, **do not go on to step 6**: the entry
+   holds some other URL, and both step 6 and the daily job would send the key
    to it. Take the entry out again, which touches neither reminder entry:
 
    ```sql
    delete from vault.secrets where name = 'purge_screenshots_url';
    ```
 
-   Expected: one row deleted. With the entry gone the job does nothing. The
-   reminder URL then has a shape step 4 does not expect (it expects
-   `https://<project-ref>.supabase.co/functions/v1/send-reminders`); find out
-   why before making the entry again.
+   Expected: one row deleted. With the entry gone the job does nothing. Then
+   do step 4 again.
 6. Make a run:
 
    ```sql

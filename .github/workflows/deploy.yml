@@ -47,14 +47,17 @@ jobs:
       - name: Gates
         run: bash scripts/gates.sh --fast
 
-      # The three VITE_ variables are public (they are compiled into the
+      # The four VITE_ variables are public (they are compiled into the
       # bundle); they come from the environment's variables, on this step only.
+      # An unset VITE_VAPID_PUBLIC_KEY does not fail the build: it builds an
+      # app that cannot subscribe a device to reminders.
       - name: Build
         run: pnpm build
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
           VITE_OWNER_EMAIL: ${{ vars.VITE_OWNER_EMAIL }}
+          VITE_VAPID_PUBLIC_KEY: ${{ vars.VITE_VAPID_PUBLIC_KEY }}
 
       # Schema and functions BEFORE the client: the new client never runs
       # against a schema older than it expects, and a failed migration stops

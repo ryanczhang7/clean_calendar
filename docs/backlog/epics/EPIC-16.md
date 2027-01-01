@@ -15,7 +15,7 @@ Two open items from the v1 audits that are cheap, touch files no v2 story touche
 
 ## Done when
 
-`package.json` and the app agree on the released version from one source; a mutation run uses a stated number of workers.
+`package.json` and the app agree on the released version from one source; a mutation run uses a stated number of workers; following the deployment guide, a reminder arrives on a subscribed device of the live site.
 
 ## Stories
 

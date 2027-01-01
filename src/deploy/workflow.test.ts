@@ -186,6 +186,8 @@ const VARS = [
   "VITE_SUPABASE_URL",
   "VITE_SUPABASE_ANON_KEY",
   "VITE_OWNER_EMAIL",
+  // CAL-179: the app's half of the reminder key pair. Public, so a variable.
+  "VITE_VAPID_PUBLIC_KEY",
 ];
 
 /** Every `secrets.X` / `vars.X` inside a `${{ }}` anywhere in `value`. */
@@ -214,6 +216,7 @@ const ALLOWED_REFS: Record<Role, string[]> = {
     "vars.VITE_SUPABASE_URL",
     "vars.VITE_SUPABASE_ANON_KEY",
     "vars.VITE_OWNER_EMAIL",
+    "vars.VITE_VAPID_PUBLIC_KEY",
   ],
   // Recognised only so a `supabase link` step is named, never allowed: it is
   // not in the contract (Return 1), so any reference it makes is a leak.
@@ -409,7 +412,7 @@ describe("deploy.yml: the steps (AC-1, AC-2)", () => {
     }
   });
 
-  test("the build is `pnpm build` with exactly the three VITE_ variables from the environment", () => {
+  test("the build is `pnpm build` with exactly the four VITE_ variables from the environment (CAL-179 AC-1)", () => {
     const build = stepFor("build");
     expect(oneLine(build.run ?? "")).toBe("pnpm build");
     const env = build.env ?? {};
@@ -417,6 +420,7 @@ describe("deploy.yml: the steps (AC-1, AC-2)", () => {
       "VITE_OWNER_EMAIL",
       "VITE_SUPABASE_ANON_KEY",
       "VITE_SUPABASE_URL",
+      "VITE_VAPID_PUBLIC_KEY",
     ]);
     for (const [k, v] of Object.entries(env)) {
       expect(isExpr(v, "vars", k), `${k} = ${String(v)}`).toBe(true);
@@ -577,7 +581,7 @@ describe("deploy.yml: the steps (AC-1, AC-2)", () => {
     }
   });
 
-  test("exactly the four settled secrets and six settled variables are referenced", () => {
+  test("exactly the four settled secrets and seven settled variables are referenced (CAL-179 AC-2)", () => {
     const refs = new Set(contextRefs(workflow()));
     expect([...refs].filter((r) => r.startsWith("secrets.")).sort()).toEqual(
       SECRETS.map((s) => `secrets.${s}`).sort(),
