@@ -5,8 +5,10 @@ import { describe, expect, test } from "vitest";
 // CAL-030 AC-4, Contract Block 3 (headings pinned by RED, 2026-10-29). The
 // deployment guide lists every one-time step, in order, as numbered `##`
 // headings; each step's section carries the facts the owner needs from it.
-// The VAPID keys and the Vault entries belong to CAL-028 and appear only in
-// the closing "Later (CAL-028)" section.
+// The VAPID keys and the reminder job's Vault entries appear in no numbered
+// heading, only in the closing "Later" sections. "Later (CAL-028)" keeps the
+// name of the story that built reminders; since CAL-179 it is the whole
+// procedure that sets them up, and sends the reader to no story.
 //
 // Secret names are assembled from fragments so this file never spells an
 // assignment of one (src/deploy/noSecrets.test.ts scans it) and does not join
@@ -127,6 +129,75 @@ function listItems(body: string, scope: string): string[] {
 
 /** How many times `needle` occurs in `s`. */
 const mentions = (s: string, needle: string) => s.split(needle).length - 1;
+
+interface Fence {
+  /** The word after the opening fence: `sql`, `sh`, or "" for none. */
+  tag: string;
+  code: string;
+  /** Everything in the text before this block's opening fence. */
+  before: string;
+}
+
+/** Every fenced code block in `text`, at any indentation, in order. */
+function fences(text: string): Fence[] {
+  const out: Fence[] = [];
+  const lines = text.split("\n");
+  let open: { tag: string; at: number } | null = null;
+  lines.forEach((line, i) => {
+    const mark = /^\s*```\s*(\S*)\s*$/.exec(line);
+    if (mark === null) return;
+    if (open === null) {
+      open = { tag: mark[1] ?? "", at: i };
+      return;
+    }
+    out.push({
+      tag: open.tag,
+      code: lines.slice(open.at + 1, i).join("\n"),
+      before: lines.slice(0, open.at).join("\n"),
+    });
+    open = null;
+  });
+  return out;
+}
+
+/** CAL-179: the content of every `sql` block - "a statement" in the criteria. */
+const sqlBlocks = (text: string) =>
+  fences(text)
+    .filter((f) => f.tag === "sql")
+    .map((f) => f.code);
+
+/** `text` with each fenced block replaced by a blank line, bold marks off. */
+const proseOf = (text: string) =>
+  text.replace(/^\s*```[\s\S]*?^\s*```\s*$/gm, "\n\n").replaceAll("**", "");
+
+/**
+ * CAL-179: the top-level numbered items of a section, in order, without their
+ * markers. An item runs from a line matching `^\d+\. ` up to the next such
+ * line or the first non-blank line that is not indented. No indentation width
+ * is assumed: the continuation of `10.` is one column wider than that of `1.`.
+ */
+function numberedItems(body: string): string[] {
+  const out: string[] = [];
+  let inside = false;
+  for (const line of body.split("\n")) {
+    if (/^\d+\. /.test(line)) {
+      out.push(`${line.replace(/^\d+\. /, "")}\n`);
+      inside = true;
+    } else if (/^\S/.test(line)) {
+      inside = false;
+    } else if (inside) {
+      out[out.length - 1] += `${line}\n`;
+    }
+  }
+  return out;
+}
+
+/** The bold text an item opens with, or "" when it opens with none. */
+const titleOf = (item: string) => /^\*\*(.+?)\*\*/.exec(flat(item))?.[1] ?? "";
+
+/** An item's prose as one line, its bold title and its code blocks left out. */
+const stepProse = (item: string) =>
+  flat(proseOf(item.replace(/^\*\*[\s\S]+?\*\*/, "")));
 
 describe("the section reader (instrument control)", () => {
   test("splits on `## ` headings only, not on `###` or prose", () => {
@@ -288,5 +359,410 @@ describe("docs/wiki/deployment.md: VAPID and Vault are CAL-028's (AC-4)", () => 
   test("no numbered step mentions VAPID or Vault", () => {
     const offenders = STEPS.filter((h) => /vapid|vault/i.test(section(h)));
     expect(offenders).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CAL-179: the reminders section as a procedure, and the purge section's use
+// of the same key. Statements, titles and names are compared exactly. What the
+// guide SAYS is oracle-free: each matcher below looks for the names and the
+// relation that must share a sentence, never for the wording, and has a
+// control sentence that says the opposite or omits a name.
+// ---------------------------------------------------------------------------
+
+const PURGE = "Later (CAL-178): the screenshot purge";
+const PUBLIC = "VAPID_PUBLIC_KEY";
+const VITE_PUBLIC = "VITE_VAPID_PUBLIC_KEY";
+
+/** Block 2: the bold titles of the ten steps, exactly, in order. */
+const REMINDER_STEPS = [
+  "See what is already there.",
+  "Make one VAPID key pair.",
+  "Set the three function secrets.",
+  "Set the public key as a GitHub environment variable.",
+  "Deploy again.",
+  "Add the Vault entry `send_reminders_key`.",
+  "Subscribe a device.",
+  "Last: add the Vault entry `send_reminders_url`.",
+  "Read the function's answer.",
+  "Make a real reminder arrive.",
+];
+
+/** Step `k` (1-based) of a section, or "" when the section has no such step. */
+const itemOf = (heading: string, k: number) =>
+  numberedItems(section(heading))[k - 1] ?? "";
+
+/** Blocks 2 and 3: the statement that saves a function's URL in Vault. */
+const createUrl = (fn: string, entry: string) =>
+  flat(`
+    with typed(url) as (
+      values ('https://<project-ref>.supabase.co/functions/v1/${fn}')
+    )
+    select vault.create_secret(url, '${entry}') is not null as created
+    from typed
+    where url ~ '^https://[a-z0-9]+\\.supabase\\.co/functions/v1/${fn}$'
+      and not exists (
+        select 1 from vault.secrets where name = '${entry}'
+      );`);
+
+const DELETE_URL =
+  "delete from vault.secrets where name = 'send_reminders_url';";
+
+/** Whether a statement writes a Vault entry, whichever one. */
+const writesVault = (sql: string) =>
+  /\b(?:create_secret|update_secret)\b|\binsert\s+into\s+vault\b/i.test(sql);
+
+const createsReminderUrl = (sql: string) =>
+  writesVault(sql) && sql.includes("send_reminders_url");
+
+/** A sentence says the secret VAPID_PUBLIC_KEY holds the same key. */
+const saysSameKey = (prose: string) =>
+  sentences(prose).some(
+    (s) =>
+      spans(s).includes(PUBLIC) &&
+      /\b(?:same|identical|equal)\b/i.test(s) &&
+      !/\b(?:not|never)\s+(?:\w+\s+)?(?:same|identical|equal)\b/i.test(s),
+  );
+
+/** A sentence names the environment `production`. */
+const saysProduction = (prose: string) =>
+  sentences(prose).some(
+    (s) => /\benvironments?\b/i.test(s) && /\bproduction\b/.test(s),
+  );
+
+/** A sentence says the value has an effect only from the next deploy or build. */
+const saysOnlyAfterDeploy = (prose: string) =>
+  sentences(prose).some(
+    (s) =>
+      /\b(?:nothing|effect|changes?|compiled|baked|read|sees?|reach(?:es)?|picks?)\b/i.test(
+        s,
+      ) &&
+      /\b(?:until|next|not before|only (?:when|after|once|at|with|by))\b/i.test(
+        s,
+      ) &&
+      /\b(?:re)?(?:deploy(?:s|ed|ment)?|builds?|built)\b/i.test(s),
+  );
+
+/** A paragraph is about an answer that is NOT 200. */
+const saysNot200 = (paragraph: string) =>
+  /\b(?:but|not|than|except|unless|isn't|from)\b[^.,;:]{0,25}\b200\b/i.test(
+    paragraph,
+  ) ||
+  (/\b200\b/.test(paragraph) &&
+    /\b(?:any other|anything else|otherwise)\b/i.test(paragraph));
+
+/** A sentence says `send_reminders_url` is not needed, read or used. */
+const saysUrlNotNeeded = (prose: string) =>
+  sentences(prose).some(
+    (s) =>
+      spans(s).includes("send_reminders_url") &&
+      /\b(?:not|never|doesn't|isn't)\s+(?:\w+\s+)?(?:need|use|read|require|depend)(?:s|d|ed)?\b|\bwithout\b|\bno need\b/i.test(
+        s,
+      ),
+  );
+
+/** Every step number `s` refers to: "step 6", "steps 2 and 6", "steps 2-6". */
+const stepNumbers = (s: string) =>
+  captures(
+    s,
+    /\bsteps?\s+(\d+(?:\s*(?:,|and|or|to|through|-|–)\s*(?:and\s+|or\s+)?\d+)*)/gi,
+  ).flatMap((list) => list.match(/\d+/g) ?? []);
+
+/** Block 5: whatever in `body` sends the reader to a story file. */
+const storyPointers = (body: string) =>
+  flat(body)
+    .replaceAll("Later (CAL-178)", "")
+    .match(/\bstor(?:y|ies)\b|docs\/backlog|\bCAL-\d+/gi) ?? [];
+
+/** A sentence says reminders add a seventh variable, and where. */
+const saysSeventhVariable = (prose: string) =>
+  sentences(prose).some(
+    (s) =>
+      s.includes(LATER) &&
+      /\bremind/i.test(s) &&
+      /\b(?:seventh|7th)\b/i.test(s) &&
+      /\bvariable\b/i.test(s),
+  );
+
+describe("the item and statement readers (instrument controls, CAL-179)", () => {
+  const body = [
+    "intro",
+    "",
+    "1. **One.** text",
+    "   continued",
+    "",
+    "   ```sql",
+    "   select 1;",
+    "   ```",
+    "",
+    "   - a nested bullet",
+    "     1. a nested number",
+    "",
+    "2. **Two",
+    "   words.** then",
+    "",
+    "   ```sh",
+    "   echo select 2;",
+    "   ```",
+    "10. **Ten.** last",
+    "",
+    "    ```sql",
+    "    select 10;",
+    "    ```",
+    "",
+    "    its own end",
+    "",
+    "A paragraph after the list.",
+    "",
+    "    indented, after the list",
+    "",
+    "```sql",
+    "select 99;",
+    "```",
+    "",
+  ].join("\n");
+
+  test("the item reader keeps nested lists, blank lines and item 10's wider indent, and stops at the paragraph after the list", () => {
+    const items = numberedItems(body);
+    expect(items.map(titleOf)).toEqual(["One.", "Two words.", "Ten."]);
+    expect(items[0]).toContain("a nested bullet");
+    expect(items[0]).toContain("1. a nested number");
+    expect(items[2]).toContain("select 10;");
+    expect(items[2]).toContain("its own end");
+    expect(items[2]).not.toContain("after the list");
+    expect(items[2]).not.toContain("select 99;");
+  });
+
+  test("the statement reader returns `sql` blocks at any indent, and never a block with another tag", () => {
+    expect(sqlBlocks(body).map(flat)).toEqual([
+      "select 1;",
+      "select 10;",
+      "select 99;",
+    ]);
+  });
+
+  test("a step's prose leaves out its title and every code block", () => {
+    expect(numberedItems(body).map(stepProse)).toEqual([
+      "text continued - a nested bullet 1. a nested number",
+      "then",
+      "last its own end",
+    ]);
+  });
+
+  test("only a statement that writes the entry counts as creating `send_reminders_url`", () => {
+    expect(
+      createsReminderUrl(createUrl("send-reminders", "send_reminders_url")),
+    ).toBe(true);
+    expect(createsReminderUrl(DELETE_URL)).toBe(false);
+    expect(
+      createsReminderUrl(
+        createUrl("purge-screenshots", "purge_screenshots_url"),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("what the prose matchers accept and refuse (control sentences, CAL-179)", () => {
+  const cases: [string, (s: string) => unknown, string, string[]][] = [
+    [
+      "the same public key",
+      saysSameKey,
+      `Use the same public key as the secret \`${PUBLIC}\`.`,
+      [
+        `Use the same public key as \`${VITE_PUBLIC}\`.`,
+        `It is not the same key as the secret \`${PUBLIC}\`.`,
+        `Set the secret \`${PUBLIC}\` too.`,
+      ],
+    ],
+    [
+      "the environment production",
+      saysProduction,
+      "Settings → Environments → production → Environment variables.",
+      [
+        "Set it as a variable at repository level.",
+        "Add it to the environment `preview`.",
+      ],
+    ],
+    [
+      "no effect before a deploy",
+      saysOnlyAfterDeploy,
+      "Nothing changes until the site is built again.",
+      [
+        "It takes effect at once, without a deploy.",
+        "Run the workflow and wait until the deploy is green.",
+        "The value is compiled into the build.",
+      ],
+    ],
+    [
+      "an answer that is not 200",
+      saysNot200,
+      "On anything but 200, stop the job first, then look:",
+      [
+        "When the answer is 200, run this:",
+        "Expected: a row less than two minutes old with `status_code = 200`.",
+        "On any failure, run this:",
+      ],
+    ],
+    [
+      "the purge does not need the reminder URL",
+      saysUrlNotNeeded,
+      "It does not need `send_reminders_url`.",
+      [
+        "It needs `send_reminders_url` first.",
+        "It does not need `purge_screenshots_url`.",
+      ],
+    ],
+    [
+      "a seventh variable, and where",
+      saysSeventhVariable,
+      `Reminders add a seventh variable: see "${LATER}" below.`,
+      [
+        `Reminders are set up in "${LATER}" below.`,
+        "Reminders add a seventh variable, described below.",
+        `Reminders add no variable: see "${LATER}".`,
+      ],
+    ],
+  ];
+
+  test.each(cases)("%s", (_fact, says, accepted, refused) => {
+    expect(says(accepted), accepted).toBe(true);
+    for (const s of refused) expect(says(s), s).toBe(false);
+  });
+
+  test("step numbers are read from a single reference, a list and a range", () => {
+    expect(stepNumbers(`do step 6 of "${LATER}"`)).toEqual(["6"]);
+    expect(stepNumbers("do steps 2, 3 and 6")).toEqual(["2", "3", "6"]);
+    expect(stepNumbers("do steps 2 to 6")).toEqual(["2", "6"]);
+  });
+
+  test("a pointer to a story is found; the purge heading and the word history are not one", () => {
+    expect(storyPointers("see CAL-028's story")).toEqual(["CAL-028", "story"]);
+    expect(storyPointers("in docs/backlog")).toEqual(["docs/backlog"]);
+    expect(storyPointers("see Later\n(CAL-178)")).toEqual([]);
+    expect(storyPointers("the shell's history")).toEqual([]);
+  });
+});
+
+describe("docs/wiki/deployment.md: the reminders section is a procedure (CAL-179 AC-3, AC-4, AC-5, AC-7)", () => {
+  test("its numbered steps are exactly the ten, in the order that leaves `send_reminders_url` until a device is subscribed (AC-3)", () => {
+    expect(numberedItems(section(LATER)).map(titleOf)).toEqual(REMINDER_STEPS);
+  });
+
+  test("only step 8 holds a statement that creates `send_reminders_url` (AC-3)", () => {
+    const creating = numberedItems(section(LATER)).flatMap((item, i) =>
+      sqlBlocks(item)
+        .filter(createsReminderUrl)
+        .map(() => i + 1),
+    );
+    expect(creating).toEqual([8]);
+    // Nor does a block outside the steps, before or after the list.
+    expect(sqlBlocks(section(LATER)).filter(createsReminderUrl)).toHaveLength(
+      1,
+    );
+  });
+
+  test("step 3 names the three function secrets (AC-4)", () => {
+    // Whole backticked names: VITE_VAPID_PUBLIC_KEY contains VAPID_PUBLIC_KEY.
+    expect(spans(stepProse(itemOf(LATER, 3)))).toEqual(
+      expect.arrayContaining([
+        PUBLIC,
+        n("VAPID", "PRIVATE", "KEY"),
+        "VAPID_SUBJECT",
+      ]),
+    );
+  });
+
+  test("step 4 names VITE_VAPID_PUBLIC_KEY and says it holds the same key as the secret VAPID_PUBLIC_KEY, from one pair (AC-4)", () => {
+    const prose = stepProse(itemOf(LATER, 4));
+    expect(spans(prose)).toContain(VITE_PUBLIC);
+    expect(saysSameKey(prose), `step 4 says: ${prose}`).toBe(true);
+    expect(prose).toMatch(/\bpair\b|\bstep 2\b/i);
+  });
+
+  test("step 4 puts the variable in the environment `production` (AC-4)", () => {
+    const prose = stepProse(itemOf(LATER, 4));
+    expect(saysProduction(prose), `step 4 says: ${prose}`).toBe(true);
+  });
+
+  test("step 4 or 5 says the variable has no effect until the site is deployed again (AC-4)", () => {
+    const prose = [4, 5].map((k) => stepProse(itemOf(LATER, k)));
+    expect(
+      prose.some(saysOnlyAfterDeploy),
+      `steps 4 and 5 say: ${prose.join(" | ")}`,
+    ).toBe(true);
+  });
+
+  test("step 8's statement saves the URL only in its exact shape and only when no such entry exists (AC-5)", () => {
+    expect(sqlBlocks(itemOf(LATER, 8)).filter(writesVault).map(flat)).toEqual([
+      createUrl("send-reminders", "send_reminders_url"),
+    ]);
+  });
+
+  test("step 9 gives the statement that deletes `send_reminders_url`, for an answer that is not 200 (AC-5)", () => {
+    const deleting = fences(itemOf(LATER, 9)).filter(
+      (f) => f.tag === "sql" && /\bdelete\b/i.test(f.code),
+    );
+    expect(deleting.map((f) => flat(f.code))).toEqual([DELETE_URL]);
+    // The paragraph that leads into the statement says when to run it.
+    const lead = paragraphs(proseOf(deleting[0]?.before ?? "")).at(-1) ?? "";
+    expect(saysNot200(lead), `it is introduced by: ${lead}`).toBe(true);
+  });
+
+  test("it does not send the reader to a story file (AC-7)", () => {
+    expect(storyPointers(section(LATER))).toEqual([]);
+  });
+
+  test('step 7 of the guide says reminders add a seventh variable and names "Later (CAL-028)" (AC-7)', () => {
+    // That it does so without "VAPID" or "Vault" is the last case of this file's
+    // CAL-030 block, "no numbered step mentions VAPID or Vault".
+    expect(
+      saysSeventhVariable(proseOf(step(7))),
+      "no sentence of step 7 says so",
+    ).toBe(true);
+  });
+});
+
+describe("docs/wiki/deployment.md: the purge section does not need `send_reminders_url` (CAL-179 AC-6)", () => {
+  test("no statement in it names `send_reminders_url`", () => {
+    const statements = sqlBlocks(section(PURGE)).map(flat);
+    expect(statements.length, "no statement was read").toBeGreaterThan(0);
+    expect(statements.filter((s) => s.includes("send_reminders_url"))).toEqual(
+      [],
+    );
+  });
+
+  test("it says the purge does not need `send_reminders_url`", () => {
+    expect(
+      saysUrlNotNeeded(proseOf(section(PURGE))),
+      "no sentence says so",
+    ).toBe(true);
+  });
+
+  test("step 3 looks for the key and the purge URL, and expects `send_reminders_key` alone", () => {
+    const item = itemOf(PURGE, 3);
+    expect(
+      sqlBlocks(item)
+        .flatMap((s) => captures(s, /'([^']*)'/g))
+        .sort(),
+    ).toEqual(["purge_screenshots_url", "send_reminders_key"]);
+    const expected = sentences(proseOf(item)).filter((s) =>
+      /\bexpected\b/i.test(s),
+    );
+    expect(expected.flatMap(spans)).toEqual(["send_reminders_key"]);
+  });
+
+  test("step 3 sends a reader without the key to step 6 of the reminders section and to no other step", () => {
+    const all = sentences(proseOf(itemOf(PURGE, 3)));
+    const pointing = all.filter((s) => s.includes(LATER));
+    expect(pointing.flatMap(stepNumbers)).toEqual(["6"]);
+    expect(pointing.join(" ")).toMatch(
+      /\b(?:missing|absent|not (?:there|listed|shown)|isn't (?:there|listed|shown)|no rows?)\b/i,
+    );
+  });
+
+  test("step 4 creates `purge_screenshots_url` from a typed project ref, under the same two conditions", () => {
+    expect(sqlBlocks(itemOf(PURGE, 4)).filter(writesVault).map(flat)).toEqual([
+      createUrl("purge-screenshots", "purge_screenshots_url"),
+    ]);
   });
 });
