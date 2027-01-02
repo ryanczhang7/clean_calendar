@@ -2,7 +2,7 @@
 id: EPIC-16
 title: Loose ends from v1
 status: todo
-stories: [CAL-156, CAL-157, CAL-164, CAL-179, CAL-180]
+stories: [CAL-156, CAL-157, CAL-164, CAL-179, CAL-180, CAL-184, CAL-185, CAL-186]
 ---
 
 ## Goal
@@ -24,6 +24,9 @@ Two open items from the v1 audits that are cheap, touch files no v2 story touche
 - CAL-164 - A green coverage run stands in for unit, and unit still runs alone every week (2026-12-08, harness runtime audit round 2, item 1)
 - CAL-179 - The live site can deliver a reminder (2026-12-29, found during CAL-178's hosted check)
 - CAL-180 - Settings says whether reminders are really on (2026-12-29, CAL-179 question 1)
+- CAL-184 - On a phone the event sheet's Save and Cancel are not covered by the bottom bar (2027-01-01, the owner's report from the phone; it blocks CAL-179's DV-4)
+- CAL-185 - Double-tapping a day in the month on a phone starts a new event on that day (2027-01-01, the owner's request)
+- CAL-186 - An event's location opens in the maps app (2027-01-01, the owner's question; `components.md`, Event sheet, field 5, never built)
 
 ## Deliberately not in this epic
 
