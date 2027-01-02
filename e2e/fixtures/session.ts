@@ -195,6 +195,8 @@ export type SeedEvent = {
   starts_at: string;
   ends_at: string;
   all_day?: boolean;
+  /** IANA id. Left out, the database stores America/Chicago. */
+  start_tz?: string;
   recurrence?: { freq: "daily" | "weekly" | "yearly"; until: null; tz: string };
   /** CAL-152 Block 8: a captured event. Default (the column's) "manual". */
   origin?: "manual" | "capture";

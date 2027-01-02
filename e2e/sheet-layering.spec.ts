@@ -36,6 +36,9 @@ test.beforeEach(async () => {
     kind_id: restaurant.id,
     starts_at: at(12).toISOString(),
     ends_at: at(13).toISOString(),
+    // This machine's zone, so that Lunch's name ends at its times. In another
+    // zone (CI runs in UTC) the row would add ", 06:00 Chicago time".
+    start_tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
 });
 
