@@ -4,7 +4,8 @@
    CAL-031 does. */
 .legend {
   position: fixed;
-  inset: auto 0 0 0;
+  /* Above the bottom bar, which paints over it. */
+  inset: auto 0 var(--size-bottomnav) 0;
   z-index: var(--z-panel);
   max-height: 70dvh;
   overflow-y: auto;
