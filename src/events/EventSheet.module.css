@@ -3,7 +3,7 @@
    desktop (from 1024px). jsdom sees none of this. */
 .sheet {
   position: fixed;
-  z-index: 20;
+  z-index: var(--z-sheet);
   inset: auto 0 0;
   display: flex;
   flex-direction: column;
