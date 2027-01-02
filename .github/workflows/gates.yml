@@ -44,6 +44,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Backlog documents alone (HARNESS-187): when every changed path is a `.md`
+      # file under docs/backlog/, `check` answers proven=true and every step below
+      # is skipped. The job still reports success. A new step needs the same `if:`.
+      # boundaries.yml always runs, and is what reads story files.
+      - id: check
+        name: Does this change need the gates?
+        run: bash scripts/proven-tree.sh check
+
       # The harness itself needs nothing but bash. Add the toolchain your
       # project.conf gate commands actually invoke - the bootstrap story should
       # add the setup step for the chosen stack here.
@@ -63,14 +71,18 @@ jobs:
       # every required gate BLOCKED on `pnpm: command not found` and
       # `deno: command not found`.
       - uses: pnpm/action-setup@v4
+        if: steps.check.outputs.proven != 'true'
       - uses: actions/setup-node@v4
+        if: steps.check.outputs.proven != 'true'
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - uses: denoland/setup-deno@v2
+        if: steps.check.outputs.proven != 'true'
         with:
           deno-version: v2.9.x
       - name: Install dependencies
+        if: steps.check.outputs.proven != 'true'
         run: pnpm install --frozen-lockfile
 
       # The `integration` gate (optional repo-wide, required by CAL-017 and
@@ -79,6 +91,7 @@ jobs:
       # at launch and reports nothing about the specs. --with-deps installs
       # the shared libraries Chromium needs on ubuntu-latest.
       - name: Install Playwright Chromium
+        if: steps.check.outputs.proven != 'true'
         run: pnpm exec playwright install --with-deps chromium
 
       # The `db` gate (CAL-004) runs supabase/tests/**/*.db.test.ts against a
@@ -86,6 +99,7 @@ jobs:
       # on ubuntu-latest; the CLI is the `supabase` dev dependency. `start`
       # applies supabase/migrations and supabase/seed.sql.
       - name: Start local Supabase
+        if: steps.check.outputs.proven != 'true'
         run: pnpm exec supabase start
 
       # The harness's own tests. They need nothing but bash and git, and they
@@ -132,6 +146,7 @@ jobs:
       # every suite; the weekly `schedule:` above is what catches a wrong skip.
       # It needs the base branch fetched: the `fetch-depth: 0` above.
       - name: Harness self-test
+        if: steps.check.outputs.proven != 'true'
         env:
           SELFTEST_JOBS: 4
         run: bash scripts/selftest.sh --ci
@@ -165,19 +180,22 @@ jobs:
       # locally, where it is free - so a local run keeps full coverage and
       # `ci-local.test.sh`'s derivation still holds.
       - name: Harness self-test, with colour forced
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.check.outputs.proven != 'true'
         run: FORCE_COLOR=1 CLICOLOR_FORCE=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.ui GIT_CONFIG_VALUE_0=always bash scripts/selftest.sh
 
       - name: Show configured gates
+        if: steps.check.outputs.proven != 'true'
         run: bash scripts/gates.sh --list
 
       # Catches a gate whose command was emptied, whose cwd was moved away, or
       # whose evidence line was dropped - none of which the gate run itself can
       # report, because a gate that no longer does anything still exits 0.
       - name: Audit the gate manifest
+        if: steps.check.outputs.proven != 'true'
         run: bash scripts/gates.sh --audit
 
       - name: Run gates
+        if: steps.check.outputs.proven != 'true'
         run: bash scripts/gates.sh
 
       - name: Upload gate logs
